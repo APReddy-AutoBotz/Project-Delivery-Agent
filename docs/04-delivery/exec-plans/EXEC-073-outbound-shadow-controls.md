@@ -43,9 +43,10 @@ Both dispatch paths check the saved restrictions against their customer
 inside the transaction. A shared lock holds that policy through the capture
 or simulated comment. An administrator change takes the exclusive lock.
 The dispatcher reads the current committed revision after locking. If shadow
-starts after a comment claim, the dispatch check records the suppression and
-keeps reconciliation fenced to that attempt. Confirmed facts, proposals
-and audit remain available to their existing authorized readers.
+starts after a comment claim, the dispatch check records that it withheld the
+effect for that exact attempt. Once the restriction lifts, the assigned PM
+can try again through the normal preflight. Uncertain outcomes still require
+reconciliation. Confirmed facts, proposals and audit remain available.
 
 Reuse the existing Atlas browser and native notification cases. Verify the
 administrator command, stale revision, denial for a scoped role, audit

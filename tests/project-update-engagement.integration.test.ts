@@ -351,6 +351,21 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   const accessStatus = "ACCESS_PENDING";
   const { approvalId } = await f.capture.confirmAtlasReply(f.owner, locator, { responseId, accessStatus }, randomUUID());
   await f.capture.decideAtlasApproval(pm, projectId, { approvalId, decision: "APPROVED" }, randomUUID());
+  const cutover = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
+    () => ({ globalShadowMode: "false", configuration: f.configuration }), true,
+    undefined, undefined, null, { blocks: vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true) });
+  const vetoed = randomUUID();
+  await expect(cutover.recordAtlasComment(pm, projectId, { approvalId }, vetoed))
+    .rejects.toMatchObject({ code: "CONFLICT" });
+  const vetoedEvents = await db.auditEvent.findMany({ where: { customerId, correlationId: vetoed } });
+  const vetoedAttempt = vetoedEvents.find(({ event }) => event === "atlas_demo.comment.attempt_started");
+  expect(vetoedAttempt).toBeDefined();
+  expect(vetoedEvents).toHaveLength(2);
+  expect(vetoedEvents).toContainEqual(expect.objectContaining({
+    event: "atlas_demo.comment.shadow_suppressed",
+    detail: expect.objectContaining({ approvalId, attemptId: vetoedAttempt!.id, reason: "SHADOW_MODE" }),
+  }));
+  expect((await f.capture.atlasApproval(pm, projectId))?.executionPending).toBeUndefined();
   const commentFailure = vi.fn();
   const brokenComment = new DatabaseProjectUpdateRepository(
     captureFault((sql, values) => sql.includes('INSERT INTO public."AuditEvent"') &&

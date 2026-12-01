@@ -95,6 +95,16 @@ type Tx = Prisma.TransactionClient;
 const atlasConfirmedEvent = "atlas_demo.reply.confirmed";
 const { decision: atlasDecidedEvent, receipt: atlasCommentEvent, attempt: atlasCommentAttemptEvent,
   shadowed: atlasCommentShadowEvent, unverified: atlasCommentUnverifiedEvent } = atlasCommentAuditEvents;
+const atlasAttemptNotShadowed = Prisma.sql`
+  NOT EXISTS (
+    SELECT 1 FROM public."AuditEvent" suppression
+    WHERE suppression."customerId"=attempt."customerId" AND suppression.actor=attempt.actor
+      AND suppression."correlationId"=attempt."correlationId" AND suppression.event=${atlasCommentShadowEvent}
+      AND suppression.detail @> jsonb_build_object(
+        'projectId',attempt.detail->'projectId', 'approvalId',attempt.detail->'approvalId',
+        'decisionId',attempt.detail->'decisionId', 'attemptId',attempt.id::text, 'reason','SHADOW_MODE'
+      )
+  )`;
 const atlasFixtureCommentPostedEvent = "atlas_demo.fixture.comment_posted";
 const atlasFixtureChangedEvent = "atlas_demo.fixture.changed";
 const atlasFixtureSourceSubject = "atlas-jira-fixture";
@@ -2537,12 +2547,16 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const payloadDigest = hash({ approvalId, target, proposedComment, sourceRevision });
     if (decision?.proposedComment !== undefined && decision.payloadDigest !== payloadDigest)
       throw new ProjectUpdateError("UNAVAILABLE");
-    const attempt = await tx.auditEvent.findFirst({
-      where: { customerId: current.customerId, actor: detail.approver, event: atlasCommentAttemptEvent, AND: [
-        { detail: { path: ["projectId"], equals: projectId } },
-        { detail: { path: ["approvalId"], equals: approvalId } },
-      ] }, select: { id: true, detail: true },
-    });
+    // A recorded pre-dispatch veto proves this exact attempt made no effect.
+    // All other attempts, including a lost acknowledgement, still fence retries.
+    const [attempt, duplicateAttempt] = await tx.$queryRaw<{ id: string; detail: unknown }[]>`
+      SELECT attempt.id, attempt.detail FROM public."AuditEvent" attempt
+      WHERE attempt."customerId"=${current.customerId}::uuid AND attempt.actor=${detail.approver}
+        AND attempt.event=${atlasCommentAttemptEvent}
+        AND attempt.detail->>'projectId'=${projectId} AND attempt.detail->>'approvalId'=${approvalId}
+        AND ${atlasAttemptNotShadowed}
+      LIMIT 2`;
+    if (duplicateAttempt) throw new ProjectUpdateError("UNAVAILABLE");
     if (attempt) {
       const event = storedAtlasAttempt.parse(attempt.detail);
       if (event.decisionId !== decided?.id || decision?.decision !== "APPROVED" ||
@@ -3535,11 +3549,12 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           CASE WHEN event=${atlasDecidedEvent} THEN id::text ELSE detail->>'decisionId' END AS "decisionId",
           CASE
             WHEN event=${atlasCommentAttemptEvent} THEN id::text
-            WHEN event=${atlasCommentUnverifiedEvent} THEN detail->>'attemptId'
+            WHEN event IN (${atlasCommentUnverifiedEvent},${atlasCommentShadowEvent}) THEN detail->>'attemptId'
             WHEN event=${atlasCommentEvent} THEN (
               SELECT CASE WHEN count(*)=1 THEN min(attempt.id::text) END FROM public."AuditEvent" attempt
               WHERE attempt."customerId"=audit."customerId" AND attempt.actor=audit.actor
                 AND attempt.event=${atlasCommentAttemptEvent}
+                AND ${atlasAttemptNotShadowed}
                 AND attempt.detail @> jsonb_build_object(
                   'projectId', audit.detail->'projectId', 'approvalId', audit.detail->'approvalId',
                   'decisionId', audit.detail->'decisionId', 'responseId', audit.detail->'responseId',
