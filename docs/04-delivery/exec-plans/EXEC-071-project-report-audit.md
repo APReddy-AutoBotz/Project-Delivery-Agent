@@ -27,3 +27,13 @@ credentials, raw audit detail and source markers stay out of the response.
 The Atlas screen uses the same current project admission as other evidence
 panels. Verify a completed receipt and a scope denial through the existing
 Atlas journey. Revert the read endpoint and panel to roll back.
+
+For AC-APP-008 and INT-AUD-008, link the audit entry for an unverified
+comment outcome and the eventual receipt to the original attempt. Record a
+bounded reason when dispatch cannot be verified, or a later lookup cannot
+find exactly one matching effect. Preserve one entry per observed reason
+and attempt. The PM can check the existing effect again without dispatching
+the comment a second time. If recording at the time of failure is unavailable,
+the stored attempt still permits a later authorized lookup. The audit search
+links a receipt to a single matching attempt from existing records. Receipts
+keep their stored format so earlier versions can read them after rollback.

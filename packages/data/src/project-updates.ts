@@ -19,7 +19,8 @@ import {
   atlasApprovalDecisionSchema, atlasApprovalProjectCode, atlasApprovalViewSchema, atlasComment,
   atlasCommentTemplate, atlasReplyConfirmationSchema,
   atlasCommentCommandSchema, atlasCommentReceiptSchema, type AtlasCommentReceipt,
-  atlasCommentAuditEvents, atlasCommentAuditSearchSchema, atlasCommentAuditPageSchema, type AtlasCommentAuditSearch,
+  atlasCommentAuditEvents, atlasCommentAuditSearchSchema, atlasCommentAuditPageSchema,
+  type AtlasCommentAuditSearch, type AtlasCommentAuditError,
   atlasIntegrationMilestoneKey, atlasJiraBlockerKey, atlasJiraBlockerClaimText, atlasLeadershipAnswerSchema, atlasLeadershipFactsSchema,
   atlasScheduleCitationSchema, atlasSpreadsheetOrigin, atlasSpreadsheetRow, IngestionPersistenceError,
   composeAtlasComparisonClaims, composeAtlasDetailClaims, composeAtlasReceiptClaims,
@@ -92,7 +93,7 @@ type Tx = Prisma.TransactionClient;
 
 const atlasConfirmedEvent = "atlas_demo.reply.confirmed";
 const { decision: atlasDecidedEvent, receipt: atlasCommentEvent, attempt: atlasCommentAttemptEvent,
-  shadowed: atlasCommentShadowEvent } = atlasCommentAuditEvents;
+  shadowed: atlasCommentShadowEvent, unverified: atlasCommentUnverifiedEvent } = atlasCommentAuditEvents;
 const atlasFixtureCommentPostedEvent = "atlas_demo.fixture.comment_posted";
 const atlasFixtureChangedEvent = "atlas_demo.fixture.changed";
 const atlasFixtureSourceSubject = "atlas-jira-fixture";
@@ -3529,11 +3530,29 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         parsed.data, Object.values(atlasCommentAuditEvents), Prisma.sql`
           detail->>'approvalId' AS "approvalId",
           CASE WHEN event=${atlasDecidedEvent} THEN id::text ELSE detail->>'decisionId' END AS "decisionId",
+          CASE
+            WHEN event=${atlasCommentAttemptEvent} THEN id::text
+            WHEN event=${atlasCommentUnverifiedEvent} THEN detail->>'attemptId'
+            WHEN event=${atlasCommentEvent} THEN (
+              SELECT CASE WHEN count(*)=1 THEN min(attempt.id::text) END FROM public."AuditEvent" attempt
+              WHERE attempt."customerId"=audit."customerId" AND attempt.actor=audit.actor
+                AND attempt.event=${atlasCommentAttemptEvent}
+                AND attempt.detail @> jsonb_build_object(
+                  'projectId', audit.detail->'projectId', 'approvalId', audit.detail->'approvalId',
+                  'decisionId', audit.detail->'decisionId', 'responseId', audit.detail->'responseId',
+                  'captureIssuanceEpoch', audit.detail->'captureIssuanceEpoch', 'payloadDigest', audit.detail->'payloadDigest',
+                  'sourceRevision', (audit.detail->>'fixtureRevision')::int - 1
+                )
+            )
+          END AS "attemptId",
           CASE event WHEN ${atlasDecidedEvent} THEN detail->>'decision'
             WHEN ${atlasCommentAttemptEvent} THEN 'ATTEMPT_STARTED'
             WHEN ${atlasCommentShadowEvent} THEN 'SHADOWED'
+            WHEN ${atlasCommentUnverifiedEvent} THEN 'UNVERIFIED'
             WHEN ${atlasCommentEvent} THEN 'SIMULATED' END AS outcome,
-          CASE WHEN event=${atlasCommentAttemptEvent} THEN (detail->>'sourceRevision')::int END AS "sourceRevision",
+          CASE WHEN event=${atlasCommentUnverifiedEvent} THEN detail->>'errorClass' END AS "errorClass",
+          CASE WHEN event IN (${atlasCommentAttemptEvent},${atlasCommentUnverifiedEvent})
+            THEN (detail->>'sourceRevision')::int END AS "sourceRevision",
           CASE WHEN event=${atlasCommentEvent} THEN (detail->>'fixtureRevision')::int END AS "fixtureRevision"
         `, approvalId ? Prisma.sql`AND detail->>'approvalId'=${approvalId}` : Prisma.empty);
       return atlasCommentAuditPageSchema.parse(page);
@@ -3548,7 +3567,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const rows = await tx.$queryRaw<Row[]>`
       WITH matching AS (
         SELECT id, actor, event, "occurredAt", "correlationId", ${projection}
-        FROM public."AuditEvent"
+        FROM public."AuditEvent" audit
         WHERE "customerId"=${customerId}::uuid AND detail->>'projectId'=${projectId}
           AND event IN (${Prisma.join(events)})
           AND (${actor}::text IS NULL OR actor=${actor}) AND (${event}::text IS NULL OR event=${event})
@@ -4042,6 +4061,20 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     return false;
   }
 
+  private async recordUnverifiedAtlasComment(tx: Tx, current: Actor, projectId: string, correlationId: string,
+    view: AtlasApprovalView, decisionId: string, attemptId: string, errorClass: AtlasCommentAuditError) {
+    const prior = await tx.auditEvent.findFirst({
+      where: { customerId: current.customerId, actor: current.subject, event: atlasCommentUnverifiedEvent, AND: [
+        { detail: { path: ["projectId"], equals: projectId } },
+        { detail: { path: ["attemptId"], equals: attemptId } },
+        { detail: { path: ["errorClass"], equals: errorClass } },
+      ] }, select: { id: true },
+    });
+    if (!prior) await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentUnverifiedEvent, {
+      projectId, approvalId: view.approvalId, decisionId, attemptId, sourceRevision: view.sourceRevision, errorClass,
+    });
+  }
+
   async recordAtlasComment(actorValue: Actor, projectValue: string, value: unknown, correlationValue: string): Promise<AtlasCommentReceipt> {
     const current = parseActor(actorValue);
     const projectId = parseProjectId(projectValue);
@@ -4072,21 +4105,34 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     // Only the request that committed the attempt can submit to the fixture.
     // Later requests can only look for its exact result.
     if (claimed.dispatch) {
-      const posted = await this.transaction(async (tx) => {
-        const { view, attemptId, confirmationId, decisionId, payloadDigest } = await this.atlasApprovalForComment(tx, current, projectId, value);
-        if (attemptId !== claimed.attemptId) throw new ProjectUpdateError("CONFLICT");
-        if (!await this.matchAtlasCommentBase(tx, current, projectId, correlationId, view, confirmationId)) return false;
-        await this.engagementAudit(tx, current, projectId, correlationId, atlasFixtureCommentPostedEvent, {
-          projectId, approvalId: view.approvalId, responseId: view.responseId, decisionId,
-          fixtureRevision: view.sourceRevision + 1, accessStatus: view.accessStatus,
-          template: atlasCommentTemplate, payloadDigest, attemptId, marker: atlasActionMarker(view.approvalId),
-        });
-        return true;
-      }, "ReadCommitted");
-      if (!posted) throw new ProjectUpdateError("CONFLICT");
+      try {
+        const posted = await this.transaction(async (tx) => {
+          const { view, attemptId, confirmationId, decisionId, payloadDigest } = await this.atlasApprovalForComment(tx, current, projectId, value);
+          if (attemptId !== claimed.attemptId) throw new ProjectUpdateError("CONFLICT");
+          if (!await this.matchAtlasCommentBase(tx, current, projectId, correlationId, view, confirmationId)) return false;
+          await this.engagementAudit(tx, current, projectId, correlationId, atlasFixtureCommentPostedEvent, {
+            projectId, approvalId: view.approvalId, responseId: view.responseId, decisionId,
+            fixtureRevision: view.sourceRevision + 1, accessStatus: view.accessStatus,
+            template: atlasCommentTemplate, payloadDigest, attemptId, marker: atlasActionMarker(view.approvalId),
+          });
+          return true;
+        }, "ReadCommitted");
+        if (!posted) throw new ProjectUpdateError("CONFLICT");
+      } catch (error) {
+        if (error instanceof ProjectUpdateError && error.code === "UNAVAILABLE") {
+          // If the database is unavailable, the prior durable claim still fences reconciliation.
+          await this.transaction(async (tx) => {
+            const { view, decisionId, attemptId } = await this.atlasApprovalForComment(tx, current, projectId, value);
+            if (attemptId === claimed.attemptId && !view.receipt)
+              await this.recordUnverifiedAtlasComment(tx, current, projectId, correlationId, view, decisionId,
+                attemptId, "DISPATCH_UNVERIFIED");
+          }, "ReadCommitted").catch(() => undefined);
+        }
+        throw error;
+      }
     }
 
-    return this.transaction(async (tx) => {
+    const receipt = await this.transaction(async (tx) => {
       const { view, attemptId, decisionId, payloadDigest, captureIssuanceEpoch } =
         await this.atlasApprovalForComment(tx, current, projectId, value);
       if (attemptId !== claimed.attemptId) throw new ProjectUpdateError("CONFLICT");
@@ -4098,17 +4144,30 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           { detail: { path: ["marker"], equals: marker } },
         ] }, take: 2, select: { detail: true },
       });
-      if (matches.length !== 1) throw new ProjectUpdateError("CONFLICT");
-      const { attemptId: postedAttempt, marker: postedMarker, ...effect } = storedAtlasFixtureComment.parse(matches[0]!.detail);
-      if (postedAttempt !== attemptId || postedMarker !== marker || effect.approvalId !== view.approvalId || effect.decisionId !== decisionId ||
-          effect.payloadDigest !== payloadDigest || effect.responseId !== view.responseId || effect.accessStatus !== view.accessStatus ||
-          effect.fixtureRevision !== view.sourceRevision + 1 || effect.captureIssuanceEpoch !== captureIssuanceEpoch)
-        throw new ProjectUpdateError("CONFLICT");
-      const id = await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentEvent, effect);
-      const saved = await tx.auditEvent.findUniqueOrThrow({ where: { id }, select: { occurredAt: true } });
-      return atlasCommentReceiptSchema.parse({ id, approvalId: view.approvalId, target: view.target,
-        fixtureRevision: effect.fixtureRevision, recordedAt: iso(saved.occurredAt), result: "SIMULATED" });
+      if (matches.length !== 1) {
+        await this.recordUnverifiedAtlasComment(tx, current, projectId, correlationId, view, decisionId,
+          attemptId, matches.length === 0 ? "MATCH_NOT_FOUND" : "AMBIGUOUS_MATCH");
+        return null;
+      }
+      const parsed = storedAtlasFixtureComment.safeParse(matches[0]!.detail);
+      if (parsed.success) {
+        const { marker: postedMarker, attemptId: postedAttempt, ...effect } = parsed.data;
+        if (postedAttempt === attemptId && postedMarker === marker && effect.approvalId === view.approvalId &&
+            effect.decisionId === decisionId && effect.payloadDigest === payloadDigest && effect.responseId === view.responseId &&
+            effect.accessStatus === view.accessStatus && effect.fixtureRevision === view.sourceRevision + 1 &&
+            effect.captureIssuanceEpoch === captureIssuanceEpoch) {
+          const id = await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentEvent, effect);
+          const saved = await tx.auditEvent.findUniqueOrThrow({ where: { id }, select: { occurredAt: true } });
+          return atlasCommentReceiptSchema.parse({ id, approvalId: view.approvalId, target: view.target,
+            fixtureRevision: effect.fixtureRevision, recordedAt: iso(saved.occurredAt), result: "SIMULATED" });
+        }
+      }
+      await this.recordUnverifiedAtlasComment(tx, current, projectId, correlationId, view, decisionId,
+        attemptId, "EFFECT_MISMATCH");
+      return null;
     }, "ReadCommitted");
+    if (!receipt) throw new ProjectUpdateError("CONFLICT");
+    return receipt;
   }
 
   async captureHistory(actorValue: Actor, projectValue: string, cursorValue?: string | null): Promise<ProjectUpdateCaptureHistory> {

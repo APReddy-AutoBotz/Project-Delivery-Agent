@@ -793,11 +793,14 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   expect(auditTrail.status()).toBe(200);
   const auditView = await auditTrail.json();
   expect(auditView.projectId).toBe(fixture.projectId);
-  expect(auditView.entries).toHaveLength(3);
+  expect(auditView.entries).toHaveLength(4);
+  const attemptEvent = auditView.entries.find((entry: { outcome: string }) => entry.outcome === "ATTEMPT_STARTED");
+  expect(attemptEvent?.attemptId).toMatch(/^[0-9a-f-]{36}$/u);
   expect(auditView.entries).toEqual(expect.arrayContaining([
     expect.objectContaining({ outcome: "APPROVED", approvalId: newComparison.approvalId }),
     expect.objectContaining({ outcome: "ATTEMPT_STARTED", sourceRevision: 2 }),
-    expect.objectContaining({ outcome: "SIMULATED", fixtureRevision: 3, correlationId: expect.any(String) }),
+    expect.objectContaining({ outcome: "UNVERIFIED", errorClass: "MATCH_NOT_FOUND", attemptId: attemptEvent.attemptId }),
+    expect.objectContaining({ outcome: "SIMULATED", fixtureRevision: 3, attemptId: attemptEvent.attemptId, correlationId: expect.any(String) }),
   ]));
   expect(JSON.stringify(auditView)).not.toContain(restoredComment);
   expect((await request.get(commentAudit, { headers: managerHeaders })).status()).toBe(404);

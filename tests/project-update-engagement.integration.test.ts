@@ -244,7 +244,7 @@ it.each(["service-readable", "reviewer-private"] as const)("AC-EVD-006 / AC-UPD-
 });
 
 it.skipIf([0, 6].includes(new Date().getUTCDay()))(
-  "INT-UPD-006 / INT-ADM-004 / FAIL-027: interprets with the saved provider and confirms facts despite a failed Jira comment", async () => {
+  "INT-UPD-006 / INT-ADM-004 / INT-AUD-008 / FAIL-027: confirms facts and preserves the audit trail after a failed Jira comment", async () => {
   const f = await captureFixture(true);
   const { projectId } = f, customerId = f.admin.customerId;
   const pm: Actor = { customerId, subject: f.change.escalationRecipientSubject, roles: ["project_manager"] };
@@ -362,7 +362,12 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
     .rejects.toMatchObject({ code: "UNAVAILABLE" });
   expect(commentFailure).toHaveBeenCalledOnce();
   const attemptEvents = await db.auditEvent.findMany({ where: { customerId, correlationId: failedComment } });
-  expect(attemptEvents.map(({ event }) => event)).toEqual(["atlas_demo.comment.attempt_started"]);
+  expect(attemptEvents).toHaveLength(2);
+  const attempt = attemptEvents.find(({ event }) => event === "atlas_demo.comment.attempt_started")!;
+  expect(attemptEvents).toContainEqual(expect.objectContaining({
+    actor: pm.subject, event: "atlas_demo.comment.reconciliation_unverified", correlationId: failedComment,
+    detail: expect.objectContaining({ approvalId, attemptId: attempt.id, errorClass: "DISPATCH_UNVERIFIED" }),
+  }));
   const confirm = (facts: unknown[]) => f.capture.confirmCapturedFacts(f.admin, projectId, { requestId, responseId, facts }, randomUUID());
   await expect(confirm([status, { ...forecast, value: "2026-02-30" }])).rejects.toMatchObject({ code: "INVALID_REQUEST" });
   await expect(confirm([status, { ...forecast, expectedRevision: 0 }])).rejects.toMatchObject({ code: "CONFLICT" });
@@ -408,11 +413,20 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   expect(await f.capture.atlasApproval(pm, projectId)).toMatchObject({ approvalId, executionPending: true, receipt: null });
   await expect(f.capture.recordAtlasComment(pm, projectId, { approvalId }, randomUUID()))
     .rejects.toMatchObject({ code: "CONFLICT" });
+  await expect(f.capture.recordAtlasComment(pm, projectId, { approvalId }, randomUUID()))
+    .rejects.toMatchObject({ code: "CONFLICT" });
+  const unresolvedAudit = await f.capture.atlasCommentAudit(f.admin, projectId, { approvalId,
+    event: "atlas_demo.comment.reconciliation_unverified",
+  });
+  expect(unresolvedAudit.entries).toHaveLength(2);
+  expect(unresolvedAudit.entries).toEqual(expect.arrayContaining([
+    expect.objectContaining({ attemptId: attempt.id, outcome: "UNVERIFIED", errorClass: "MATCH_NOT_FOUND" }),
+    expect.objectContaining({ attemptId: attempt.id, outcome: "UNVERIFIED", errorClass: "DISPATCH_UNVERIFIED" }),
+  ]));
   expect(await db.auditEvent.count({ where: { customerId, actor: pm.subject, event: "atlas_demo.fixture.comment_posted",
     detail: { path: ["approvalId"], equals: approvalId } } })).toBe(0);
 
   // The synthetic Jira fixture can later confirm the exact attempted effect.
-  const attempt = attemptEvents[0]!;
   const { decisionId, captureIssuanceEpoch, payloadDigest, marker } = attempt.detail as Record<string, string>;
   await db.auditEvent.create({ data: { customerId, actor: pm.subject, correlationId: randomUUID(),
     event: "atlas_demo.fixture.comment_posted", detail: { projectId, approvalId, responseId, decisionId,
@@ -421,6 +435,15 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   } });
   const recovered = await f.capture.recordAtlasComment(pm, projectId, { approvalId }, randomUUID());
   expect(recovered).toMatchObject({ approvalId, fixtureRevision: 1, result: "SIMULATED" });
+  expect((await db.auditEvent.findUniqueOrThrow({ where: { id: recovered.id } })).detail).toEqual({
+    projectId, approvalId, responseId, decisionId, captureIssuanceEpoch, payloadDigest, fixtureRevision: 1,
+    accessStatus, template: atlasCommentTemplate,
+  });
+  expect((await f.capture.atlasCommentAudit(f.admin, projectId, { approvalId: approvalId.toUpperCase(),
+    event: "atlas_demo.comment.recorded",
+  })).entries).toEqual([expect.objectContaining({
+    id: recovered.id, attemptId: attempt.id, decisionId, fixtureRevision: 1, outcome: "SIMULATED", errorClass: null,
+  })]);
   expect(await f.capture.recordAtlasComment(pm, projectId, { approvalId }, randomUUID())).toEqual(recovered);
   expect((await outbox(activation.engagementId)).some(({ state }) => state === "READY")).toBe(false);
 });
