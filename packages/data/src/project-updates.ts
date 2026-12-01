@@ -3517,7 +3517,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
 
   async atlasCommentAudit(actorValue: Actor, projectValue: string, search: AtlasCommentAuditSearch) {
     const current = this.reportingActor(actorValue, "pmo_admin");
-    const projectId = parseProjectId(projectValue).toLowerCase();
+    const projectId = parseProjectId(projectValue);
     const parsed = atlasCommentAuditSearchSchema.safeParse(search);
     if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
     return this.transaction(async (tx) => {
