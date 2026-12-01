@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { OutboundShadowCommand, OutboundShadowView } from "@pdaa/domain";
 import { Button } from "./components.js";
 import type { RequestFn } from "./request-types.js";
@@ -71,16 +71,26 @@ export function ProjectOutboundShadowControls({ projectId, scope, request, isCur
   const client = useQueryClient();
   const path = `/projects/${encodeURIComponent(projectId)}/outbound-shadow`;
   const queryKey = ["project-outbound-shadow", scope, projectId] as const;
+  const active = useRef(true);
+  const denied = useRef(false);
+  const [permissionDenied, setPermissionDenied] = useState(false);
+  const current = () => active.current && !denied.current && isCurrent();
+  const unavailable = (permissionLost?: boolean) => {
+    if (!permissionLost || !current()) return;
+    denied.current = true;
+    setPermissionDenied(true);
+    client.removeQueries({ queryKey, exact: true });
+  };
   const status = useQuery({
     queryKey,
-    enabled: isCurrent(),
+    enabled: current(),
     retry: false,
     refetchInterval: 15_000,
-    queryFn: async ({ signal }) => {
-      const value = await request<unknown>(path, { redirect: "error", signal }, 4096,
-        undefined, undefined, isCurrent, 200);
+    queryFn: async () => {
+      const value = await request<unknown>(path, { redirect: "error" }, 4096,
+        unavailable, undefined, current, 200);
       const policy = decodeOutboundShadow(value);
-      if (!isCurrent() || !policy) throw new Error("Project shadow controls are unavailable.");
+      if (!current() || !policy) throw new Error("Project shadow controls are unavailable.");
       return policy;
     },
   });
@@ -88,18 +98,24 @@ export function ProjectOutboundShadowControls({ projectId, scope, request, isCur
     mutationFn: async (command: OutboundShadowCommand) => {
       try {
         await request(path, { method: "POST", body: JSON.stringify(command), redirect: "error" },
-          4096, undefined, undefined, isCurrent, 200);
+          4096, unavailable, undefined, current, 200);
       } finally {
-        if (isCurrent()) await client.invalidateQueries({ queryKey, exact: true });
+        if (current()) await client.invalidateQueries({ queryKey, exact: true });
       }
     },
   });
-  useEffect(() => () => {
-    client.removeQueries({ queryKey: ["project-outbound-shadow", scope, projectId], exact: true });
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+      client.removeQueries({ queryKey: ["project-outbound-shadow", scope, projectId], exact: true });
+    };
   }, [client, scope, projectId]);
-  if (!isCurrent() || status.isError || !status.data) return null;
-  return <OutboundShadowControls project policy={status.data} pending={mutation.isPending}
-    saved={mutation.isSuccess} failed={mutation.isError} save={(command) => {
-      if (isCurrent() && !mutation.isPending) mutation.mutate(command);
-    }} />;
+  if (permissionDenied || !current() || status.isError || !status.data) return null;
+  return <div hidden={status.isFetching}>
+    <OutboundShadowControls project policy={status.data} pending={mutation.isPending || status.isFetching}
+      saved={mutation.isSuccess} failed={mutation.isError} save={(command) => {
+        if (current() && !status.isFetching && !mutation.isPending) mutation.mutate(command);
+      }} />
+  </div>;
 }

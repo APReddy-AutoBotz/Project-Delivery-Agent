@@ -63,7 +63,8 @@ action options use the same form and settings as the installation panel.
 Installation restrictions always apply. A project change records the
 project ID, actor, revision and correlation in a separate audit event.
 
-Reads and writes check the current grant. The write takes the same project
+Reads and writes check the current grant. The form clears as soon as a read
+or write returns a permission denial. The write takes the same project
 row lock as dispatch, so each action uses the policy committed before it
 acquires that lock. The receipt history remains available under its existing
 authorization. Verify that a PMO change suppresses only the authorized
