@@ -50,6 +50,7 @@ import {
 import { uuid, savedEvidenceLink, denied, EvidenceAdmissionContext } from "./evidence-state.js";
 import { bindSessionRequest } from "./session-bound-request.js";
 import type { RequestFn } from "./request-types.js";
+import { decodeOutboundShadow, OutboundShadowControls, ProjectOutboundShadowControls } from "./outbound-shadow-controls.js";
 import { projectPolicyOwner } from "./project-policy-write-registry.js";
 import { accessGrantOwner, accessGrantWrites } from "./access-grant-write-registry.js";
 import { ManagedReadRegistry } from "./managed-read-registry.js";
@@ -105,24 +106,6 @@ type Platform = {
   replyProvider?: ReplyProviderSelectionView;
   outboundShadow?: OutboundShadowView;
 };
-const shadowConnectors = ["jira", "smtp"] as const satisfies OutboundShadowCommand["connectors"];
-const shadowActions = ["jira-comment", "update-notification"] as const satisfies OutboundShadowCommand["actions"];
-function shadowRestrictions(value: unknown): value is OutboundShadowView["operator"] {
-  if (!value || typeof value !== "object") return false;
-  const { actions, connectors, global } = value as Partial<OutboundShadowView["operator"]>;
-  return typeof global === "boolean" &&
-    Array.isArray(connectors) && connectors.length <= shadowConnectors.length &&
-    connectors.every((connector) => shadowConnectors.includes(connector)) &&
-    Array.isArray(actions) && actions.length <= shadowActions.length &&
-    actions.every((action) => shadowActions.includes(action));
-}
-function decodeOutboundShadow(value: unknown): OutboundShadowView | undefined {
-  if (!shadowRestrictions(value)) return undefined;
-  const { actions, connectors, global, revision, operator } = value as Partial<OutboundShadowView> & OutboundShadowView["operator"];
-  if (!shadowRestrictions(operator) || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0)
-    return undefined;
-  return { actions, connectors, global, revision, operator };
-}
 function decodeReplyProvider(value: unknown): ReplyProviderSelectionView | undefined {
   if (!value || typeof value !== "object") return undefined;
   const { approvedProviderIds, providerId, revision } = value as Partial<ReplyProviderSelectionView>;
@@ -1110,6 +1093,12 @@ function App() {
                   <EvidenceAdmissionContext.Provider value={evidenceAdmission}>
                   <div hidden={!projectVisible}>
                   {project.data && <ProjectDetail project={project.data} />}
+                  {projectVisible && project.data && me.data?.roles.includes("pmo_admin") &&
+                    <ProjectOutboundShadowControls key={`${renderedIdentityIssuance}:${renderedProjectIssuance}`}
+                      projectId={project.data.id}
+                      scope={JSON.stringify([renderedSessionGeneration, selectionEpoch, projectAttempt,
+                        renderedIdentityIssuance, renderedProjectIssuance, me.data.customerId, me.data.subject])}
+                      request={projectRequest} isCurrent={isCurrentProjectAdmission} />}
                   {projectVisible && project.data?.code === atlasReviewProjectCode &&
                     auth.data?.mode === "development" && auth.data.dataMode === "synthetic" &&
                     me.data?.roles.includes("pmo_admin") &&
@@ -1527,7 +1516,6 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
     statusState.status === "success" && statusState.fetchStatus === "idle" && status.data.issuance === statusIssuance.current && status.data.lifecycle === lifecycle.current ? status.data.value : undefined;
   const providerSelection = actor.roles.includes("system_admin") ? currentStatus?.replyProvider : undefined;
   const shadowPolicy = actor.roles.includes("system_admin") ? currentStatus?.outboundShadow : undefined;
-  const operatorShadow = shadowPolicy?.operator;
   const providerCheckScope = JSON.stringify([admissionScope, providerSelection?.revision]);
   const providerStatus = isCurrentScope() && checkProvider.variables?.scope === providerCheckScope ? checkProvider : null;
   const currentAudit = isCurrentScope() && !auditDeniedRef.current && audit.data && auditState?.data === audit.data &&
@@ -1623,37 +1611,10 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
           Platform status is unavailable. <Button className="secondary" onClick={retryStatus}>Retry platform status</Button>
         </p>
       )}
-      {shadowPolicy && (
-        <form key={shadowPolicy.revision} className="panel" onSubmit={(event) => {
-          event.preventDefault();
-          if (!active.current || !isCurrentScope() || saveShadow.isPending) return;
-          const fields = new FormData(event.currentTarget);
-          saveShadow.mutate({
-            expectedRevision: shadowPolicy.revision,
-            global: fields.has("all"),
-            connectors: shadowConnectors.filter((connector) => fields.has(connector)),
-            actions: shadowActions.filter((action) => fields.has(action)),
-          });
-        }}>
-          <fieldset disabled={saveShadow.isPending}>
-            <legend>Outbound shadow controls</legend>
-            <label><input type="checkbox" name="all" defaultChecked={shadowPolicy.global} /> All outbound actions</label>
-            <label><input type="checkbox" name="jira" defaultChecked={shadowPolicy.connectors.includes("jira")} /> Jira connector</label>
-            <label><input type="checkbox" name="smtp" defaultChecked={shadowPolicy.connectors.includes("smtp")} /> SMTP connector</label>
-            <label><input type="checkbox" name="jira-comment" defaultChecked={shadowPolicy.actions.includes("jira-comment")} /> Jira comments</label>
-            <label><input type="checkbox" name="update-notification" defaultChecked={shadowPolicy.actions.includes("update-notification")} /> Update notifications</label>
-          </fieldset>
-          {operatorShadow?.global ? <p>Deployment settings shadow all outbound actions.</p> :
-            operatorShadow && (operatorShadow.connectors.length > 0 || operatorShadow.actions.length > 0) &&
-              <p>Deployment restrictions also apply to {[
-                ...operatorShadow.connectors.map((connector) => connector === "jira" ? "Jira" : "SMTP"),
-                ...operatorShadow.actions.map((action) => action === "jira-comment" ? "Jira comments" : "update notifications"),
-              ].join(", ")}.</p>}
-          <Button type="submit" className="secondary" disabled={saveShadow.isPending}>Save shadow controls</Button>
-          {saveShadow.isSuccess && <p role="status">Shadow controls saved.</p>}
-          {saveShadow.isError && <p role="alert" className="error">Couldn’t confirm the change. Check the current settings before retrying.</p>}
-        </form>
-      )}
+      {shadowPolicy && <OutboundShadowControls policy={shadowPolicy} pending={saveShadow.isPending}
+        saved={saveShadow.isSuccess} failed={saveShadow.isError} save={(command) => {
+          if (active.current && isCurrentScope() && !saveShadow.isPending) saveShadow.mutate(command);
+        }} />}
       {currentStatus && (
         <div>
           {providerSelection && (
