@@ -2981,20 +2981,20 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
   }
 
   async startLeadershipDraft(actorValue: Actor, projectValue: string, input: LeadershipDraftAuditInput, correlationValue: string) {
-    const leader = this.reportingActor(actorValue, "leadership");
+    const current = parseActor(actorValue);
     const projectId = parseProjectId(projectValue), correlationId = parseCorrelation(correlationValue);
     const parsed = leadershipDraftAuditInputSchema.safeParse(input);
     if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
     return this.transaction(async (tx) => {
-      await this.authorize(tx, leader, projectId, false);
-      const { id } = await this.recordProjectAuditEvent(tx, leader, leadershipDraftStartedEvent, correlationId,
+      await this.authorize(tx, current, projectId, false);
+      const { id } = await this.recordProjectAuditEvent(tx, current, leadershipDraftStartedEvent, correlationId,
         { projectId, ...parsed.data }, await this.now(tx));
       return id;
     }, "ReadCommitted");
   }
 
   async finishLeadershipDraft(actorValue: Actor, projectValue: string, runValue: string, result: LeadershipDraftAuditOutcome, correlationValue: string) {
-    const leader = this.reportingActor(actorValue, "leadership");
+    const current = parseActor(actorValue);
     const projectId = parseProjectId(projectValue), correlationId = parseCorrelation(correlationValue);
     const runId = parseProjectId(runValue);
     const parsed = leadershipDraftAuditOutcomeSchema.safeParse(result);
@@ -3002,8 +3002,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     await this.transaction(async (tx) => {
       // A linked finish can be retained after access changes. The controller
       // reauthorizes the answer independently before emitting any claim.
-      const started = await tx.auditEvent.findFirst({ where: { id: runId, customerId: leader.customerId,
-        actor: leader.subject, event: leadershipDraftStartedEvent, correlationId,
+      const started = await tx.auditEvent.findFirst({ where: { id: runId, customerId: current.customerId,
+        actor: current.subject, event: leadershipDraftStartedEvent, correlationId,
         detail: { path: ["projectId"], equals: projectId } }, select: { detail: true } });
       if (!started) throw new ProjectUpdateError("DENIED");
       const { inputs } = storedLeadershipDraftInput.parse(started.detail);
@@ -3013,7 +3013,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         if (order.length !== slots.size || new Set(order).size !== slots.size || !order.every((slot) => slots.has(slot)))
           throw new ProjectUpdateError("INVALID_REQUEST");
       }
-      await this.recordProjectAuditEvent(tx, leader, leadershipDraftFinishedEvent, correlationId,
+      await this.recordProjectAuditEvent(tx, current, leadershipDraftFinishedEvent, correlationId,
         { projectId, runId, ...parsed.data }, await this.now(tx));
     }, "ReadCommitted");
   }

@@ -114,10 +114,12 @@ it("FR-AUD-004: leadership draft audit completion is bound to the authorized run
   await grant(creator, auditPortfolio);
   const input = canonicalFixture(auditPortfolio);
   input.code = "LEADERSHIP-DRAFT-AUDIT";
+  const viewer: Actor = { customerId, subject: "draft-pm-" + randomUUID(), roles: ["leadership", "project_manager"] };
+  input.responsibilities = input.responsibilities.map((entry) => entry.role === "PROJECT_MANAGER"
+    ? { ...entry, subject: viewer.subject } : entry);
   const project = await repository.createProject(creator, input, randomUUID());
   const evidence = await db.canonicalCreationReceipt.findFirstOrThrow({ where: { customerId, projectId: project.id } });
-  const leader: Actor = { customerId, subject: "draft-leader-" + randomUUID(), roles: ["leadership"] };
-  const membership = await grant(leader, project.id, "leadership", "project");
+  const membership = await grant(viewer, project.id, "project_manager", "project");
   const apiDatabase = { $transaction: (operation: (tx: Prisma.TransactionClient) => Promise<unknown>, options: unknown) =>
     db.$transaction(async (tx) => { await tx.$executeRawUnsafe("SET LOCAL ROLE pdaa_api"); return operation(tx); }, options as never) };
   const updates = new DatabaseProjectUpdateRepository(apiDatabase as never);
@@ -125,15 +127,15 @@ it("FR-AUD-004: leadership draft audit completion is bound to the authorized run
   const draft = { view: "project" as const, metadata: { provider: "FIXTURE" as const, model: "draft-fixture",
     promptRevision: leadershipDraftRevision, schemaRevision: leadershipDraftRevision },
     inputs: ["schedule", "delay-clarification"].map((slot) => ({ slot, evidenceIds: [evidence.id] })) };
-  const runId = await updates.startLeadershipDraft(leader, project.id, draft, correlationId);
+  const runId = await updates.startLeadershipDraft(viewer, project.id, draft, correlationId);
   const good = { outcome: "ORDERED" as const, order: ["delay-clarification", "schedule"] };
-  await expect(updates.finishLeadershipDraft(leader, project.id, runId, good, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
-  await expect(updates.finishLeadershipDraft(leader, project.id, runId, { ...good, order: ["schedule", "unsupported"] }, correlationId))
+  await expect(updates.finishLeadershipDraft(viewer, project.id, runId, good, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
+  await expect(updates.finishLeadershipDraft(viewer, project.id, runId, { ...good, order: ["schedule", "unsupported"] }, correlationId))
     .rejects.toMatchObject({ code: "INVALID_REQUEST" });
   await db.accessGrant.delete({ where: { id: membership.id } });
-  await expect(updates.startLeadershipDraft(leader, project.id, draft, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
-  await updates.finishLeadershipDraft(leader, project.id, runId, good, correlationId);
-  const events = await db.auditEvent.findMany({ where: { customerId, actor: leader.subject, correlationId }, orderBy: { event: "desc" } });
+  await expect(updates.startLeadershipDraft(viewer, project.id, draft, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
+  await updates.finishLeadershipDraft(viewer, project.id, runId, good, correlationId);
+  const events = await db.auditEvent.findMany({ where: { customerId, actor: viewer.subject, correlationId }, orderBy: { event: "desc" } });
   expect(events.map(({ event, detail }) => ({ event, detail }))).toEqual([
     { event: "leadership.draft.started", detail: { projectId: project.id, ...draft } },
     { event: "leadership.draft.finished", detail: { projectId: project.id, runId, ...good } },

@@ -154,8 +154,9 @@ verify that unsupported claims never leave the server and that authorization
 withdrawn during drafting produces a JSON denial before streaming.
 
 For FR-AUD-004 and the leadership drafting portion of AC-AUD-001, the server
-records the authorized draft input before calling the provider. The record
-contains its model and contract versions, slot names, and supporting evidence
+records the draft input under the existing project answer authorization before
+calling the provider. The input record contains the model and contract
+versions, slot names, and supporting evidence
 IDs. The linked result records the validated order or a bounded fallback
 outcome. Both use the request correlation ID. Claim text, questions, provider
 diagnostics and credentials stay out of these records. If the start cannot be
