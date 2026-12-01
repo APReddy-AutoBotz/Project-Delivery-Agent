@@ -37,11 +37,15 @@ export const projectReportEvents = {
   delivered: "project_report.delivered",
 } as const;
 const reportAuditEvent = z.enum(projectReportEvents);
-export const projectReportAuditSearchSchema = z.strictObject({
-  actor: canonicalSubjectSchema.optional(), event: reportAuditEvent.optional(), after: z.uuid().optional(),
+export const projectAuditFilters = {
+  after: z.uuid().optional(),
   from: z.iso.datetime({ precision: 3 }).optional(), until: z.iso.datetime({ precision: 3 }).optional(),
-}).refine(({ from, until }) =>
-  !from?.startsWith("0000") && !until?.startsWith("0000") && (!from || !until || from < until));
+};
+export const validProjectAuditWindow = ({ from, until }: { from?: string; until?: string }) =>
+  !from?.startsWith("0000") && !until?.startsWith("0000") && (!from || !until || from < until);
+export const projectReportAuditSearchSchema = z.strictObject({
+  actor: canonicalSubjectSchema.optional(), event: reportAuditEvent.optional(), ...projectAuditFilters,
+}).refine(validProjectAuditWindow);
 export type ProjectReportAuditSearch = z.infer<typeof projectReportAuditSearchSchema>;
 export const projectReportAuditPageSize = 30;
 export const projectReportAuditPageSchema = z.strictObject({

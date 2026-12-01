@@ -14,3 +14,16 @@ saved events and access denial. Verify the API schema with the existing
 serialized contract case. Other audit events and retention policy remain part
 of STORY-034. Revert the read endpoint and its query to roll back. The audit
 ledger uses its existing schema and retention policy.
+
+## Atlas comment audit
+
+For FR-AUD-002, FR-AUD-006 and FR-WRB-007, reuse the project audit scope
+and pagination for the existing Atlas decision, attempt, shadow suppression
+and simulated receipt events. PMO administrators can filter by project,
+approval, actor, action and time. Return identifiers, actor, timestamps,
+outcome and recorded fixture revisions. Reply text, proposed comment text,
+credentials, raw audit detail and source markers stay out of the response.
+
+The Atlas screen uses the same current project admission as other evidence
+panels. Verify a completed receipt and a scope denial through the existing
+Atlas journey. Revert the read endpoint and panel to roll back.

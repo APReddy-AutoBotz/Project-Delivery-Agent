@@ -787,6 +787,32 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   } finally { await recovery.$disconnect(); }
   await expect(receiptPanel).toContainText("Fixture revision");
   expect(await (await retryReceipt()).json()).toMatchObject({ approvalId: newComparison.approvalId, fixtureRevision: 3, result: "SIMULATED" });
+  const commentAudit = projectPath + "/atlas-comment-audit";
+  const commentQuery = new URLSearchParams({ approvalId: newComparison.approvalId, actor: "pm-atlas" });
+  const auditTrail = await request.get(`${commentAudit}?${commentQuery}`, { headers: reviewerHeaders });
+  expect(auditTrail.status()).toBe(200);
+  const auditView = await auditTrail.json();
+  expect(auditView.entries).toHaveLength(3);
+  expect(auditView.entries).toEqual(expect.arrayContaining([
+    expect.objectContaining({ outcome: "APPROVED", approvalId: newComparison.approvalId }),
+    expect.objectContaining({ outcome: "ATTEMPT_STARTED", sourceRevision: 2 }),
+    expect.objectContaining({ outcome: "SIMULATED", fixtureRevision: 3, correlationId: expect.any(String) }),
+  ]));
+  expect(JSON.stringify(auditView)).not.toContain(restoredComment);
+  expect((await request.get(commentAudit, { headers: managerHeaders })).status()).toBe(404);
+  expect((await request.get(`/api/projects/${randomUUID()}/atlas-comment-audit`, { headers: reviewerHeaders })).status()).toBe(404);
+  const auditTab = await page.context().newPage();
+  try {
+    await auditTab.goto("/");
+    await auditTab.getByRole("button", { name: /PMO administrator/ }).click();
+    await auditTab.getByRole("button", { name: /Atlas · Delivery approval/ }).click();
+    const commentPanel = auditTab.getByRole("region", { name: "Atlas comment audit" });
+    await commentPanel.getByLabel("Approval ID").fill(newComparison.approvalId);
+    await commentPanel.getByLabel("Action").selectOption("atlas_demo.comment.recorded");
+    await commentPanel.getByRole("button", { name: "Search comment audit" }).click();
+    await expect(commentPanel.getByRole("listitem")).toHaveCount(1);
+    await expect(commentPanel.getByRole("listitem")).toContainText("Fixture revision 3");
+  } finally { await auditTab.close(); }
   const newerDraft = await request.post(reportPath, { headers: leaderHeaders, data: {} });
   expect(newerDraft.status()).toBe(200);
   const newer = (await newerDraft.json()).snapshot;

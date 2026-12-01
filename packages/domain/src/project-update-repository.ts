@@ -1,6 +1,8 @@
 // TR-API-001: application port depends on contracts without schema cycles.
 import type { Actor } from "./actor.js";
-import type { AtlasApprovalView, AtlasCommentReceipt, AtlasDelayAssessment, AtlasDelayClarification, AtlasLeadershipAnswer, AtlasManagementSnapshot, AtlasReportDistributionReceipt } from "./atlas-update-approval.js";
+import type { AtlasApprovalView, AtlasCommentAuditPage, AtlasCommentAuditSearch, AtlasCommentReceipt,
+  AtlasDelayAssessment, AtlasDelayClarification, AtlasLeadershipAnswer, AtlasManagementSnapshot,
+  AtlasReportDistributionReceipt } from "./atlas-update-approval.js";
 import type { IngestionReassessmentRetry, IngestionReassessmentItem, IngestionReassessmentPage } from "./ingestion-reassessment.js";
 import type { ProjectUpdateEngagementView } from "./project-update-engagement.js";
 import type { ProjectUpdateCaptureHistory, ProjectUpdateRecipientRequestView, ProjectUpdateResponseReceipt,
@@ -53,6 +55,7 @@ export interface ProjectUpdateRepository {
   decideProjectReportApproval(actor: Actor, projectId: string, decision: ProjectReportDecision, correlationId: string): Promise<ProjectManagementSnapshot>;
   deliverProjectReport(actor: Actor, projectId: string, version: ProjectReportVersion, correlationId: string): Promise<ProjectManagementSnapshot>;
   projectReportAudit(actor: Actor, projectId: string, search: ProjectReportAuditSearch): Promise<ProjectReportAuditPage>;
+  atlasCommentAudit(actor: Actor, projectId: string, search: AtlasCommentAuditSearch): Promise<AtlasCommentAuditPage>;
   atlasManagementSnapshot(actor: Actor, projectId: string, snapshotId?: string): Promise<AtlasManagementSnapshot | null>;
   createAtlasManagementSnapshot(actor: Actor, projectId: string, correlationId: string): Promise<AtlasManagementSnapshot>;
   requestAtlasReportApproval(actor: Actor, projectId: string, request: unknown, correlationId: string): Promise<AtlasManagementSnapshot>;
