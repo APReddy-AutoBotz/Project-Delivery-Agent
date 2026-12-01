@@ -15,7 +15,7 @@ import {
   capturedReplyInterpretationRequestSchema, capturedReplyInterpretationSchema, readGroundedReplySuggestions,
   capturedReplyInterpreterMetadataSchema, type CapturedReplyInterpreter, type CapturedReplyInterpretation,
   projectUpdateEscalationContextSchema, type ProjectUpdateEscalationContext,
-  mayAccessProjectUpdateInvitation, isActiveProjectUpdateCapture, renderProjectUpdateCapture,
+  mayAccessProjectUpdateInvitation, isActiveProjectUpdateCapture, isRetainedProjectUpdateCapture, renderProjectUpdateCapture,
   atlasApprovalDecisionSchema, atlasApprovalProjectCode, atlasApprovalViewSchema, atlasComment,
   atlasCommentTemplate, atlasReplyConfirmationSchema,
   atlasCommentCommandSchema, atlasCommentReceiptSchema, type AtlasCommentReceipt,
@@ -1961,8 +1961,24 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       issuedAt: iso(row.issuedAt), expiresAt: iso(row.expiresAt),
       contentExpiresAt: iso(row.purgeAfter), asOf: iso(asOf),
     };
-    if (!(review ? isActiveProjectUpdateCapture(capture) : mayAccessProjectUpdateInvitation(capture)))
-      throw new ProjectUpdateError("DENIED");
+    if (!(review ? isActiveProjectUpdateCapture(capture) : mayAccessProjectUpdateInvitation(capture))) {
+      // Atlas reviewers can continue the optional comment and report workflow after
+      // the required facts end reminders. Other closed engagements stay unavailable.
+      if ((review !== "pm" && review !== "leadership") || row.engagementState !== "CLOSED" ||
+          row.obligationState !== "SUPERSEDED" || !isRetainedProjectUpdateCapture(capture))
+        throw new ProjectUpdateError("DENIED");
+      const [closed] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT e.id
+        FROM public."ProjectUpdateStage" s
+        JOIN public."ProjectUpdateEngagement" e
+          ON (e."customerId",e."projectId",e.id) = (s."customerId",s."projectId",s."engagementId")
+        JOIN public."AuditEvent" a ON (a."customerId",a.id) = (e."customerId",e."auditEventId")
+        WHERE s."customerId"=${current.customerId}::uuid AND s."projectId"=${projectId}::uuid
+          AND s.id=${row.stageId}::uuid AND a.event='project_update.engagement.closed'
+          AND a.detail @> jsonb_build_object('engagementId',e.id,'reason','REQUIRED_FACTS_SATISFIED')
+      `;
+      if (!closed) throw new ProjectUpdateError("DENIED");
+    }
     return { row, projectId, asOf, configuration, policy };
   }
 

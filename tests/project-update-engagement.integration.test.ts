@@ -5,7 +5,7 @@ import {
   createDatabase, DatabaseCanonicalProjectRepository, DatabaseProjectUpdateRepository,
   DatabaseProjectFactRepository, DatabaseAuthorityRepository, DatabaseReplyProviderSelection,
 } from "../packages/data/dist/index.js";
-import type { Actor } from "../packages/domain/src/index.js";
+import { atlasApprovalProjectCode, atlasCommentTemplate, type Actor } from "../packages/domain/src/index.js";
 import { canonicalFixture } from "../scripts/acceptance/canonical-projects.mjs";
 const url = process.env.PDAA_DATABASE_URL!;
 if (!url || process.env.NODE_ENV === "production" || process.env.DATA_MODE !== "synthetic" ||
@@ -46,7 +46,7 @@ const apiDatabase = {
   $queryRaw: (...args: Parameters<typeof db.$queryRaw>) => apiDatabase.$transaction(
     (tx) => (tx as typeof db).$queryRaw(...args), undefined),
 };
-async function fixture(options: { service?: string; recentProject?: boolean } = {}) {
+async function fixture(options: { service?: string; recentProject?: boolean; atlasApproval?: boolean } = {}) {
   const now = (await db.$queryRawUnsafe<{ now: Date }[]>(
     "SELECT date_trunc('milliseconds',clock_timestamp()) AS now"))[0].now;
   const previousMonday = new Date(now);
@@ -60,9 +60,10 @@ async function fixture(options: { service?: string; recentProject?: boolean } = 
   await db.portfolio.create({ data: { id: portfolioId, customerId, name: "Synthetic engagement processing" } });
   await db.accessGrant.create({ data: { customerId, subject: admin.subject,
     scopeType: "portfolio", scopeId: portfolioId, role: "pmo_admin" } });
-  const project = await new DatabaseCanonicalProjectRepository(birthDatabase(createdAt) as never).createProject(
-    admin, canonicalFixture(portfolioId), randomUUID(),
-  );
+  const canonical = canonicalFixture(portfolioId);
+  if (options.atlasApproval) canonical.code = atlasApprovalProjectCode;
+  const project = await new DatabaseCanonicalProjectRepository(birthDatabase(createdAt) as never)
+    .createProject(admin, canonical, randomUUID());
   for (const [subject, role] of [["synthetic-owner-4", "contributor"], ["synthetic-owner-1", "project_manager"]])
     await db.accessGrant.create({ data: { customerId, subject, scopeType: "project", scopeId: project.id, role } });
   const zones = { customerId, customerTimeZone: "UTC", recipientTimeZones: [] };
@@ -100,22 +101,25 @@ async function fixture(options: { service?: string; recentProject?: boolean } = 
   return { admin, service, zones, projectId: project.id, updates, activate, append, facts, change, now, retryEligible };
 }
 
-async function captureFixture() {
-  const f = await fixture();
+async function captureFixture(atlasApproval = false) {
+  const f = await fixture({ atlasApproval });
   await db.$executeRawUnsafe('INSERT INTO public."ProjectUpdateIssuanceGate"("customerId") VALUES($1::uuid) ON CONFLICT DO NOTHING', f.admin.customerId);
   const gate = await db.projectUpdateIssuanceGate.findUniqueOrThrow({ where: { customerId: f.admin.customerId } });
   if (!gate.issuanceEnabled) {
   const audit = await db.auditEvent.create({ data: { customerId: f.admin.customerId, actor: f.admin.subject,
     event: "project_update.issuance.changed", correlationId: randomUUID(), detail: { fixture: "capture integration" } } });
-  await db.projectUpdateIssuanceGate.update({ where: { customerId: f.admin.customerId },
-    data: { issuanceEnabled: true, issuanceEpoch: gate.issuanceEpoch, revision: gate.revision + 1,
-      changedAt: new Date(), auditEventId: audit.id } });
+  await db.$executeRaw`
+    UPDATE public."ProjectUpdateIssuanceGate"
+    SET "issuanceEnabled"=true, revision=revision+1, "changedAt"=date_trunc('milliseconds',clock_timestamp()),
+      "auditEventId"=${audit.id}::uuid
+    WHERE "customerId"=${f.admin.customerId}::uuid AND revision=${gate.revision}
+  `;
   }
   const configuration = { customerId: f.admin.customerId, mode: "CAPTURE", invitationLifetimeSeconds: 3600,
     contentRetentionSeconds: 86400, issuanceEpoch: gate.issuanceEpoch, responseReviewerSubjects: [f.admin.subject] };
   const owner: Actor = { customerId: f.admin.customerId, subject: "synthetic-owner-4", roles: ["contributor"] };
   const capture = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
-    () => ({ globalShadowMode: "false", configuration }));
+    () => ({ globalShadowMode: "false", configuration }), atlasApproval);
   return { ...f, capture, owner, configuration };
 }
 
@@ -240,23 +244,25 @@ it.each(["service-readable", "reviewer-private"] as const)("AC-EVD-006 / AC-UPD-
 });
 
 it.skipIf([0, 6].includes(new Date().getUTCDay()))(
-  "AC-EVD-006 / AC-AI-002 / INT-UPD-006 / INT-ADM-004: interprets with the saved provider and confirms scoped reply facts atomically", async () => {
-  const f = await captureFixture();
+  "INT-UPD-006 / INT-ADM-004 / FAIL-027: interprets with the saved provider and confirms facts despite a failed Jira comment", async () => {
+  const f = await captureFixture(true);
   const { projectId } = f, customerId = f.admin.customerId;
+  const pm: Actor = { customerId, subject: f.change.escalationRecipientSubject, roles: ["project_manager"] };
   const prior = new Date(f.now.getTime() - 7200000);
   for (const factType of ["project.status", "project.forecast"]) {
     const statement = await f.append(factType, prior);
     const sourceId = statement.entry.sourceId;
     const access = await f.facts.getSourceAccess(f.admin, { projectId, sourceId });
     await f.facts.setSourceAccess(f.admin, { projectId, sourceId, expectedRevision: access!.revision,
-      state: "AVAILABLE", readers: [f.admin.subject, f.owner.subject, f.service] }, { correlationId: randomUUID() });
+      state: "AVAILABLE", readers: [f.admin.subject, f.owner.subject, f.service, pm.subject] }, { correlationId: randomUUID() });
   }
   const activation = (await f.capture.activateEngagement(f.admin, projectId, 1, randomUUID()))!;
   await f.capture.processEngagements(1);
   const ownerHistory = await f.capture.captureHistory(f.owner, projectId);
   const { requestId, recipientPath, expiresAt } = ownerHistory.entries[0]!;
   const reply = "Status: Integration is progressing.\nForecast: 2026-12-08";
-  const response = await f.capture.submitResponse(f.owner, recipientPath!.split("/").at(-1)!, {
+  const locator = recipientPath!.split("/").at(-1)!;
+  const response = await f.capture.submitResponse(f.owner, locator, {
     text: reply, idempotencyKey: randomUUID(),
   }, randomUUID());
   const scope = { customerId, projectId }, responseId = response.responseId;
@@ -298,7 +304,8 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   await expect(reader.interpretCapturedReply(f.owner, projectId, command, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
   expect(interpret).not.toHaveBeenCalled();
   expect((await reader.captureHistory(f.admin, projectId)).entries[0]?.interpretationAvailable).toBe(true);
-  const checkedAt = new Date(), expiry = new Date(expiresAt);
+  const [clock] = await db.$queryRaw<{ now: Date }[]>`SELECT date_trunc('milliseconds',clock_timestamp()) AS now`;
+  const checkedAt = clock!.now, expiry = new Date(expiresAt);
   const auditClock = vi.spyOn(reader as unknown as { now(tx: unknown): Promise<Date> }, "now");
   try {
     const beforeDispatch = randomUUID();
@@ -341,6 +348,21 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   await expect(reader.interpretCapturedReply(f.admin, projectId, command, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
   expect((await reader.captureHistory(f.admin, projectId)).entries[0]?.interpretationAvailable).toBeUndefined();
   expect(await db.projectFactVersion.count({ where: scope })).toBe(2);
+  const accessStatus = "ACCESS_PENDING";
+  const { approvalId } = await f.capture.confirmAtlasReply(f.owner, locator, { responseId, accessStatus }, randomUUID());
+  await f.capture.decideAtlasApproval(pm, projectId, { approvalId, decision: "APPROVED" }, randomUUID());
+  const commentFailure = vi.fn();
+  const brokenComment = new DatabaseProjectUpdateRepository(
+    captureFault((sql, values) => sql.includes('INSERT INTO public."AuditEvent"') &&
+      values[3] === "atlas_demo.fixture.comment_posted", commentFailure) as never,
+    f.service, f.zones, () => ({ globalShadowMode: "false", configuration: f.configuration }), true,
+  );
+  const failedComment = randomUUID();
+  await expect(brokenComment.recordAtlasComment(pm, projectId, { approvalId }, failedComment))
+    .rejects.toMatchObject({ code: "UNAVAILABLE" });
+  expect(commentFailure).toHaveBeenCalledOnce();
+  const attemptEvents = await db.auditEvent.findMany({ where: { customerId, correlationId: failedComment } });
+  expect(attemptEvents.map(({ event }) => event)).toEqual(["atlas_demo.comment.attempt_started"]);
   const confirm = (facts: unknown[]) => f.capture.confirmCapturedFacts(f.admin, projectId, { requestId, responseId, facts }, randomUUID());
   await expect(confirm([status, { ...forecast, value: "2026-02-30" }])).rejects.toMatchObject({ code: "INVALID_REQUEST" });
   await expect(confirm([status, { ...forecast, expectedRevision: 0 }])).rejects.toMatchObject({ code: "CONFLICT" });
@@ -381,6 +403,26 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   await f.retryEligible();
   expect(await f.capture.processEngagements(1)).toBe(0);
   expect(await db.projectUpdateCapturedRequest.count({ where: scope })).toBe(capturedRequests);
+  await expect(f.capture.invitation(f.owner, locator)).rejects.toMatchObject({ code: "DENIED" });
+  await expect(f.capture.atlasApproval(f.owner, projectId)).rejects.toMatchObject({ code: "DENIED" });
+  expect(await f.capture.atlasApproval(pm, projectId)).toMatchObject({ approvalId, executionPending: true, receipt: null });
+  await expect(f.capture.recordAtlasComment(pm, projectId, { approvalId }, randomUUID()))
+    .rejects.toMatchObject({ code: "CONFLICT" });
+  expect(await db.auditEvent.count({ where: { customerId, actor: pm.subject, event: "atlas_demo.fixture.comment_posted",
+    detail: { path: ["approvalId"], equals: approvalId } } })).toBe(0);
+
+  // The synthetic Jira fixture can later confirm the exact attempted effect.
+  const attempt = attemptEvents[0]!;
+  const { decisionId, captureIssuanceEpoch, payloadDigest, marker } = attempt.detail as Record<string, string>;
+  await db.auditEvent.create({ data: { customerId, actor: pm.subject, correlationId: randomUUID(),
+    event: "atlas_demo.fixture.comment_posted", detail: { projectId, approvalId, responseId, decisionId,
+      captureIssuanceEpoch, payloadDigest, marker, attemptId: attempt.id, fixtureRevision: 1,
+      accessStatus, template: atlasCommentTemplate },
+  } });
+  const recovered = await f.capture.recordAtlasComment(pm, projectId, { approvalId }, randomUUID());
+  expect(recovered).toMatchObject({ approvalId, fixtureRevision: 1, result: "SIMULATED" });
+  expect(await f.capture.recordAtlasComment(pm, projectId, { approvalId }, randomUUID())).toEqual(recovered);
+  expect((await outbox(activation.engagementId)).some(({ state }) => state === "READY")).toBe(false);
 });
 
 it("GOLDEN-006: asks the owner to clarify an ambiguous reply before allowing status confirmation", async () => {
@@ -821,14 +863,14 @@ it("NFR-REL-002 / FR-ESC-006: epoch rotation cannot replace a still-claimed capt
   expect(await db.projectUpdateDispatchAttempt.count({ where: { outboxId: pending.id, event: "CLAIMED" } })).toBe(1);
 });
 
-function captureFault(fragment: string, onFault?: () => void) {
+function captureFault(fragment: string | ((sql: string, values: unknown[]) => boolean), onFault?: () => void) {
   return {
     $transaction: (operation: (tx: unknown) => Promise<unknown>, options: unknown) =>
       apiDatabase.$transaction(async (value) => {
         const tx = value as Parameters<Parameters<typeof db.$transaction>[0]>[0];
         return operation(new Proxy(tx, { get(target, key) {
           if (key === "$executeRawUnsafe") return async (sql: string, ...args: unknown[]) => {
-            if (sql.includes(fragment)) {
+            if (typeof fragment === "string" ? sql.includes(fragment) : fragment(sql, args)) {
               onFault?.();
               throw new Error("Synthetic capture precommit fault");
             }
