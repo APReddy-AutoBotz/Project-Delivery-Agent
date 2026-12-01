@@ -5,7 +5,8 @@ import { projectUpdateAssessmentViewSchema } from "./project-updates.js";
 import { composeLeadershipComparisonClaims, leadershipComparisonClaimsSchema, leadershipDelayClarificationClaimSchema,
   leadershipScheduleMovementText, leadershipUpdateClaimSchema, matchesLeadershipUpdateClaim, projectDelayClarificationCommandSchema,
   projectDelayClarificationSchema, projectLeadershipScheduleSchema, settledLeadershipClaimSchema } from "./project-leadership-answer.js";
-import { projectReportApprovalRequestSchema, projectReportDecisionSchema, projectReportVersionSchema } from "./project-management-draft.js";
+import { projectAuditFilters, projectReportApprovalRequestSchema, projectReportAuditPageSize,
+  projectReportDecisionSchema, projectReportVersionSchema, validProjectAuditWindow } from "./project-management-draft.js";
 
 export const atlasApprovalProjectCode = "ATLAS-APPROVAL-DEMO";
 export const atlasIntegrationMilestoneKey = "INTEGRATION-TESTING";
@@ -43,6 +44,28 @@ export const atlasCommentReceiptSchema = z.strictObject({
   result: z.literal("SIMULATED"),
 });
 export type AtlasCommentReceipt = z.infer<typeof atlasCommentReceiptSchema>;
+export const atlasCommentAuditEvents = {
+  decision: "atlas_demo.approval.decided",
+  attempt: "atlas_demo.comment.attempt_started",
+  shadowed: "atlas_demo.comment.shadow_suppressed",
+  receipt: "atlas_demo.comment.recorded",
+} as const;
+const atlasCommentAuditEvent = z.enum(atlasCommentAuditEvents);
+export const atlasCommentAuditSearchSchema = z.strictObject({
+  actor: canonicalSubjectSchema.optional(), event: atlasCommentAuditEvent.optional(),
+  approvalId: z.uuid().optional(), ...projectAuditFilters,
+}).refine(validProjectAuditWindow);
+export const atlasCommentAuditPageSchema = z.strictObject({
+  projectId: z.uuid(), next: z.uuid().nullable(),
+  entries: z.array(z.strictObject({
+    id: z.uuid(), approvalId: z.uuid(), decisionId: z.uuid(), correlationId: z.uuid(),
+    actor: canonicalSubjectSchema, event: atlasCommentAuditEvent, occurredAt: z.iso.datetime({ precision: 3 }),
+    outcome: z.enum(["APPROVED", "REJECTED", "ATTEMPT_STARTED", "SHADOWED", "SIMULATED"]),
+    sourceRevision: z.int().nonnegative().nullable(), fixtureRevision: z.int().min(1).nullable(),
+  })).max(projectReportAuditPageSize),
+});
+export type AtlasCommentAuditSearch = z.infer<typeof atlasCommentAuditSearchSchema>;
+export type AtlasCommentAuditPage = z.infer<typeof atlasCommentAuditPageSchema>;
 export const atlasScheduleSchema = projectLeadershipScheduleSchema;
 export type AtlasSchedule = z.infer<typeof atlasScheduleSchema>;
 export const atlasDelayClarificationCommandSchema = projectDelayClarificationCommandSchema;

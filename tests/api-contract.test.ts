@@ -534,6 +534,11 @@ const projectUpdateRepository: ProjectUpdateRepository = {
     id: project.id, snapshotId: project.id, actor: "pm-atlas", event: "project_report.delivered" as const,
     occurredAt: projectReportDeliveredFixture.delivery.deliveredAt, correlationId: project.id, decision: null,
   }] })),
+  atlasCommentAudit: vi.fn(async () => ({ projectId: project.id, next: null, entries: [{
+    id: project.id, approvalId: project.id, decisionId: project.id, correlationId: project.id,
+    actor: "pm-atlas", event: "atlas_demo.comment.recorded" as const, occurredAt: "2026-10-21T11:00:00.000Z",
+    outcome: "SIMULATED" as const, sourceRevision: null, fixtureRevision: 3,
+  }] })),
   atlasDelayClarification: vi.fn(async () => null),
   requestAtlasDelayClarification: vi.fn(async () => ({
     id: project.id, requestedAt: "2026-10-21T11:00:00.000Z",
@@ -1018,6 +1023,12 @@ it("CI-FND-001: every actual serialized success matches its published schema and
   await request(`${reportAudit}?actor=pm-atlas&event=project_report.delivered`, 200, pmoPortfolio);
   await request(reportAudit, 404, manager);
   await request(`${reportAudit}?from=2026-10-22T00:00:00.000Z&until=2026-10-21T00:00:00.000Z`, 400, pmoPortfolio);
+  const commentAudit = `/api/projects/${project.id}/atlas-comment-audit`;
+  const commentSearch = { actor: "pm-atlas", event: "atlas_demo.comment.recorded", approvalId: project.id };
+  await request(`${commentAudit}?${new URLSearchParams(commentSearch)}`, 200, pmoPortfolio);
+  expect(projectUpdateRepository.atlasCommentAudit).toHaveBeenCalledWith(expect.anything(), project.id, commentSearch);
+  await request(commentAudit, 404, manager);
+  await request(`${commentAudit}?event=project_report.delivered`, 400, pmoPortfolio);
   await request(`/api/projects/${project.id}/atlas-delay-clarification`, 200, manager);
   await request(`/api/projects/${project.id}/atlas-delay-clarification`, 200, leader, "POST", { scheduleRevision: 1 });
   const atlasReport = `/api/projects/${project.id}/atlas-management-snapshot`;
@@ -1322,7 +1333,7 @@ it("CI-FND-001: every actual serialized success matches its published schema and
       .map((method) => method + " " + path),
   );
   expect([...covered].sort()).toEqual(declared.sort());
-  expect(covered.size).toBe(111);
+  expect(covered.size).toBe(112);
   assertContractSnapshot(
     spec,
     JSON.parse(

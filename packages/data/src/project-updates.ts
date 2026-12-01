@@ -19,6 +19,7 @@ import {
   atlasApprovalDecisionSchema, atlasApprovalProjectCode, atlasApprovalViewSchema, atlasComment,
   atlasCommentTemplate, atlasReplyConfirmationSchema,
   atlasCommentCommandSchema, atlasCommentReceiptSchema, type AtlasCommentReceipt,
+  atlasCommentAuditEvents, atlasCommentAuditSearchSchema, atlasCommentAuditPageSchema, type AtlasCommentAuditSearch,
   atlasIntegrationMilestoneKey, atlasJiraBlockerKey, atlasJiraBlockerClaimText, atlasLeadershipAnswerSchema, atlasLeadershipFactsSchema,
   atlasScheduleCitationSchema, atlasSpreadsheetOrigin, atlasSpreadsheetRow, IngestionPersistenceError,
   composeAtlasComparisonClaims, composeAtlasDetailClaims, composeAtlasReceiptClaims,
@@ -75,7 +76,7 @@ import {
   type ProjectUpdatePreview,
   type ProjectUpdateRepository,
 } from "@pdaa/domain";
-import type { Prisma, PrismaClient as Database } from "./generated/prisma/client.js";
+import { Prisma, type PrismaClient as Database } from "./generated/prisma/client.js";
 import { actorInput, authorizeFactProject } from "./fact-authorization.js";
 import { DatabaseAuthorityRepository } from "./authority-persistence.js";
 import { DatabaseProjectFactRepository } from "./project-facts.js";
@@ -90,10 +91,8 @@ import type { DatabaseIngestionRepository } from "./ingestion-persistence.js";
 type Tx = Prisma.TransactionClient;
 
 const atlasConfirmedEvent = "atlas_demo.reply.confirmed";
-const atlasDecidedEvent = "atlas_demo.approval.decided";
-const atlasCommentEvent = "atlas_demo.comment.recorded";
-const atlasCommentAttemptEvent = "atlas_demo.comment.attempt_started";
-const atlasCommentShadowEvent = "atlas_demo.comment.shadow_suppressed";
+const { decision: atlasDecidedEvent, receipt: atlasCommentEvent, attempt: atlasCommentAttemptEvent,
+  shadowed: atlasCommentShadowEvent } = atlasCommentAuditEvents;
 const atlasFixtureCommentPostedEvent = "atlas_demo.fixture.comment_posted";
 const atlasFixtureChangedEvent = "atlas_demo.fixture.changed";
 const atlasFixtureSourceSubject = "atlas-jira-fixture";
@@ -3504,32 +3503,66 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const projectId = parseProjectId(projectValue);
     const parsed = projectReportAuditSearchSchema.safeParse(search);
     if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
-    const { actor = null, event = null, after = null, from = null, until = null } = parsed.data;
     return this.transaction(async (tx) => {
       await this.authorize(tx, current, projectId, false);
       type AuditRow = Omit<z.input<typeof projectReportAuditPageSchema.shape.entries.element>, "occurredAt"> & { occurredAt: Date };
-      const rows = await tx.$queryRaw<AuditRow[]>`
-        WITH matching AS (
-          SELECT id, actor, event, "occurredAt", "correlationId",
-            CASE WHEN event=${projectReportSavedEvent} THEN id::text ELSE detail->>'snapshotId' END AS "snapshotId",
-            CASE WHEN event=${projectReportDecidedEvent} THEN detail->>'decision' END AS decision
-          FROM public."AuditEvent"
-          WHERE "customerId"=${current.customerId}::uuid AND detail->>'projectId'=${projectId}
-            AND event IN (${projectReportSavedEvent},${projectReportRequestedEvent},${projectReportDecidedEvent},${projectReportDeliveredEvent})
-            AND (${actor}::text IS NULL OR actor=${actor}) AND (${event}::text IS NULL OR event=${event})
-            AND (${from}::timestamptz IS NULL OR "occurredAt">=(${from}::timestamptz AT TIME ZONE 'UTC'))
-            AND (${until}::timestamptz IS NULL OR "occurredAt"<(${until}::timestamptz AT TIME ZONE 'UTC'))
-        )
-        SELECT entry.* FROM matching entry
-        WHERE ${after}::uuid IS NULL OR EXISTS (
-          SELECT 1 FROM matching boundary WHERE boundary.id=${after}::uuid
-            AND (entry."occurredAt",entry.id)<(boundary."occurredAt",boundary.id)
-        )
-        ORDER BY entry."occurredAt" DESC,entry.id DESC LIMIT ${projectReportAuditPageSize + 1}`;
-      const entries = rows.slice(0, projectReportAuditPageSize).map((row) => ({ ...row, occurredAt: iso(row.occurredAt) }));
-      return projectReportAuditPageSchema.parse({ projectId, entries,
-        next: rows.length > projectReportAuditPageSize ? entries.at(-1)?.id : null });
+      const page = await this.readProjectAuditPage<AuditRow>(tx, current.customerId, projectId,
+        parsed.data, Object.values(projectReportEvents), Prisma.sql`
+          CASE WHEN event=${projectReportSavedEvent} THEN id::text ELSE detail->>'snapshotId' END AS "snapshotId",
+          CASE WHEN event=${projectReportDecidedEvent} THEN detail->>'decision' END AS decision
+        `);
+      return projectReportAuditPageSchema.parse(page);
     }, "ReadCommitted");
+  }
+
+  async atlasCommentAudit(actorValue: Actor, projectValue: string, search: AtlasCommentAuditSearch) {
+    const current = this.reportingActor(actorValue, "pmo_admin");
+    const projectId = parseProjectId(projectValue);
+    const parsed = atlasCommentAuditSearchSchema.safeParse(search);
+    if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
+    return this.transaction(async (tx) => {
+      await this.lockAtlasProject(tx, current, projectId);
+      await this.authorize(tx, current, projectId, false);
+      type AuditRow = Omit<z.input<typeof atlasCommentAuditPageSchema.shape.entries.element>, "occurredAt"> & { occurredAt: Date };
+      const approvalId = parsed.data.approvalId?.toLowerCase();
+      const page = await this.readProjectAuditPage<AuditRow>(tx, current.customerId, projectId,
+        parsed.data, Object.values(atlasCommentAuditEvents), Prisma.sql`
+          detail->>'approvalId' AS "approvalId",
+          CASE WHEN event=${atlasDecidedEvent} THEN id::text ELSE detail->>'decisionId' END AS "decisionId",
+          CASE event WHEN ${atlasDecidedEvent} THEN detail->>'decision'
+            WHEN ${atlasCommentAttemptEvent} THEN 'ATTEMPT_STARTED'
+            WHEN ${atlasCommentShadowEvent} THEN 'SHADOWED'
+            WHEN ${atlasCommentEvent} THEN 'SIMULATED' END AS outcome,
+          CASE WHEN event=${atlasCommentAttemptEvent} THEN (detail->>'sourceRevision')::int END AS "sourceRevision",
+          CASE WHEN event=${atlasCommentEvent} THEN (detail->>'fixtureRevision')::int END AS "fixtureRevision"
+        `, approvalId ? Prisma.sql`AND detail->>'approvalId'=${approvalId}` : Prisma.empty);
+      return atlasCommentAuditPageSchema.parse(page);
+    }, "ReadCommitted");
+  }
+
+  private async readProjectAuditPage<Row extends { id: string; occurredAt: Date }>(
+    tx: Tx, customerId: string, projectId: string, search: Omit<ProjectReportAuditSearch, "event"> & { event?: string },
+    events: string[], projection: Prisma.Sql, scope = Prisma.empty,
+  ) {
+    const { actor = null, event = null, after = null, from = null, until = null } = search;
+    const rows = await tx.$queryRaw<Row[]>`
+      WITH matching AS (
+        SELECT id, actor, event, "occurredAt", "correlationId", ${projection}
+        FROM public."AuditEvent"
+        WHERE "customerId"=${customerId}::uuid AND detail->>'projectId'=${projectId}
+          AND event IN (${Prisma.join(events)})
+          AND (${actor}::text IS NULL OR actor=${actor}) AND (${event}::text IS NULL OR event=${event})
+          AND (${from}::timestamptz IS NULL OR "occurredAt">=(${from}::timestamptz AT TIME ZONE 'UTC'))
+          AND (${until}::timestamptz IS NULL OR "occurredAt"<(${until}::timestamptz AT TIME ZONE 'UTC')) ${scope}
+      )
+      SELECT entry.* FROM matching entry
+      WHERE ${after}::uuid IS NULL OR EXISTS (
+        SELECT 1 FROM matching boundary WHERE boundary.id=${after}::uuid
+          AND (entry."occurredAt",entry.id)<(boundary."occurredAt",boundary.id)
+      )
+      ORDER BY entry."occurredAt" DESC,entry.id DESC LIMIT ${projectReportAuditPageSize + 1}`;
+    const entries = rows.slice(0, projectReportAuditPageSize).map((row) => ({ ...row, occurredAt: iso(row.occurredAt) }));
+    return { projectId, entries, next: rows.length > projectReportAuditPageSize ? entries.at(-1)?.id : null };
   }
 
   private async authorizeReportManager(tx: Tx, manager: Actor, projectId: string) {

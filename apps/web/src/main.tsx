@@ -33,6 +33,7 @@ import { ProjectUpdates } from "./project-updates.js";
 import { PortfolioUpdateFreshness } from "./portfolio-update-freshness.js";
 import { ProjectUpdateResponse } from "./project-update-response.js";
 import { AtlasPmApproval, atlasReviewProjectCode } from "./atlas-update-approval.js";
+import { AtlasCommentAudit } from "./atlas-comment-audit.js";
 import { AtlasLeadershipAnswer } from "./atlas-leadership-answer.js";
 import { ProjectLeadershipAnswer } from "./project-leadership-answer.js";
 import { ProjectDelayClarificationReview } from "./project-delay-clarification.js";
@@ -1089,6 +1090,11 @@ function App() {
                   <EvidenceAdmissionContext.Provider value={evidenceAdmission}>
                   <div hidden={!projectVisible}>
                   {project.data && <ProjectDetail project={project.data} />}
+                  {projectVisible && project.data?.code === atlasReviewProjectCode &&
+                    auth.data?.mode === "development" && auth.data.dataMode === "synthetic" &&
+                    me.data?.roles.includes("pmo_admin") &&
+                    <AtlasCommentAudit key={JSON.stringify([renderedSessionGeneration, selectionEpoch, me.data.subject, project.data.id])}
+                      projectId={project.data.id} request={projectRequest} isCurrent={isCurrentProjectAdmission} />}
                   {projectVisible && project.data?.code === atlasReviewProjectCode &&
                     auth.data?.mode === "development" && auth.data.dataMode === "synthetic" &&
                     me.data?.roles.includes("project_manager") &&
