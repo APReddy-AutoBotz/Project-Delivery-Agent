@@ -6,7 +6,9 @@ import { hash } from "../scripts/distribution/evidence.mjs";
 import {
   goNoticeIndex,
   goNoticeRoot,
+  gosuOriginalNoticeFile,
   isGoNoticePath,
+  readGosuOriginalNotices,
   validateGoModuleNotices,
   validateGoNoticeInventory,
   verifyGoNoticeReports,
@@ -375,6 +377,11 @@ describe("compiled Go source notice evidence", () => {
       "caddy-modules.json",
       "web.syft.json",
       "web.layers.syft.json",
+      gosuOriginalNoticeFile,
+      "database.syft.json",
+      "database.layers.syft.json",
+      "operations.syft.json",
+      "operations.layers.syft.json",
     ];
     try {
       const f = fixture();
@@ -383,7 +390,16 @@ describe("compiled Go source notice evidence", () => {
       writeFileSync(join(directory, files[0]!), f.inventoryBytes);
       writeFileSync(join(directory, files[1]!), JSON.stringify(f.sbom));
       writeFileSync(join(directory, files[2]!), JSON.stringify(layered));
+      const { bytes, binary } = readGosuOriginalNotices();
+      const gosuFile = join(directory, gosuOriginalNoticeFile);
+      writeFileSync(gosuFile, bytes.toString("utf8").replace(/\r?\n/g, "\r\n"));
+      const gosuSbom = { files: [{ location: { path: binary.path },
+        metadata: { type: "RegularFile", size: binary.size },
+        digests: [{ algorithm: "sha256", value: binary.sha256 }],
+      }] };
+      for (const name of files.slice(4)) writeFileSync(join(directory, name), JSON.stringify(gosuSbom));
       const report = {
+        files: {},
         images: {
           web: {
             goNotices: validateGoModuleNotices(f.sbom, f.inventoryBytes),
@@ -394,6 +410,11 @@ describe("compiled Go source notice evidence", () => {
         },
       };
       expect(() => verifyGoNoticeReports(directory, report)).not.toThrow();
+      Object.assign(report.files, { [gosuOriginalNoticeFile]: hash(bytes) });
+      expect(() => verifyGoNoticeReports(directory, report)).not.toThrow();
+      writeFileSync(gosuFile, bytes.toString("utf8").replace("Apache License", "Altered notice"));
+      expect(() => verifyGoNoticeReports(directory, report)).toThrow(/reviewed source/);
+      writeFileSync(gosuFile, bytes);
       report.images.web.allLayers.goNotices.noticeFiles = 0;
       expect(() => verifyGoNoticeReports(directory, report)).toThrow(
         /reconciliation differs/,

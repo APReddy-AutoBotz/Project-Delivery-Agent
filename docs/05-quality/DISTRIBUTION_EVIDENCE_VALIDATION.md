@@ -101,6 +101,18 @@ foundation/documentation workflows passed, with independent exact-candidate and
 fresh-evidence reviews. Its initial collector-limit failure remains historical;
 only the corrected candidate's successful complete evidence was accepted.
 
+## Gosu original notices
+
+The database and operations image inventories identify the same installed
+`gosu` bytes as the publisher's Linux amd64 1.19 asset. The original
+license and patent texts cover gosu, Go 1.24.6, `github.com/moby/sys/user`
+v0.1.0 and `golang.org/x/sys` v0.1.0. The Go module archives match the
+checksums in the publisher's `go.sum`. The collector retains the full
+originals and verifies the installed binary hash in both scanner scopes.
+The bundle is available for the distribution notice review.
+[Publisher asset](https://github.com/tianon/gosu/releases/tag/1.19) ·
+[Publisher checksums](https://github.com/tianon/gosu/blob/1.19/go.sum)
+
 ## Gosu advisory batch, 2026-09-09
 
 Schema 10 keeps 85 files. Policy/analysis/ledger version 2 supports 23 independently
