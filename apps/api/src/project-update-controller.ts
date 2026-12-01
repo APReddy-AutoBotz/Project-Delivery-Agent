@@ -14,10 +14,14 @@ import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { IdentityService } from "@pdaa/platform";
 import { z } from "zod";
 import { atlasManagementPreview, renderAtlasManagementSnapshot, renderProjectManagementDraft } from "./atlas-management-snapshot.js";
+import { leadershipClaims, validateLeadershipDraft, wantsLeadershipStream, type LeadershipAnswer, type LeadershipDraft,
+  type LeadershipView } from "./leadership-stream.js";
 import {
+  atlasLeadershipAnswerSchema,
   atlasManagementOutputSchema,
   atlasReportDecisionSchema,
   projectFactIdSchema,
+  projectLeadershipAnswerSchema,
   projectUpdatePolicyChangeSchema,
   projectUpdateEngagementActivationSchema,
   projectUpdateCaptureGenerationSchema,
@@ -47,7 +51,10 @@ import {
 type Request = {
   headers: Record<string, string | undefined>;
   correlationId: string;
+  method: string;
+  leadershipOrder?: string[];
 };
+export const LEADERSHIP_DRAFT = "LEADERSHIP_DRAFT";
 export const PROJECT_UPDATE_REPOSITORY = "PROJECT_UPDATE_REPOSITORY";
 export const unavailableProjectUpdateRepository: ProjectUpdateRepository = {
   async updateSuggestions() { throw new ProjectUpdateError("UNAVAILABLE"); },
@@ -139,6 +146,7 @@ export class ProjectUpdateController {
     @Inject(PROJECT_UPDATE_REPOSITORY)
     private readonly repository: ProjectUpdateRepository,
     @Inject(IdentityService) private readonly identity: IdentityService,
+    @Inject(LEADERSHIP_DRAFT) private readonly draft: LeadershipDraft | null,
   ) {}
 
   private async actor(req: Request): Promise<Actor> {
@@ -170,6 +178,27 @@ export class ProjectUpdateController {
       }
       throw error;
     }
+  }
+
+  private async leadershipAnswer<T extends LeadershipAnswer>(req: Request, projectId: string, view: LeadershipView,
+    schema: z.ZodType<T>, read: (actor: Actor) => Promise<T>) {
+    const load = async () => {
+      const answer = await this.run(async () => read(await this.actor(req)));
+      if (wantsLeadershipStream(req.headers.accept) && "projectId" in answer &&
+          answer.projectId !== projectId.toLowerCase()) throw new HttpException("", 500);
+      return answer;
+    };
+    const answer = await load();
+    if (!this.draft || req.method === "HEAD" || !wantsLeadershipStream(req.headers.accept)) return answer;
+    const parsed = schema.safeParse(answer);
+    if (!parsed.success) throw new HttpException("", 500);
+    const slots = leadershipClaims(view, parsed.data).map(({ slot }) => slot);
+    if (slots.length < 2) return answer;
+    try {
+      req.leadershipOrder = validateLeadershipDraft(await this.draft(slots.slice()), slots);
+    } catch { /* Use the deterministic order when drafting is unavailable. */ }
+    // The model may have been waiting while the viewer's grants or sources changed.
+    return load();
   }
 
   @Get("project-update-policy")
@@ -208,16 +237,17 @@ export class ProjectUpdateController {
 
   @Get("atlas-leadership-answer")
   async atlasLeadershipAnswer(@Req() req: Request, @Param("id") rawId: string, @Query("priorSnapshotId") priorSnapshotId?: string) {
-    const actor = await this.actor(req);
-    if (!z.uuid().optional().safeParse(priorSnapshotId).success) throw new HttpException("", 400);
-    return this.run(() => this.repository.atlasLeadershipAnswer(actor, this.projectId(rawId), priorSnapshotId));
+    return this.leadershipAnswer(req, rawId, "atlas", atlasLeadershipAnswerSchema, actor => {
+      if (!z.uuid().optional().safeParse(priorSnapshotId).success) throw new HttpException("", 400);
+      return this.repository.atlasLeadershipAnswer(actor, this.projectId(rawId), priorSnapshotId);
+    });
   }
 
   @Post("leadership-answer")
   @HttpCode(200)
   async projectLeadershipAnswer(@Req() req: Request, @Param("id") rawId: string, @Body() question: unknown) {
-    const actor = await this.actor(req);
-    return this.run(() => this.repository.projectLeadershipAnswer(actor, this.projectId(rawId), question));
+    return this.leadershipAnswer(req, rawId, "project", projectLeadershipAnswerSchema,
+      actor => this.repository.projectLeadershipAnswer(actor, this.projectId(rawId), question));
   }
 
   @Get("delay-clarification")

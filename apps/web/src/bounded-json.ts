@@ -87,6 +87,19 @@ export async function readBoundedUtf8Text(response: Response, limit: number, com
   } finally { releaseReader(reader, completion, end); }
 }
 
+export async function readLeadershipEventAnswer(response: Response, onUnavailable: () => void,
+  completion: Completion = () => {}): Promise<unknown> {
+  const text = await readBoundedUtf8Text(response, 65_536, completion, onUnavailable);
+  const frames = text.split("\n\n");
+  const answerPrefix = "event: answer\ndata: ";
+  if (frames.pop() !== "") throw new Error("Response unavailable");
+  const answer = frames.pop();
+  if (!answer?.startsWith(answerPrefix) || frames.length > 24 ||
+      frames.some(frame => !frame.startsWith("event: claim\ndata: "))) throw new Error("Response unavailable");
+  try { return JSON.parse(answer.slice(answerPrefix.length)); }
+  catch { throw new Error("Response unavailable"); }
+}
+
 // Drain without retaining bytes so the existing disclosure recorder can observe
 // complete denial bodies. The caller holds its request lease until this settles.
 export async function discardResponse(response: Response, completion?: Completion): Promise<void> {

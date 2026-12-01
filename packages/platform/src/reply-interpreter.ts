@@ -46,11 +46,12 @@ async function completionContent(response: Response) {
   return completion.parse(body).choices[0]!.message.content;
 }
 
-export function loadCapturedReplyInterpreter(
+function loadSyntheticCompletion(
   path: string | undefined,
   config: Pick<Config, "DATA_MODE" | "DEPLOYMENT_MODE" | "NODE_ENV">,
-  request: typeof fetch = fetch,
-): CapturedReplyInterpreter | undefined {
+  request: typeof fetch,
+  purpose: "Reply interpretation" | "Leadership drafting",
+) {
   if (!path) return undefined;
   try {
     if (config.DATA_MODE !== "synthetic" || config.DEPLOYMENT_MODE !== "local" || config.NODE_ENV === "production") throw new Error();
@@ -60,20 +61,14 @@ export function loadCapturedReplyInterpreter(
     const endpoint = new URL(parsed.endpoint);
     if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.search ||
         endpoint.hash || !endpoint.pathname.endsWith("/chat/completions")) throw new Error();
-    const bearer = readSecretFile(parsed.bearerFile, "PDAA_REPLY_INTERPRETATION_BEARER");
+    const bearer = readSecretFile(parsed.bearerFile, purpose === "Reply interpretation"
+      ? "PDAA_REPLY_INTERPRETATION_BEARER" : "PDAA_LEADERSHIP_DRAFT_BEARER");
     if (!/^[!-~]{1,4096}$/u.test(bearer)) throw new Error();
     let active = false;
     return {
-      metadata: { provider: "OPENAI_COMPATIBLE", model: parsed.model,
-        promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1" },
-      async interpret(text, allowed): Promise<unknown> {
-        const explicit = extractExplicitCapturedFacts(text, true);
-        const reply = allowed.flatMap((factType) => {
-          const value = explicit[factType];
-          return value === undefined ? [] : [`${factType === "project.status" ? "Status" : "Forecast"}: ${value}`];
-        }).join("\n");
-        if (!reply) return { suggestions: [] };
-        if (active) throw new Error("Reply interpretation unavailable");
+      model: parsed.model,
+      async complete(instructions: string, input: unknown): Promise<unknown> {
+        if (active) throw new Error(purpose + " unavailable");
         active = true;
         try {
           const response = await request(endpoint, {
@@ -81,19 +76,53 @@ export function loadCapturedReplyInterpreter(
             headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
             body: JSON.stringify({ model: parsed.model, store: false, max_completion_tokens: 400,
               response_format: { type: "json_object" },
-              messages: [{ role: "system", content: prompt },
-                { role: "user", content: JSON.stringify({ allowedFactTypes: allowed, reply }) }],
+              messages: [{ role: "system", content: instructions },
+                { role: "user", content: JSON.stringify(input) }],
             }),
           });
           return JSON.parse(await completionContent(response)) as unknown;
         } catch {
-          throw new Error("Reply interpretation unavailable");
+          throw new Error(purpose + " unavailable");
         } finally {
           active = false;
         }
       },
     };
   } catch {
-    throw new Error("Reply interpretation configuration unavailable");
+    throw new Error(purpose + " configuration unavailable");
   }
+}
+
+export function loadCapturedReplyInterpreter(
+  path: string | undefined,
+  config: Pick<Config, "DATA_MODE" | "DEPLOYMENT_MODE" | "NODE_ENV">,
+  request: typeof fetch = fetch,
+): CapturedReplyInterpreter | undefined {
+  const client = loadSyntheticCompletion(path, config, request, "Reply interpretation");
+  if (!client) return undefined;
+  return {
+    metadata: { provider: "OPENAI_COMPATIBLE", model: client.model,
+      promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1" },
+    async interpret(text, allowed) {
+      const explicit = extractExplicitCapturedFacts(text, true);
+      const reply = allowed.flatMap((factType) => {
+        const value = explicit[factType];
+        return value === undefined ? [] : [`${factType === "project.status" ? "Status" : "Forecast"}: ${value}`];
+      }).join("\n");
+      return reply ? client.complete(prompt, { allowedFactTypes: allowed, reply }) : { suggestions: [] };
+    },
+  };
+}
+
+export function loadLeadershipDraft(
+  path: string | undefined,
+  config: Pick<Config, "DATA_MODE" | "DEPLOYMENT_MODE" | "NODE_ENV">,
+  request: typeof fetch = fetch,
+) {
+  const client = loadSyntheticCompletion(path, config, request, "Leadership drafting");
+  if (!client) return undefined;
+  return (available: readonly string[]) => client.complete(
+    "Arrange the provided leadership evidence slots in a useful briefing order. Return a JSON object with only an order array. Use each exact slot once.",
+    { slots: available },
+  );
 }

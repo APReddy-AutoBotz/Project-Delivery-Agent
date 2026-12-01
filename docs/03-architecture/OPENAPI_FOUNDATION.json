@@ -40907,6 +40907,12 @@
                   ],
                   "additionalProperties": false
                 }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                  "description": "Request Accept: text/event-stream. Validated claim events carry a slot and claim. The final answer event uses the JSON response schema."
+                }
               }
             }
           },
@@ -42323,6 +42329,12 @@
                       "additionalProperties": false
                     }
                   ]
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                  "description": "Request Accept: text/event-stream. Validated claim events carry a slot and claim. The final answer event uses the JSON response schema."
                 }
               }
             }
