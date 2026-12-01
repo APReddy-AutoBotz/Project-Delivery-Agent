@@ -24,7 +24,7 @@ export async function verifyIngestionAssuranceUpgrade(sourceUrl) {
   const config = { host: locator.hostname, port: Number(locator.port), database: name,
     user: decodeURIComponent(locator.username), password: decodeURIComponent(locator.password), ssl: false };
   const migrations = readMigrations("packages/data/prisma/migrations");
-  assert.equal(migrations.length, 42);
+  assert.equal(migrations.length, 43);
   assert.equal(migrations[28].name, "202611180001_csv_comparison_validation_cost");
   assert.equal(migrations[29].name, "202611190001_xlsx_receipt_codec");
   assert.equal(migrations[30].name, "202611190002_xlsx_source_genesis");
@@ -39,6 +39,7 @@ export async function verifyIngestionAssuranceUpgrade(sourceUrl) {
   assert.equal(migrations[39].name, "202611230001_delivery_concern");
   assert.equal(migrations[40].name, "202611280001_scrum_master_role");
   assert.equal(migrations[41].name, "202611280002_canonical_work_item_capacity");
+  assert.equal(migrations[42].name, "202612020001_team_lead_role");
   await migrateDatabase(config, migrations.slice(0, 24));
   const db = createDatabase(locator.toString());
   // Project released columns explicitly before and after the additive workbook discriminator.

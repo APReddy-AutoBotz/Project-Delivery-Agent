@@ -4,6 +4,7 @@ export const roles = [
   "leadership",
   "project_manager",
   "scrum_master",
+  "team_lead",
   "portfolio_manager",
   "contributor",
   "pmo_admin",
