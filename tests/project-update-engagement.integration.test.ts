@@ -237,7 +237,7 @@ it.each(["service-readable", "reviewer-private"] as const)("AC-EVD-006 / AC-UPD-
   expect(await db.projectFactVersion.count({ where: { customerId, projectId } })).toBe(2);
 });
 
-it("AC-EVD-006 / AC-AI-002: interprets a scoped reply and confirms requested facts before replanning", async () => {
+it("AC-EVD-006 / AC-AI-002 / INT-UPD-006: confirms scoped reply facts and suppresses reminders atomically", async () => {
   const f = await captureFixture();
   const { projectId } = f, customerId = f.admin.customerId;
   const prior = new Date(f.now.getTime() - 7200000);
@@ -320,7 +320,22 @@ it("AC-EVD-006 / AC-AI-002: interprets a scoped reply and confirms requested fac
   await expect(confirm([status, { ...forecast, value: "2026-02-30" }])).rejects.toMatchObject({ code: "INVALID_REQUEST" });
   await expect(confirm([status, { ...forecast, expectedRevision: 0 }])).rejects.toMatchObject({ code: "CONFLICT" });
   expect(await db.projectFactVersion.count({ where: scope })).toBe(2);
-  expect((await outbox(activation.engagementId)).some(({ state }) => state === "READY")).toBe(true);
+  const beforeSuppression = await outbox(activation.engagementId);
+  expect(beforeSuppression.some(({ state }) => state === "READY")).toBe(true);
+  const suppressionFault = vi.fn();
+  const broken = new DatabaseProjectUpdateRepository(
+    captureFault(`UPDATE public."ProjectUpdateOutbox" SET state='SUPPRESSED'`, suppressionFault) as never,
+    f.service, f.zones, () => ({ globalShadowMode: "false", configuration: f.configuration }),
+  );
+  const failedConfirmation = randomUUID();
+  await expect(broken.confirmCapturedFacts(f.admin, projectId, { ...command, facts: [status, forecast] }, failedConfirmation))
+    .rejects.toMatchObject({ code: "UNAVAILABLE" });
+  expect(suppressionFault).toHaveBeenCalledOnce();
+  expect(await db.projectFactVersion.count({ where: scope })).toBe(2);
+  expect(await db.auditEvent.count({ where: { customerId, correlationId: failedConfirmation } })).toBe(0);
+  const afterFailure = await outbox(activation.engagementId);
+  expect(afterFailure).toHaveLength(beforeSuppression.length);
+  expect(afterFailure).toEqual(expect.arrayContaining(beforeSuppression));
 
   const receipts = await confirm([status, forecast]);
   expect(receipts).toMatchObject([
@@ -334,6 +349,10 @@ it("AC-EVD-006 / AC-AI-002: interprets a scoped reply and confirms requested fac
   expect(event).toMatchObject({ customerId,
     detail: { projectId, requestId, responseId, versionId: version.id, evidenceId: version.evidenceId } });
   expect((await outbox(activation.engagementId)).some(({ state }) => state === "READY")).toBe(false);
+  const capturedRequests = await db.projectUpdateCapturedRequest.count({ where: scope });
+  await f.retryEligible();
+  expect(await f.capture.processEngagements(1)).toBe(0);
+  expect(await db.projectUpdateCapturedRequest.count({ where: scope })).toBe(capturedRequests);
 });
 
 it("GOLDEN-006: asks the owner to clarify an ambiguous reply before allowing status confirmation", async () => {
@@ -774,14 +793,17 @@ it("NFR-REL-002 / FR-ESC-006: epoch rotation cannot replace a still-claimed capt
   expect(await db.projectUpdateDispatchAttempt.count({ where: { outboxId: pending.id, event: "CLAIMED" } })).toBe(1);
 });
 
-function captureFault(fragment: string) {
+function captureFault(fragment: string, onFault?: () => void) {
   return {
     $transaction: (operation: (tx: unknown) => Promise<unknown>, options: unknown) =>
       apiDatabase.$transaction(async (value) => {
         const tx = value as Parameters<Parameters<typeof db.$transaction>[0]>[0];
         return operation(new Proxy(tx, { get(target, key) {
           if (key === "$executeRawUnsafe") return async (sql: string, ...args: unknown[]) => {
-            if (sql.includes(fragment)) throw new Error("Synthetic capture precommit fault");
+            if (sql.includes(fragment)) {
+              onFault?.();
+              throw new Error("Synthetic capture precommit fault");
+            }
             return target.$executeRawUnsafe(sql, ...args);
           };
           const selected = Reflect.get(target, key);
