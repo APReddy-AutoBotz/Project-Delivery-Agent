@@ -236,6 +236,22 @@ Checkpoint `125e1cf672906a398030aadfa0973fa7a87b4bd1` passed hosted Documentatio
 - Stage 2b scheduling/lineage [PR #107](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/107): reviewed candidate `ae856847196d6894cc43c751bac8dbc6f321b96a`, merge `ef56807e78a115a458e250f60a475ff2ce6730e4`, identical tree `ac40c6d253d9cfc0f50dc3cd0a901ee38fa51c47`. Exact-candidate Foundation 36727288467 and Documentation 36727288447 passed; post-merge Foundation 36732009209 and Documentation 36732009414 passed. Native verify passed 1,624 unit, 135 integration and 39 browser tests and populated 78-table restore. This prerequisite added no activation or adapter.
 - Stage 2a storage [PR #106](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/106): reviewed candidate `ffc81b3f1e7bcd841625142670bae3b692576007`, merge `a40908840185e7fe4246137ac076261ad4ba834e`, identical tree `7df480462d1d0296dc8dd067ba10f0f946972947`. Exact-candidate Foundation 36725454443 and Documentation 36725454314 passed; post-merge Foundation 36731551729 and Documentation 36731551679 passed. Local execution remains unavailable because the desktop process helper fails before launching PowerShell; required checks run in hosted CI. Native synthetic fixtures test atomic stage/intent commit, uniqueness, concurrent claims, pre-handoff lease expiry, terminal uncertain handoff, reason persistence, immutable receipts, finite ACL reconstruction, empty prefix upgrades and populated restore. They do not prove live email or a recipient response workflow.
 
+## Confirmation with optional Jira write-back
+
+For AC-UPD-006 and FAIL-027, exercise a failed optional Atlas comment
+attempt in the existing native confirmation case. Confirm the required
+facts after the attempt fails and verify that confirmation closes the
+engagement, suppresses pending reminders and leaves the optional attempt
+available to the authorized PM for reconciliation. Use the existing
+captured-fact, approval and attempt records.
+
+Atlas reviewers retain access to the current-generation evidence when the
+engagement's audited close reason is required facts satisfied. Existing
+scope, source access, policy revision, retention and restore checks still
+apply. The owner invitation and generic response review still require an
+active engagement. Reverting the authorization change restores the earlier
+Atlas review gate. The change uses the existing audit records and schema.
+
 ## Completion summary
 
 Pending staged implementation and criterion-specific evidence. Issue #9 remains open; accepted-story totals remain R0 3/5 and R1 2/33.

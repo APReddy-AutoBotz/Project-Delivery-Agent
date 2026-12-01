@@ -109,10 +109,19 @@ export function isActiveProjectUpdateCapture(value: unknown): boolean {
   return parsed.success && activeCapture(parsed.data);
 }
 
+/** Evidence checks for a reviewer of a capture whose engagement has been satisfied. */
+export function isRetainedProjectUpdateCapture(value: unknown): boolean {
+  const parsed = projectUpdateInvitationGateSchema.safeParse(value);
+  return parsed.success && retainedCapture(parsed.data);
+}
+
 function activeCapture(input: z.infer<typeof projectUpdateInvitationGateSchema>): boolean {
+  return input.obligationOpen && input.engagementActive && retainedCapture(input);
+}
+
+function retainedCapture(input: z.infer<typeof projectUpdateInvitationGateSchema>): boolean {
   return input.sameCustomer && input.currentRecipientRoleAndGrant &&
-    input.actorRoleMatchesGrant && input.currentOwnerRoleAndGrant &&
-    input.obligationOpen && input.engagementActive && input.policyCurrent &&
+    input.actorRoleMatchesGrant && input.currentOwnerRoleAndGrant && input.policyCurrent &&
     input.generationCurrent && input.captureCommitted && input.globalShadowOff &&
     input.captureConfigured && input.issuanceEpochCurrent && input.restoreGateOpen &&
     input.recipientReadsEveryDependency && input.viewerReadsEveryDependency &&
