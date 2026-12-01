@@ -14,6 +14,7 @@ overrides:
   multer: 2.5.0
   mysql2: 3.23.1
   picomatch@4.0.7: npm:@ryotsu/picomatch@4.0.7-a
+  pptxgenjs@4.0.1>https: '-'
   proxy-addr: 2.0.8
   source-map-js: 1.2.2
   vite: 7.3.7
@@ -1868,9 +1869,6 @@ packages:
   http-errors@2.0.1:
     resolution: {integrity: sha512-4FbRdAX+bSdmo4AUFuS0WNiPz8NgFt+r8ThgNWmlrjQjt1Q7ZR9+zTlce2859x4KSXrwIsaeTqDoKQmtP8pLmQ==}
     engines: {node: '>= 0.8'}
-
-  https@1.0.0:
-    resolution: {integrity: sha512-4EC57ddXrkaF0x83Oj8sM6SLQHAWXw90Skqu2M4AEWENZ3F02dFJE/GARA8igO79tcgYqGrD7ae4f5L3um2lgg==}
 
   iconv-lite@0.7.3:
     resolution: {integrity: sha512-IKXpvIzjnC9XTAUbVBcMfGS0EPaIXtW6v+zr+RRp+hqULEpo0owZax6wyRwPOJbWbzjYspQwusTsfVr0ifh4uQ==}
@@ -4462,8 +4460,6 @@ snapshots:
       statuses: 2.0.2
       toidentifier: 1.0.1
 
-  https@1.0.0: {}
-
   iconv-lite@0.7.3:
     dependencies:
       safer-buffer: 2.1.2
@@ -4832,7 +4828,6 @@ snapshots:
   pptxgenjs@4.0.1:
     dependencies:
       '@types/node': 22.20.5
-      https: 1.0.0
       image-size: 2.1.0
       jszip: 3.10.2
 

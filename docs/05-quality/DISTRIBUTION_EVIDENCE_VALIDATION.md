@@ -238,6 +238,19 @@ the scoped failed-job retry succeeded. All ten accepted image/scope comparisons
 passed, accounting for notice additions and explicit generated-file hash changes.
 Its merged-main CI also passed. Complete distribution approval remains open.
 
+## PowerPoint dependency notices
+
+The API and worker images carry the same `isarray@1.0.0` manifest and
+README as the lockfile-matched package archive. The README contains the
+complete MIT notice. The collector captures
+that exact file and checks its digest and supplying layer in the runtime
+and all-layer scans. [npm archive](https://registry.npmjs.org/isarray/-/isarray-1.0.0.tgz)
+
+The `https@1.0.0` archive contains only a manifest. PptxGenJS 4.0.1 uses
+the Node `node:https` module. The workspace override removes the
+metadata-only dependency from PptxGenJS's installed tree. Distribution
+approval still requires the existing review. [npm archive](https://registry.npmjs.org/https/-/https-1.0.0.tgz)
+
 ## Node supplemental original notices, 2026-09-08
 
 The current increment packages original source attribution for two existing Node
