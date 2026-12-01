@@ -2702,6 +2702,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           { detail: { path: ["scheduleRevision"], equals: schedule.revision } },
           { detail: { path: ["captureIssuanceEpoch"], equals: configuration.issuanceEpoch } },
         ] },
+      orderBy: [{ occurredAt: "asc" }, { id: "asc" }],
       select: { id: true, occurredAt: true },
     });
     return { pm, schedule, closed: closed ? { id: closed.id, confirmedAt: iso(closed.occurredAt) } : undefined, clarification: saved
