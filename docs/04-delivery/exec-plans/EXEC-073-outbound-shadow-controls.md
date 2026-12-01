@@ -52,4 +52,22 @@ Reuse the existing Atlas browser and native notification cases. Verify the
 administrator command, stale revision, denial for a scoped role, audit
 receipt and continued proposal after suppression. Before reverting, carry any
 active application restrictions into the operator's deployment settings.
-Live delivery and scoped PMO controls remain separate release work.
+Live delivery retains its release gates.
+
+## Project-scoped PMO controls
+
+A PMO administrator with a current project or owning portfolio grant can
+manage additional restrictions on that project's page. The global option
+shadows all outbound actions for the selected project. The connector and
+action options use the same form and settings as the installation panel.
+Installation restrictions always apply. A project change records the
+project ID, actor, revision and correlation in a separate audit event.
+
+Reads and writes check the current grant. The form clears as soon as a read
+or write returns a permission denial. The write takes the same project
+row lock as dispatch, so each action uses the policy committed before it
+acquires that lock. The receipt history remains available under its existing
+authorization. Verify that a PMO change suppresses only the authorized
+project's due notification, a different project remains eligible, and
+revocation denies reads and updates. Before reverting, cover active project
+restrictions with equivalent installation settings.

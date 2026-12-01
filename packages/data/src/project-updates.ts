@@ -1823,7 +1823,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
             if (Date.parse(check.scheduledAt) > Date.parse(check.candidateAt))
               await this.deferStage(tx, current, projectId, stage, check.scheduledAt, check.deferralReasons[0]!, correlationId);
             else if (stage.mode === "SHADOW" || this.notificationShadowed() ||
-                await this.outboundShadow?.blocks(tx, customerId, "update-notification"))
+                await this.outboundShadow?.blocks(tx, customerId, projectId, "update-notification"))
               await this.suppressStage(tx, current, projectId, stage, "SHADOW_MODE", correlationId);
             else {
               const sequenceWait = await this.captureSequenceWait(tx, current, projectId, stage, prepared.policy);
@@ -4105,7 +4105,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       if (!await this.matchAtlasCommentBase(tx, current, projectId, correlationId, view, confirmationId)) return null;
       // Apply shadow before claiming so the proposal can be retried if the restriction is lifted.
       if (this.captureReader?.().commentShadowed === true ||
-          await this.outboundShadow?.blocks(tx, current.customerId, "jira-comment")) {
+          await this.outboundShadow?.blocks(tx, current.customerId, projectId, "jira-comment")) {
         await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentShadowEvent, {
           projectId, approvalId: view.approvalId, decisionId, reason: "SHADOW_MODE",
         });
@@ -4129,7 +4129,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           if (attemptId !== claimed.attemptId) throw new ProjectUpdateError("CONFLICT");
           if (!await this.matchAtlasCommentBase(tx, current, projectId, correlationId, view, confirmationId)) return false;
           if (this.captureReader?.().commentShadowed === true ||
-              await this.outboundShadow?.blocks(tx, current.customerId, "jira-comment")) {
+              await this.outboundShadow?.blocks(tx, current.customerId, projectId, "jira-comment")) {
             await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentShadowEvent, {
               projectId, approvalId: view.approvalId, decisionId, attemptId, reason: "SHADOW_MODE",
             });

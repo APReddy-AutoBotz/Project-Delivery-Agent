@@ -920,6 +920,19 @@ export const contracts: Record<string, RouteContract> = {
     response: outboundShadowViewSchema,
     errors: [400, 409, 503],
   },
+  "get /api/projects/{id}/outbound-shadow": {
+    status: 200,
+    parameters: { id: z.uuid() },
+    response: outboundShadowViewSchema,
+    errors: [404, 503],
+  },
+  "post /api/projects/{id}/outbound-shadow": {
+    status: 200,
+    parameters: { id: z.uuid() },
+    request: outboundShadowCommandSchema,
+    response: outboundShadowViewSchema,
+    errors: [400, 404, 409, 503],
+  },
   "post /api/platform/reply-provider/selection": {
     status: 200,
     request: replyProviderSelectionCommandSchema,

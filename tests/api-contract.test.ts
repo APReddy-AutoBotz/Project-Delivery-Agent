@@ -673,6 +673,14 @@ const outboundShadow = {
   async save(_actor: unknown, { expectedRevision, ...restrictions }: OutboundShadowCommand) {
     return { state: "SAVED", policy: { ...restrictions, revision: expectedRevision + 1 } } as const;
   },
+  async readProject(_actor: unknown, id: string) {
+    if (id !== project.id) return null;
+    return { policy: await this.read(), installation: await this.read() };
+  },
+  async saveProject(actor: unknown, id: string, command: OutboundShadowCommand) {
+    if (id !== project.id) return { state: "DENIED" } as const;
+    return { ...await this.save(actor, command), installation: await this.read() };
+  },
 };
 
 beforeAll(async () => {
@@ -1047,6 +1055,12 @@ it("CI-FND-001: every actual serialized success matches its published schema and
   expect(await request("/api/platform/outbound-shadow", 200, operator, "POST",
     { global: true, connectors: ["smtp"], actions: ["jira-comment"], expectedRevision: 0 }))
     .toMatchObject({ global: true, connectors: ["smtp"], actions: ["jira-comment"], revision: 1 });
+  const projectShadow = `/api/projects/${project.id}/outbound-shadow`;
+  await request(projectShadow, 200, pmoPortfolio);
+  await request(projectShadow, 404, manager);
+  expect(await request(projectShadow, 200, pmoPortfolio, "POST",
+    { global: false, connectors: ["smtp"], actions: [], expectedRevision: 0 }))
+    .toMatchObject({ global: false, connectors: ["smtp"], actions: [], revision: 1 });
   await request("/api/platform/reply-provider/selection", 200, operator, "POST",
     { providerId: "fixture-a", expectedRevision: 1 });
   expect(await request("/api/platform/reply-provider/check", 200, operator, "POST", { expectedRevision: 1 }))
@@ -1393,7 +1407,7 @@ it("CI-FND-001: every actual serialized success matches its published schema and
       .map((method) => method + " " + path),
   );
   expect([...covered].sort()).toEqual(declared.sort());
-  expect(covered.size).toBe(113);
+  expect(covered.size).toBe(115);
   assertContractSnapshot(
     spec,
     JSON.parse(

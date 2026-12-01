@@ -843,6 +843,46 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
     await commentPanel.getByRole("button", { name: "Search comment audit" }).click();
     await expect(commentPanel.getByRole("listitem")).toHaveCount(1);
     await expect(commentPanel.getByRole("listitem")).toContainText("Fixture revision 3");
+    const shadowPath = projectPath + "/outbound-shadow";
+    const controls = auditTab.getByRole("group", { name: "Project outbound shadow controls" });
+    await controls.getByRole("checkbox", { name: "Update notifications" }).check();
+    const [updated] = await Promise.all([
+      auditTab.waitForResponse((response) => new URL(response.url()).pathname === shadowPath &&
+        response.request().method() === "POST"),
+      auditTab.getByRole("button", { name: "Save shadow controls" }).click(),
+    ]);
+    expect(updated.status()).toBe(200);
+    const saved = await updated.json();
+    expect(saved).toMatchObject({ actions: ["update-notification"], revision: 1 });
+    expect((await request.get(shadowPath, { headers: managerHeaders })).status()).toBe(404);
+    expect((await request.get(`/api/projects/${randomUUID()}/outbound-shadow`, { headers: reviewerHeaders })).status()).toBe(404);
+    expect((await request.post(shadowPath, {
+      headers: reviewerHeaders,
+      data: { expectedRevision: saved.revision, global: false, connectors: [], actions: [] },
+    })).status()).toBe(200);
+    await auditTab.evaluate((path) => {
+      const fetch = window.fetch.bind(window);
+      let revoked = false;
+      window.fetch = (resource, init) => {
+        if (resource !== path) return fetch(resource, init);
+        if (init?.method !== "POST") return revoked
+          ? Promise.resolve(new Response("{}", { status: 404 }))
+          : fetch(resource, init);
+        revoked = true;
+        const state = window as Window & { releaseShadowDenial?: () => void };
+        const body = new ReadableStream({ start(controller) {
+          state.releaseShadowDenial = () => { controller.enqueue(new TextEncoder().encode("{}")); controller.close(); };
+        } });
+        return Promise.resolve(new Response(body, { status: 404 }));
+      };
+    }, shadowPath);
+    await auditTab.getByRole("button", { name: "Save shadow controls" }).click();
+    await expect.poll(() => auditTab.evaluate(() => Boolean(
+      (window as Window & { releaseShadowDenial?: () => void }).releaseShadowDenial,
+    ))).toBe(true);
+    await expect(controls).toHaveCount(0);
+    await expect(commentPanel).toBeVisible();
+    await auditTab.evaluate(() => (window as Window & { releaseShadowDenial: () => void }).releaseShadowDenial());
   } finally { await auditTab.close(); }
   const newerDraft = await request.post(reportPath, { headers: leaderHeaders, data: {} });
   expect(newerDraft.status()).toBe(200);

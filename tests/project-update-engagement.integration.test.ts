@@ -1096,6 +1096,42 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))("INT-APP-006: a scoped notifi
   }
 });
 
+it.skipIf([0, 6].includes(new Date().getUTCDay()))("INT-APP-006: project shadow follows the current PMO grant", async () => {
+  const own = await captureFixture();
+  const other = await captureFixture();
+  const controls = new DatabaseOutboundShadow(apiDatabase as never, own.admin.customerId);
+  const command = { expectedRevision: 0, global: false, connectors: [], actions: ["update-notification"] };
+  const correlationId = randomUUID();
+  expect(await controls.readProject(own.admin, own.projectId)).toMatchObject({ policy: { revision: 0 } });
+  expect(await controls.readProject(own.admin, other.projectId)).toBeNull();
+  expect(await controls.saveProject(own.admin, other.projectId, command, randomUUID())).toEqual({ state: "DENIED" });
+  expect(await controls.saveProject(own.admin, own.projectId, command, correlationId))
+    .toMatchObject({ state: "SAVED", policy: { revision: 1, actions: ["update-notification"] } });
+  expect(await controls.saveProject(own.admin, own.projectId, command, randomUUID())).toEqual({ state: "STALE" });
+  const captured = (f: Awaited<ReturnType<typeof captureFixture>>) =>
+    new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
+      () => ({ globalShadowMode: "false", configuration: f.configuration }), false,
+      undefined, undefined, null, controls);
+  const ownActivation = (await own.capture.activateEngagement(own.admin, own.projectId, 1, randomUUID()))!;
+  await other.capture.activateEngagement(other.admin, other.projectId, 1, randomUUID());
+  const ownDispatch = captured(own), otherDispatch = captured(other);
+  expect(await ownDispatch.processEngagements(1)).toBe(1);
+  expect(await otherDispatch.processEngagements(1)).toBe(1);
+  expect((await outbox(ownActivation.engagementId)).some(({ state, reason }) =>
+    state === "SUPPRESSED" && reason === "SHADOW_MODE")).toBe(true);
+  expect((await ownDispatch.captureHistory(own.owner, own.projectId)).entries).toEqual([]);
+  expect((await otherDispatch.captureHistory(other.owner, other.projectId)).entries).toHaveLength(1);
+  expect(await db.auditEvent.findFirst({ where: { customerId: own.admin.customerId, correlationId } }))
+    .toMatchObject({ actor: own.admin.subject, event: "outbound.project_shadow.changed",
+      detail: { projectId: own.projectId, revision: 1, actions: ["update-notification"] } });
+  await db.accessGrant.deleteMany({ where: {
+    customerId: own.admin.customerId, subject: own.admin.subject, role: "pmo_admin",
+  } });
+  expect(await controls.readProject(own.admin, own.projectId)).toBeNull();
+  expect(await controls.saveProject(own.admin, own.projectId, { ...command, expectedRevision: 1 }, randomUUID()))
+    .toEqual({ state: "DENIED" });
+});
+
 it("retains unresolved actions and creates a reasoned deferral after recipient or source revocation", async () => {
   const f = await fixture();
   const initial = (await f.activate())!;
