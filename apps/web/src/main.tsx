@@ -8,7 +8,8 @@ import {
   type UseQueryOptions,
 } from "@tanstack/react-query";
 import { UserManager, WebStorageStateStore } from "oidc-client-ts";
-import type { ReplyProviderSelectionCommand, ReplyProviderSelectionView } from "@pdaa/domain";
+import type { ReplyProviderSelectionCommand, ReplyProviderSelectionView,
+  OutboundShadowCommand, OutboundShadowView } from "@pdaa/domain";
 import { Button, TextField, SelectField, Message } from "./components.js";
 import {
   CreateProject,
@@ -102,7 +103,26 @@ type Platform = {
   identityMode: string;
   dataMode: string;
   replyProvider?: ReplyProviderSelectionView;
+  outboundShadow?: OutboundShadowView;
 };
+const shadowConnectors = ["jira", "smtp"] as const satisfies OutboundShadowCommand["connectors"];
+const shadowActions = ["jira-comment", "update-notification"] as const satisfies OutboundShadowCommand["actions"];
+function shadowRestrictions(value: unknown): value is OutboundShadowView["operator"] {
+  if (!value || typeof value !== "object") return false;
+  const { actions, connectors, global } = value as Partial<OutboundShadowView["operator"]>;
+  return typeof global === "boolean" &&
+    Array.isArray(connectors) && connectors.length <= shadowConnectors.length &&
+    connectors.every((connector) => shadowConnectors.includes(connector)) &&
+    Array.isArray(actions) && actions.length <= shadowActions.length &&
+    actions.every((action) => shadowActions.includes(action));
+}
+function decodeOutboundShadow(value: unknown): OutboundShadowView | undefined {
+  if (!shadowRestrictions(value)) return undefined;
+  const { actions, connectors, global, revision, operator } = value as Partial<OutboundShadowView> & OutboundShadowView["operator"];
+  if (!shadowRestrictions(operator) || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0)
+    return undefined;
+  return { actions, connectors, global, revision, operator };
+}
 function decodeReplyProvider(value: unknown): ReplyProviderSelectionView | undefined {
   if (!value || typeof value !== "object") return undefined;
   const { approvedProviderIds, providerId, revision } = value as Partial<ReplyProviderSelectionView>;
@@ -1413,6 +1433,19 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
   const [statusAttempt, setStatusAttempt] = useState(0), [auditAttempt, setAuditAttempt] = useState(0);
   const statusAttemptRef = React.useRef(0), auditAttemptRef = React.useRef(0);
   const statusKey = ["platform-owned", ownerScope, admissionScope, statusAttempt] as const;
+  const saveShadow = useMutation({
+    mutationFn: async (command: OutboundShadowCommand) => {
+      const owner = lifecycle.current;
+      const current = () => active.current && isCurrentScope() && lifecycle.current === owner;
+      try {
+        await request("/platform/outbound-shadow", {
+          method: "POST", body: JSON.stringify(command), redirect: "error",
+        }, 4096, undefined, undefined, current, 200);
+      } finally {
+        if (current()) await client.invalidateQueries({ queryKey: statusKey, exact: true });
+      }
+    },
+  });
   const saveProvider = useMutation({
     mutationFn: async (command: ReplyProviderSelectionCommand) => {
       const owner = lifecycle.current;
@@ -1456,7 +1489,8 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
           if (denied && live()) { statusDeniedRef.current = true; setStatusDenied(true); client.removeQueries({ queryKey: ["platform-owned", ownerScope] }); }
         }, { current: live, completion }, live, 200));
       if (!value || typeof value.database !== "string" || typeof value.worker !== "string" || typeof value.shadowMode !== "boolean") throw new Error("Platform status is unavailable.");
-      return { value: { ...value, replyProvider: decodeReplyProvider(value.replyProvider) }, issuance: read, lifecycle: owner };
+      return { value: { ...value, replyProvider: decodeReplyProvider(value.replyProvider),
+        outboundShadow: decodeOutboundShadow(value.outboundShadow) }, issuance: read, lifecycle: owner };
     },
     enabled: isCurrentScope() && !statusDenied,
     refetchInterval: 15000,
@@ -1492,6 +1526,8 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
   const currentStatus = isCurrentScope() && !statusDeniedRef.current && status.data && statusState?.data === status.data &&
     statusState.status === "success" && statusState.fetchStatus === "idle" && status.data.issuance === statusIssuance.current && status.data.lifecycle === lifecycle.current ? status.data.value : undefined;
   const providerSelection = actor.roles.includes("system_admin") ? currentStatus?.replyProvider : undefined;
+  const shadowPolicy = actor.roles.includes("system_admin") ? currentStatus?.outboundShadow : undefined;
+  const operatorShadow = shadowPolicy?.operator;
   const providerCheckScope = JSON.stringify([admissionScope, providerSelection?.revision]);
   const providerStatus = isCurrentScope() && checkProvider.variables?.scope === providerCheckScope ? checkProvider : null;
   const currentAudit = isCurrentScope() && !auditDeniedRef.current && audit.data && auditState?.data === audit.data &&
@@ -1586,6 +1622,37 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
         <p role="alert" className="error">
           Platform status is unavailable. <Button className="secondary" onClick={retryStatus}>Retry platform status</Button>
         </p>
+      )}
+      {shadowPolicy && (
+        <form key={shadowPolicy.revision} className="panel" onSubmit={(event) => {
+          event.preventDefault();
+          if (!active.current || !isCurrentScope() || saveShadow.isPending) return;
+          const fields = new FormData(event.currentTarget);
+          saveShadow.mutate({
+            expectedRevision: shadowPolicy.revision,
+            global: fields.has("all"),
+            connectors: shadowConnectors.filter((connector) => fields.has(connector)),
+            actions: shadowActions.filter((action) => fields.has(action)),
+          });
+        }}>
+          <fieldset disabled={saveShadow.isPending}>
+            <legend>Outbound shadow controls</legend>
+            <label><input type="checkbox" name="all" defaultChecked={shadowPolicy.global} /> All outbound actions</label>
+            <label><input type="checkbox" name="jira" defaultChecked={shadowPolicy.connectors.includes("jira")} /> Jira connector</label>
+            <label><input type="checkbox" name="smtp" defaultChecked={shadowPolicy.connectors.includes("smtp")} /> SMTP connector</label>
+            <label><input type="checkbox" name="jira-comment" defaultChecked={shadowPolicy.actions.includes("jira-comment")} /> Jira comments</label>
+            <label><input type="checkbox" name="update-notification" defaultChecked={shadowPolicy.actions.includes("update-notification")} /> Update notifications</label>
+          </fieldset>
+          {operatorShadow?.global ? <p>Deployment settings shadow all outbound actions.</p> :
+            operatorShadow && (operatorShadow.connectors.length > 0 || operatorShadow.actions.length > 0) &&
+              <p>Deployment restrictions also apply to {[
+                ...operatorShadow.connectors.map((connector) => connector === "jira" ? "Jira" : "SMTP"),
+                ...operatorShadow.actions.map((action) => action === "jira-comment" ? "Jira comments" : "update notifications"),
+              ].join(", ")}.</p>}
+          <Button type="submit" className="secondary" disabled={saveShadow.isPending}>Save shadow controls</Button>
+          {saveShadow.isSuccess && <p role="status">Shadow controls saved.</p>}
+          {saveShadow.isError && <p role="alert" className="error">Couldn’t confirm the change. Check the current settings before retrying.</p>}
+        </form>
       )}
       {currentStatus && (
         <div>

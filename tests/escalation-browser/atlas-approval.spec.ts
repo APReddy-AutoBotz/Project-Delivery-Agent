@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { text as readStreamText } from "node:stream/consumers";
 import yauzl from "yauzl";
-import { createDatabase, DatabaseAuthorityRepository, DatabaseCanonicalProjectRepository, DatabaseProjectFactRepository,
-  DatabaseProjectUpdateRepository } from "../../packages/data/dist/index.js";
+import { createDatabase, DatabaseAuthorityRepository, DatabaseCanonicalProjectRepository,
+  DatabaseProjectFactRepository } from "../../packages/data/dist/index.js";
 import { canonicalFixture } from "../../scripts/acceptance/canonical-projects.mjs";
 import { readLeadershipEventAnswer } from "../../apps/web/src/bounded-json.js";
 import type { AtlasLeadershipAnswer, ProjectLeadershipAnswer } from "../../packages/domain/src/index.js";
@@ -33,8 +33,8 @@ async function readSlide(file: string | Buffer, slide = 1) {
   throw new Error(`The deck has no slide ${slide}`);
 }
 
-test("Atlas reply, PM delay evidence and distributed final report share the same evidence", async ({ page, request }) => {
-  test.setTimeout(45_000);
+test("Atlas reply, PM delay evidence and distributed final report share the same evidence", async ({ page, request, browser }) => {
+  test.setTimeout(60_000);
   const fixture = JSON.parse(readFileSync(process.env.PDAA_ESCALATION_FIXTURE_PATH!, "utf8"));
   const projectPath = `/api/projects/${fixture.projectId}`;
   const receiptPath = projectPath + "/atlas-comment-receipt";
@@ -331,15 +331,42 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
 
   const shadowDb = createDatabase(target.toString());
   try {
-    const shadowed = new DatabaseProjectUpdateRepository(shadowDb, fixture.service, fixture.zones,
-      () => ({ globalShadowMode: "false", configuration: fixture.configuration, commentShadowed: true }), true);
-    const correlationId = randomUUID();
-    await expect(shadowed.recordAtlasComment({ customerId: fixture.customerId, subject: "pm-atlas", roles: ["project_manager"] },
-      fixture.projectId, { approvalId }, correlationId)).rejects.toMatchObject({ code: "CONFLICT" });
+    const operator = await request.post("/api/auth/development", { data: { persona: "operator" } });
+    expect(operator.status()).toBe(200);
+    const operatorHeaders = { Authorization: "Bearer " + (await operator.json()).token };
+    const policyPath = "/api/platform/outbound-shadow";
+    const policy = await request.get("/api/platform", { headers: operatorHeaders });
+    const revision = (await policy.json()).outboundShadow.revision;
+    const command = { expectedRevision: revision, global: false, connectors: [], actions: ["jira-comment"] };
+    expect((await request.post(policyPath, { headers: reviewerHeaders, data: command })).status()).toBe(403);
+    const operatorContext = await browser.newContext();
+    try {
+      const operatorPage = await operatorContext.newPage();
+      await operatorPage.goto(new URL("/", page.url()).href);
+      await operatorPage.getByRole("button", { name: /Platform operator/ }).click();
+      await operatorPage.getByRole("button", { name: /Platform & access/ }).click();
+      await operatorPage.getByRole("checkbox", { name: "Jira comments", exact: true }).check();
+      const [saved] = await Promise.all([
+        operatorPage.waitForResponse((response) => new URL(response.url()).pathname === policyPath &&
+          response.request().method() === "POST"),
+        operatorPage.getByRole("button", { name: "Save shadow controls" }).click(),
+      ]);
+      expect(saved.status()).toBe(200);
+      expect(await saved.json()).toMatchObject({ actions: ["jira-comment"], revision: revision + 1 });
+    } finally { await operatorContext.close(); }
+    expect((await request.post(policyPath, { headers: operatorHeaders, data: command })).status()).toBe(409);
+    const blocked = await record();
+    expect(blocked.status()).toBe(409);
+    const correlationId = blocked.headers()["x-request-id"];
+    expect(correlationId).toBeTruthy();
     expect(await shadowDb.auditEvent.findMany({ where: { customerId: fixture.customerId, correlationId },
       select: { event: true, detail: true } })).toEqual([
       { event: "atlas_demo.comment.shadow_suppressed", detail: expect.objectContaining({ approvalId, reason: "SHADOW_MODE" }) },
     ]);
+    const released = await request.post(policyPath, {
+      headers: operatorHeaders, data: { ...command, expectedRevision: revision + 1, actions: [] },
+    });
+    expect(released.status()).toBe(200);
   } finally {
     await shadowDb.$disconnect();
   }

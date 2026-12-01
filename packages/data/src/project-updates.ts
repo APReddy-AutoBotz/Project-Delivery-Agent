@@ -88,6 +88,7 @@ import {
 import { ProjectUpdateScanCoordinator } from "./project-update-scan.js";
 import { projectEscalationHistoryBody } from "./project-update-history.js";
 import type { DatabaseIngestionRepository } from "./ingestion-persistence.js";
+import type { DatabaseOutboundShadow } from "./outbound-shadow.js";
 
 type Tx = Prisma.TransactionClient;
 
@@ -441,6 +442,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       ((customerId: string) => Promise<CapturedReplyInterpreter | undefined>),
     private readonly reviewedCsv?: Pick<DatabaseIngestionRepository, "readReviewedCsvRow">,
     private readonly reportSchedule: ProjectReportSchedule | null = null,
+    private readonly outboundShadow?: Pick<DatabaseOutboundShadow, "blocks">,
   ) {
     this.authority = new DatabaseAuthorityRepository(db);
     this.zones = zones ? projectUpdateZoneConfigurationSchema.parse(zones) : null;
@@ -1810,7 +1812,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
             });
             if (Date.parse(check.scheduledAt) > Date.parse(check.candidateAt))
               await this.deferStage(tx, current, projectId, stage, check.scheduledAt, check.deferralReasons[0]!, correlationId);
-            else if (stage.mode === "SHADOW" || this.notificationShadowed())
+            else if (stage.mode === "SHADOW" || this.notificationShadowed() ||
+                await this.outboundShadow?.blocks(tx, customerId, "update-notification"))
               await this.suppressStage(tx, current, projectId, stage, "SHADOW_MODE", correlationId);
             else {
               const sequenceWait = await this.captureSequenceWait(tx, current, projectId, stage, prepared.policy);
@@ -1825,7 +1828,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         }
       }
       return processed;
-      });
+      }, this.outboundShadow ? "ReadCommitted" : "RepeatableRead");
     } catch (error) {
       // This timer survives rollback of source/stage work. A poisoned project
       // cannot monopolize later invocations or discard any pending intent.
@@ -4085,9 +4088,9 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       if (view.receipt) return { receipt: view.receipt } as const;
       if (attemptId) return { attemptId, dispatch: false } as const;
       if (!await this.matchAtlasCommentBase(tx, current, projectId, correlationId, view, confirmationId)) return null;
-      // The server loads scoped shadow rules at startup. Apply the rule before claiming
-      // so a blocked comment remains eligible after the configuration changes.
-      if (this.captureReader?.().commentShadowed === true) {
+      // Apply shadow before claiming so the proposal can be retried if the restriction is lifted.
+      if (this.captureReader?.().commentShadowed === true ||
+          await this.outboundShadow?.blocks(tx, current.customerId, "jira-comment")) {
         await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentShadowEvent, {
           projectId, approvalId: view.approvalId, decisionId, reason: "SHADOW_MODE",
         });
@@ -4110,6 +4113,13 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           const { view, attemptId, confirmationId, decisionId, payloadDigest } = await this.atlasApprovalForComment(tx, current, projectId, value);
           if (attemptId !== claimed.attemptId) throw new ProjectUpdateError("CONFLICT");
           if (!await this.matchAtlasCommentBase(tx, current, projectId, correlationId, view, confirmationId)) return false;
+          if (this.captureReader?.().commentShadowed === true ||
+              await this.outboundShadow?.blocks(tx, current.customerId, "jira-comment")) {
+            await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentShadowEvent, {
+              projectId, approvalId: view.approvalId, decisionId, attemptId, reason: "SHADOW_MODE",
+            });
+            return false;
+          }
           await this.engagementAudit(tx, current, projectId, correlationId, atlasFixtureCommentPostedEvent, {
             projectId, approvalId: view.approvalId, responseId: view.responseId, decisionId,
             fixtureRevision: view.sourceRevision + 1, accessStatus: view.accessStatus,
