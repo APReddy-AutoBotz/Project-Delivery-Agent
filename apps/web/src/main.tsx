@@ -23,7 +23,7 @@ import { DeliverySuggestions } from "./delivery-suggestions.js";
 import { UpdateSuggestions } from "./update-suggestions.js";
 import { BlockerAgeReview } from "./leadership-blocker-age.js";
 import { PmActionQueuePanel } from "./pm-action-queue.js";
-import { discardResponse, readBoundedJson, readCompleteJson } from "./bounded-json.js";
+import { discardResponse, readBoundedJson, readCompleteJson, readLeadershipEventAnswer } from "./bounded-json.js";
 import { IngestionReassessmentPreview } from "./ingestion-reassessment-preview-panel.js";
 import { decodeWireIdentity } from "./identity-decoder.js";
 import { decodeProjectList, decodeProjectSetup } from "./canonical-creation-decoder.js";
@@ -156,6 +156,7 @@ function useProtectedQuery<T>(options: UseQueryOptions<T>) {
   };
 }
 async function rawRequest<T>(path: string, init: RequestInit = {}, maxResponseBytes?: number, onUnavailable: (denied?: boolean) => void = () => {}, managed?: import("./request-types.js").ManagedRequestPolicy, sideEffectCurrent?: () => boolean, expectedStatus?: number, expectedSession?: { token: string | undefined; generation: number }): Promise<T> {
+  const leadership = /^\/projects\/[^/]+\/(?:atlas-)?leadership-answer(?:\?|$)/u.test(path);
   const managedCurrent = () => {
     if (!managed) return true;
     try { return managed.current() === true; } catch { return false; }
@@ -176,6 +177,7 @@ async function rawRequest<T>(path: string, init: RequestInit = {}, maxResponseBy
       // entry across sessions, including when token text is reused.
       ...(requestToken ? { cache: "no-store" as const } : {}),
       headers: {
+        ...(leadership ? { Accept: "text/event-stream" } : {}),
         ...(init.body && !isMultipart ? { "Content-Type": "application/json" } : {}),
         ...(requestToken ? { Authorization: "Bearer " + requestToken } : {}),
       },
@@ -239,12 +241,15 @@ async function rawRequest<T>(path: string, init: RequestInit = {}, maxResponseBy
       { status: response.status },
     );
   let data: unknown;
+  const notifyUnavailable = () => { if (managedCurrent() && effectsCurrent() && sessionCurrent()) onUnavailable(); };
   if (response.status === 204) { managed?.completion("terminated"); data = undefined; }
+  else if (leadership && /^text\/event-stream(?:\s*;|$)/iu.test(response.headers.get("content-type") ?? "")) {
+    data = await readLeadershipEventAnswer(response, notifyUnavailable, managed?.completion);
+  }
   else if (maxResponseBytes === undefined) {
     data = managed ? await readCompleteJson(response, managed.completion) : await response.json();
   } else {
-    data = await readBoundedJson(response, maxResponseBytes,
-      () => { if (managedCurrent() && effectsCurrent() && sessionCurrent()) onUnavailable(); }, managed?.completion);
+    data = await readBoundedJson(response, maxResponseBytes, notifyUnavailable, managed?.completion);
   }
   if (requestToken && (requestToken !== accessToken || requestGeneration !== sessionGeneration))
     throw new Error("The session changed before this request completed.");

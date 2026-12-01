@@ -632,6 +632,8 @@ const projectUpdateRepository: ProjectUpdateRepository = {
     obligationId: "40000000-0000-4000-8000-000000000111", policyRevision: 1,
     mode: "CAPTURE" as const, stageCount: 1, remainingFactTypes: ["project.forecast"], configurationActions: [] })),
 };
+const leadershipDraft = vi.fn(async (slots: readonly string[]): Promise<unknown> => ({ order: [...slots].reverse() }));
+
 beforeAll(async () => {
   ({ app, spec } = await createApp(
     config,
@@ -669,6 +671,7 @@ beforeAll(async () => {
     { readForLeaderManager: vi.fn(async (_actor, projectId, selectedMilestone) => ({ observation: { projectId, milestoneId: selectedMilestone,
       asOf: "2026-10-21T11:00:00.000Z", ruleRevision: "milestone-required-state/v1" as const, outcome: "NOT_DETECTED" as const }, requestStatus: null })) },
     xlsxRepository,
+    leadershipDraft,
   ));
   check = compileContract(spec);
   await app.listen(0, "127.0.0.1");
@@ -682,6 +685,58 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await app?.close();
+});
+
+it("AI-QA-002 rejects unsupported model output before either leadership route streams evidence", async () => {
+  const headers = { Authorization: "Bearer " + leader, Accept: "text/event-stream" };
+  const atlas = `${base}/api/projects/${project.id}/atlas-leadership-answer`;
+  const readAtlas = () => fetch(atlas, { headers });
+  const parse = async (response: Response) => {
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toMatch(/^text\/event-stream/);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const body = await response.text();
+    const frames = body.trimEnd().split("\n\n").map(frame => {
+      const [event, data] = frame.split("\n");
+      return { event, body: JSON.parse(data!.slice("data: ".length)) };
+    });
+    expect(frames.pop()).toMatchObject({ event: "event: answer" });
+    expect(frames.every(({ event }) => event === "event: claim")).toBe(true);
+    return { body, claims: frames.map(({ body }) => body) };
+  };
+  const ordered = await parse(await readAtlas());
+  const slots = leadershipDraft.mock.lastCall![0];
+  expect(slots.length).toBeGreaterThan(2);
+  expect(ordered.claims.map(({ slot }) => slot)).toEqual([...slots].reverse());
+  expect(ordered.claims.find(({ slot }) => slot === "jira-blocker").claim).toMatchObject({
+    claimText: "The synthetic Jira blocker ATLAS-248 is open.", evidenceIds: [project.id], provenance: "SYSTEM_VERIFIED",
+  });
+
+  for (const invalidDraft of [
+    { order: [...slots].reverse(), claimText: "The project lost 99 million." },
+    { order: ["unsupported-budget", ...slots.slice(1)] },
+    { order: [slots[1], ...slots.slice(1)] },
+    { order: slots.slice(1) },
+  ]) {
+    leadershipDraft.mockResolvedValueOnce(invalidDraft);
+    const rejected = await parse(await readAtlas());
+    expect(rejected.claims.map(({ slot }) => slot)).toEqual(slots);
+    expect(rejected.body).not.toMatch(/unsupported-budget|99 million/);
+  }
+
+  const reads = vi.mocked(projectUpdateRepository.atlasLeadershipAnswer);
+  reads.mockImplementationOnce(reads.getMockImplementation()!).mockRejectedValueOnce(new ProjectUpdateError("DENIED"));
+  const revoked = await readAtlas();
+  expect(revoked.status).toBe(404);
+  expect(revoked.headers.get("content-type")).toMatch(/^application\/json/);
+  expect(await revoked.text()).not.toMatch(/event:|ATLAS-248/);
+
+  const projectStream = await parse(await fetch(`${base}/api/projects/${project.id}/leadership-answer`, {
+    method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ question: "What changed since this snapshot?", priorSnapshotId: project.id }),
+  }));
+  expect(projectStream.claims.map(({ slot }) => slot)).toEqual(["comparison Forecast date", "comparison Baseline date"]);
+  expect(projectStream.body).toContain('"state":"COMPARISON"');
 });
 
 it("FR-UPD-006 / NFR-SEC-001: invitation identity precedes JSON parsing and rejects transport/origin misuse", async () => {

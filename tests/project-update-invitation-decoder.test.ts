@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import { projectUpdateClarificationQuestion, projectUpdateRecipientRequestViewSchema,
   projectUpdateResponseReceiptSchema } from "../packages/domain/src/project-update-capture.js";
-import { composeLeadershipUpdateClaim, composeProjectComparisonClaims, composeProjectLeadershipClaims, projectDelayClarificationReviewSchema,
-  projectLeadershipAnswerSchema } from "../packages/domain/src/project-leadership-answer.js";
+import { composeLeadershipDelayClarificationClaim, composeLeadershipUpdateClaim, composeProjectComparisonClaims,
+  composeProjectLeadershipClaims, projectDelayClarificationReviewSchema, projectLeadershipAnswerSchema } from "../packages/domain/src/project-leadership-answer.js";
 import { atlasLeadershipAnswerSchema, composeAtlasComparisonClaims, composeAtlasDetailClaims, composeAtlasReceiptClaims } from "../packages/domain/src/atlas-update-approval.js";
 import { decodeInvitation, decodeInvitationReceipt, decodeProjectDelayClarificationReview,
   decodeAtlasLeadershipAnswer, decodeProjectLeadershipAnswer } from "../apps/web/src/project-update-invitation-decoder.js";
@@ -153,9 +153,32 @@ it("binds a pending delay request to its schedule and preserves supported eviden
   const pending = { id, requestedAt: at, schedule };
   const facts = { projectId: id, asOf: later, schedule, updateFreshness: null };
   const unknown = { ...facts, ...composeProjectLeadershipClaims(facts, other, undefined), state: "ANSWERED", cause: "UNKNOWN" };
-  expect(decodeProjectLeadershipAnswer({ ...unknown, pendingDelayClarification: pending }, id)).not.toBeNull();
-  expect(decodeProjectLeadershipAnswer({ ...unknown,
-    pendingDelayClarification: { ...pending, schedule: { ...schedule, revision: 2 } } }, id)).toBeNull();
+  const claim = composeLeadershipDelayClarificationClaim(facts, pending);
+  const withRequest = { ...unknown, pendingDelayClarification: pending, delayClarificationClaim: claim };
+  expect(projectLeadershipAnswerSchema.safeParse(withRequest).success).toBe(true);
+  expect(decodeProjectLeadershipAnswer(withRequest, id)).toEqual(withRequest);
+  for (const invalid of [
+    { ...withRequest, delayClarificationClaim: undefined },
+    { ...withRequest, delayClarificationClaim: { ...claim, evidenceIds: [other] } },
+    { ...withRequest, pendingDelayClarification: { ...pending, schedule: { ...schedule, revision: 2 } } },
+  ]) {
+    expect(projectLeadershipAnswerSchema.safeParse(invalid).success).toBe(false);
+    expect(decodeProjectLeadershipAnswer(invalid, id)).toBeNull();
+  }
+  const atlas = { projectId: id, asOf: later, schedule, ownerReply: null, receipt: null, delayAssessment: null,
+    jiraBlocker: null, integrationStart: null, pmEscalation: null, delayClarificationState: "RESOLVED" };
+  const closure = composeLeadershipDelayClarificationClaim(atlas, pending, { id: other, confirmedAt: later });
+  const resolved = { ...atlas, delayClarificationClaim: closure };
+  expect(atlasLeadershipAnswerSchema.safeParse(resolved).success).toBe(true);
+  expect(decodeAtlasLeadershipAnswer(resolved, id)).toEqual(resolved);
+  for (const invalid of [
+    { ...resolved, delayClarificationClaim: claim },
+    { ...resolved, delayClarificationClaim: { ...closure, evidenceIds: [id, id] } },
+    { ...resolved, delayClarificationClaim: { ...closure, recordedAt: "2026-01-03T00:00:00.000Z" } },
+  ]) {
+    expect(atlasLeadershipAnswerSchema.safeParse(invalid).success).toBe(false);
+    expect(decodeAtlasLeadershipAnswer(invalid, id)).toBeNull();
+  }
   const freshness = { assessmentId: id, assessedAt: at, sourceDate: at, sourceDateField: "project.createdAt",
     state: "STALE", openObligation: true, obligationId: other } as const;
   for (const [updateFreshness, readable] of [[freshness, true], [{ ...freshness, obligationId: undefined }, false],

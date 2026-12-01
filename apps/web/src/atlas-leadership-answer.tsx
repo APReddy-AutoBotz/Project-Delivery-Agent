@@ -86,6 +86,8 @@ export function AtlasLeadershipAnswer({ projectId, scope, request, isCurrent }: 
   const replyRef = `atlas-reply-${projectId}`;
   const receiptRef = `atlas-receipt-${projectId}`;
   const assessmentRef = `atlas-delay-assessment-${projectId}`;
+  const clarificationRef = `atlas-delay-clarification-${projectId}`;
+  const delayClarificationClaim = schedule ? answer?.delayClarificationClaim : undefined;
   const days = schedule?.movementDays ?? null;
   const askPm = useMutation({
     mutationFn: async ({ scheduleRevision }: { scheduleRevision: number; scope: string; asOf: string }) => {
@@ -153,12 +155,11 @@ export function AtlasLeadershipAnswer({ projectId, scope, request, isCurrent }: 
       {!assessment && schedule && days !== null && days > 0 && <details>
         <summary>Draft a question for the assigned PM</summary>
         <p>{delayClarificationQuestion(schedule)}</p>
-        {(askedPmForSchedule || answer.delayClarificationState === "REQUESTED") &&
-          <Message>Clarification added to the assigned PM’s Atlas project panel.</Message>}
+        {askedPmForSchedule && !delayClarificationClaim && <Message>Clarification added to the assigned PM’s Atlas project panel.</Message>}
         {!askedPmForSchedule && answer.delayClarificationState === "AVAILABLE" &&
           <Button className="secondary" disabled={askPm.isPending || !isCurrent()}
             onClick={() => askPm.mutate({ scheduleRevision: schedule.revision, scope, asOf: answer.asOf })}>Ask the assigned PM</Button>}
-        {answer.delayClarificationState === "RESOLVED" && <p>The request for this schedule has been answered.</p>}
+        {delayClarificationClaim && <p>{delayClarificationClaim.claimText} <a href={`#${clarificationRef}`}>Delay clarification evidence</a></p>}
         {askPm.isError && currentClarification && <Message error>Could not request clarification. Refresh the answer and try again.</Message>}
       </details>}
       {prior?.facts.ownerReply && Date.parse(prior.facts.ownerReply.availableUntil) > Date.now() &&
@@ -184,6 +185,11 @@ export function AtlasLeadershipAnswer({ projectId, scope, request, isCurrent }: 
         {receipt && <li id={receiptRef} tabIndex={-1}>Simulated receipt {receipt.id}, fixture revision {receipt.fixtureRevision}, recorded at {receipt.recordedAt}.</li>}
         {escalation && <li id={escalationRef} tabIndex={-1}>Simulated PM escalation {escalation.requestId}, captured at {escalation.capturedAt}.</li>}
         {assessment && <li id={assessmentRef} tabIndex={-1}>Human-confirmed PM assessment {assessment.id} by {assessment.confirmedBy} at {assessment.confirmedAt}.</li>}
+        {delayClarificationClaim && <li id={clarificationRef} tabIndex={-1}>
+          Request {delayClarificationClaim.evidenceIds[0]} for schedule revision {delayClarificationClaim.scheduleRevision}.
+          {delayClarificationClaim.state === "RESOLVED" && ` PM confirmation ${delayClarificationClaim.evidenceIds[1]}.`}
+          {" "}Recorded at {delayClarificationClaim.recordedAt}.
+        </li>}
       </ul>
     </div>}
   </section><AtlasManagementSnapshot key={scope} projectId={projectId} scope={scope} request={request}

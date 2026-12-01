@@ -33,8 +33,10 @@ import {
   ProjectUpdateController,
   PortfolioUpdateFreshnessController,
   PROJECT_UPDATE_REPOSITORY,
+  LEADERSHIP_DRAFT,
   unavailableProjectUpdateRepository,
 } from "./project-update-controller.js";
+import type { LeadershipDraft } from "./leadership-stream.js";
 import {
   CanonicalController,
   CANONICAL_REPOSITORY,
@@ -297,6 +299,7 @@ export async function createApp(
   milestoneStateDisagreement: import("@pdaa/domain").MilestoneStateDisagreementRepository = unavailableMilestoneStateDisagreementRepository,
   milestoneRequestObservation: import("@pdaa/domain").MilestoneRequestObservationRepository = unavailableMilestoneRequestObservationRepository,
   xlsxRepository: XlsxApplicationRepository | null = null,
+  leadershipDraft: LeadershipDraft | null = null,
 ) {
   @Module({
     controllers: [
@@ -334,6 +337,7 @@ export async function createApp(
       { provide: XLSX_APPLICATION_REPOSITORY, useValue: xlsxRepository },
       { provide: HEALTH_ASSESSMENT_REPOSITORY, useValue: healthAssessment },
       { provide: PROJECT_UPDATE_REPOSITORY, useValue: projectUpdates },
+      { provide: LEADERSHIP_DRAFT, useValue: leadershipDraft },
       { provide: PM_ACTION_QUEUE_REPOSITORY, useValue: pmActionQueue },
       { provide: BLOCKER_AGE_ADVICE_REPOSITORY, useValue: blockerAgeAdvice },
       { provide: MILESTONE_CONFLICT_OBSERVATION_REPOSITORY, useValue: milestoneConflictObservation },

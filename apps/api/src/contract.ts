@@ -263,6 +263,7 @@ export type RouteContract = {
   parameters?: Record<string, z.ZodType>;
   query?: Record<string, z.ZodType>;
   requestContent?: Record<string, { schema: SchemaObject }>;
+  leadershipStream?: "project" | "atlas";
 };
 export const contracts: Record<string, RouteContract> = {
   "post /api/projects/{id}/project-update-capture-generations": {
@@ -296,11 +297,11 @@ export const contracts: Record<string, RouteContract> = {
     parameters: { id: z.uuid() }, errors: [400, 403, 404, 409, 413, 415, 503],
   },
   "get /api/projects/{id}/atlas-leadership-answer": {
-    status: 200, response: atlasLeadershipAnswerSchema, parameters: { id: z.uuid() },
+    status: 200, response: atlasLeadershipAnswerSchema, leadershipStream: "atlas", parameters: { id: z.uuid() },
     query: { priorSnapshotId: z.uuid().optional() }, errors: [400, 403, 404, 503],
   },
   "post /api/projects/{id}/leadership-answer": {
-    status: 200, request: projectLeadershipQuestionSchema, response: projectLeadershipAnswerSchema,
+    status: 200, request: projectLeadershipQuestionSchema, response: projectLeadershipAnswerSchema, leadershipStream: "project",
     parameters: { id: z.uuid() }, errors: [400, 403, 404, 413, 415, 503],
   },
   "get /api/projects/{id}/delay-clarification": {
@@ -968,9 +969,15 @@ const errorSchema = (status: number) => {
     message: z.literal(errorMessages[status]),
   });
 };
-const response = (schema: z.ZodType, description: string) => ({
+const response = (schema: z.ZodType, description: string, stream = false) => ({
   description,
-  content: { "application/json": { schema: wireSchema(schema) } },
+  content: {
+    "application/json": { schema: wireSchema(schema) },
+    ...(stream && { "text/event-stream": { schema: {
+      type: "string" as const,
+      description: "Request Accept: text/event-stream. Validated claim events carry a slot and claim. The final answer event uses the JSON response schema.",
+    } } }),
+  },
 });
 const methods = [
   "get",
@@ -999,7 +1006,7 @@ export function completeContract(document: OpenAPIObject) {
     operation.security = contract.public ? [] : [{ bearer: [] }];
     operation.responses = {
       [contract.status]: contract.response
-        ? response(contract.response, "Success")
+        ? response(contract.response, "Success", Boolean(contract.leadershipStream))
         : { description: "Success; no response body" },
     };
     for (const status of new Set([

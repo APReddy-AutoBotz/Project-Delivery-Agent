@@ -182,6 +182,20 @@ function matchesReadClaim(value: unknown, projectId: string, asOf: string): valu
 
 const readClaimKeys = ["projectId", "asOf", "claimText", "provenance", "conflict", "evidenceIds", "freshness", "classification"];
 
+function matchesDelayClarificationClaim(value: unknown, projectId: string, asOf: string, scheduleRevision: number,
+  state: "REQUESTED" | "RESOLVED", validUntil: string | null): value is NonNullable<AtlasLeadershipAnswer["delayClarificationClaim"]> {
+  if (!matchesReadClaim(value, projectId, asOf) || !keys(value, [...readClaimKeys, "state", "scheduleRevision", "recordedAt", "validUntil"]) ||
+      value.state !== state || value.scheduleRevision !== scheduleRevision ||
+      value.validUntil !== validUntil || (validUntil !== null && Date.parse(validUntil) <= Date.parse(asOf)) ||
+      !instant(value.recordedAt) || Date.parse(value.recordedAt) > Date.parse(asOf) ||
+      value.freshness !== "CURRENT" || value.classification !== "SYSTEM_VERIFIED") return false;
+  const length = state === "REQUESTED" ? 1 : 2;
+  const ids = value.evidenceIds;
+  return dense(ids, length, length) && ids.every(uuid) && new Set(ids).size === length &&
+    value.claimText === (state === "REQUESTED" ? `Delay evidence requested. Request ${ids[0]}.` :
+      "The request for this schedule has been answered.");
+}
+
 function validProjectLeadershipClaims(value: Record<string, unknown> & { asOf: string }, projectId: string) {
   const { scheduleClaim, updateClaim, updateFreshness } = value;
   if (scheduleClaim !== null) {
@@ -227,13 +241,18 @@ export function decodeProjectLeadershipAnswer(value: unknown, projectId: string)
   const required = ["state", "projectId", ...leadershipFactKeys];
   const currentRequired = [...required, "cause", "scheduleClaim", "updateClaim"];
   if (value.state === "ANSWERED" && !validProjectLeadershipClaims(value, projectId)) return null;
-  if (value.state === "ANSWERED" && value.cause === "UNKNOWN" && keys(value, currentRequired, ["pendingDelayClarification"])) {
+  if (value.state === "ANSWERED" && value.cause === "UNKNOWN" &&
+      keys(value, currentRequired, ["pendingDelayClarification", "delayClarificationClaim"])) {
     if (value.pendingDelayClarification !== undefined) {
       const pending = decodeProjectDelayClarification(value.pendingDelayClarification);
       const schedule = decodeAtlasSchedule(value.schedule);
+      const claim = value.delayClarificationClaim;
       if (!pending || !schedule || pending.schedule.revision !== schedule.revision || pending.schedule.baseline !== schedule.baseline ||
-          pending.schedule.forecast !== schedule.forecast || Date.parse(pending.requestedAt) > Date.parse(value.asOf)) return null;
-    }
+          pending.schedule.forecast !== schedule.forecast || pending.schedule.movementDays !== schedule.movementDays ||
+          (schedule.movementDays ?? 0) <= 0 ||
+          !matchesDelayClarificationClaim(claim, projectId, value.asOf, schedule.revision, "REQUESTED", null) ||
+          claim.evidenceIds[0] !== pending.id || claim.recordedAt !== pending.requestedAt) return null;
+    } else if (value.delayClarificationClaim !== undefined) return null;
     return value as ProjectLeadershipAnswer;
   }
   const delay = value.delayCause;
@@ -461,13 +480,18 @@ function matchesAtlasDetailClaims(detailClaims: unknown, answer: AtlasLeadership
 export function decodeAtlasLeadershipAnswer(value: unknown, projectId: string): AtlasLeadershipAnswer | null {
   if (!object(value)) return null;
   const { integrationStart, jiraBlocker, forecastInference, pmEscalation, priorSnapshot,
-    updateFreshness, updateClaim, delayClarificationState, receiptClaims, detailClaims, canonicalCreationReceiptId, comparisonClaims, ...facts } = value;
+    updateFreshness, updateClaim, delayClarificationState, delayClarificationClaim, receiptClaims, detailClaims,
+    canonicalCreationReceiptId, comparisonClaims, ...facts } = value;
   const answer = decodeAtlasLeadershipFacts(facts, projectId);
   if (!answer || !matchesAtlasReceiptClaims(receiptClaims, answer)) return null;
   if (canonicalCreationReceiptId !== undefined && (!uuid(canonicalCreationReceiptId) ||
       (answer.schedule && scheduleMovement(answer.schedule) !== answer.schedule.movementDays))) return null;
   if (delayClarificationState !== undefined && (!answer.schedule || (answer.schedule.movementDays ?? 0) <= 0 || answer.delayAssessment ||
       typeof delayClarificationState !== "string" || !["AVAILABLE", "REQUESTED", "RESOLVED"].includes(delayClarificationState))) return null;
+  if (delayClarificationState === "REQUESTED" || delayClarificationState === "RESOLVED") {
+    if (!answer.schedule || !matchesDelayClarificationClaim(delayClarificationClaim, projectId, answer.asOf, answer.schedule.revision,
+      delayClarificationState, answer.scheduleCitation?.availableUntil ?? null)) return null;
+  } else if (delayClarificationClaim !== undefined) return null;
   if (updateFreshness !== null && updateFreshness !== undefined && (!object(updateFreshness) ||
       !keys(updateFreshness, ["assessmentId", "state", "assessedAt", "sourceDate", "sourceDateField", "openObligation"],
         ["obligationId", "activeClarification"]) || !uuid(updateFreshness.assessmentId) ||

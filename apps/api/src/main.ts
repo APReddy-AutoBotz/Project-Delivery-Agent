@@ -23,6 +23,7 @@ import {
   CredentialKeyRingVault,
   CredentialVault,
   loadCapturedReplyInterpreter,
+  loadLeadershipDraft,
 } from "@pdaa/platform";
 import { createApp } from "./app.js";
 import { JiraRuntimeService } from "./jira-runtime.js";
@@ -81,6 +82,7 @@ try {
     new DatabaseMilestoneStateDisagreementRepository(db),
     new DatabaseMilestoneConflictObservationRepository(db),
     xlsxImportMode === "enabled" ? ingestion : null,
+    loadLeadershipDraft(process.env.PDAA_LEADERSHIP_DRAFT_FILE, config) ?? null,
   );
   app.enableShutdownHooks();
   await app.listen(config.API_PORT, config.API_HOST);

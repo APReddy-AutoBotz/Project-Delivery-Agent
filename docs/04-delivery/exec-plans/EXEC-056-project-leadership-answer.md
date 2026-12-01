@@ -128,3 +128,40 @@ values, the snapshot and source references, and any evidence deadline.
 The browser table uses the validated values and exposes the evidence per row.
 Saved snapshots keep their original format. Apply or revert the response and
 table changes together.
+
+## Validate leadership drafts before streaming
+
+The existing project and Atlas readers negotiate SSE with an explicit
+`Accept: text/event-stream` header. They retain the JSON response contract for
+other clients. The browser reads the bounded final answer event and applies
+the existing project, evidence, and citation checks before rendering.
+
+After the repository authorizes a read, an optional draft can arrange the
+available claim slots. The permitted response is a complete permutation of
+the server's slots. Free text, omitted or repeated slots, and unknown slots
+revert to deterministic ordering. The server reauthenticates and reads
+scoped evidence again after drafting. It validates the final answer and the
+draft order against that answer before committing any SSE headers or events.
+Each claim event contains the server's exact text and citation metadata.
+Uncertainty remains in the final answer, including when no claim is available.
+
+The optional `PDAA_LEADERSHIP_DRAFT_FILE` binding uses the existing
+OpenAI-compatible synthetic provider format. It is available only in local
+synthetic mode outside production and sends only slot names. It needs its
+own approved endpoint configuration. The default browser experience is
+deterministic. The CI provider returns synthetic drafts so the HTTP case can
+verify that unsupported claims never leave the server and that authorization
+withdrawn during drafting produces a JSON denial before streaming.
+
+Rollback removes the optional binding and reverts the API and browser
+stream change together. Existing report snapshots use the same stored format.
+
+## Delay clarification status claims
+
+The selected-project and Atlas leadership answers cite the saved request for
+the current schedule revision. Atlas cites the matching PM confirmation when
+the request has been answered. It reuses the current PM assignment, issuance
+epoch and schedule scope and keeps the reviewed schedule's evidence deadline.
+The server validates both statements before streaming. The existing browser
+journey verifies the claim events and opens their evidence links.
+Apply or revert the API and browser changes together.

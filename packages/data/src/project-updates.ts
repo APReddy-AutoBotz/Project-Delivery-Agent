@@ -26,7 +26,7 @@ import {
   atlasDelayAssessmentSchema, atlasDelayCommandSchema, atlasDelayClarificationCommandSchema,
   atlasDelayClarificationSchema, type AtlasApprovalView, type AtlasSchedule,
   isCurrentProjectScheduleQuestion, isProjectSnapshotComparisonQuestion, projectLeadershipAnswerSchema, projectLeadershipQuestionSchema,
-  composeLeadershipUpdateClaim, composeProjectComparisonClaims, composeProjectLeadershipClaims,
+  composeLeadershipDelayClarificationClaim, composeLeadershipUpdateClaim, composeProjectComparisonClaims, composeProjectLeadershipClaims,
   projectDelayClarificationCommandSchema, projectDelayClarificationSchema,
   projectDelayCauseFactType, projectDelayCauseEvidenceSchema, projectDelayCauseCommandSchema,
   projectDelayCauseConfirmationSchema, projectDelayClarificationReviewSchema, composeSettledLeadershipClaim,
@@ -2696,10 +2696,16 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       atlasDelayClarificationEvent, configuration.issuanceEpoch);
     const closed = saved && await tx.auditEvent.findFirst({
       where: { customerId: current.customerId, actor: pm, event: atlasDelayConfirmedEvent,
-        detail: { path: ["clarificationId"], equals: saved.id } },
-      select: { id: true },
+        occurredAt: { gte: saved.occurredAt }, AND: [
+          { detail: { path: ["clarificationId"], equals: saved.id } },
+          { detail: { path: ["projectId"], equals: projectId } },
+          { detail: { path: ["scheduleRevision"], equals: schedule.revision } },
+          { detail: { path: ["captureIssuanceEpoch"], equals: configuration.issuanceEpoch } },
+        ] },
+      orderBy: [{ occurredAt: "asc" }, { id: "asc" }],
+      select: { id: true, occurredAt: true },
     });
-    return { pm, schedule, closed: Boolean(closed), clarification: saved
+    return { pm, schedule, closed: closed ? { id: closed.id, confirmedAt: iso(closed.occurredAt) } : undefined, clarification: saved
       ? atlasDelayClarificationSchema.parse({ id: saved.id, requestedAt: iso(saved.occurredAt), schedule }) : null };
   }
 
@@ -2943,7 +2949,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       const pendingDelayClarification = delayedSchedule && current.roles.includes("leadership")
         ? await this.openProjectDelayRequest(tx, current, projectId, delayedSchedule, facts.asOf) : null;
       return projectLeadershipAnswerSchema.parse({ ...facts, state: "ANSWERED", cause: "UNKNOWN",
-        ...(pendingDelayClarification && { pendingDelayClarification }) });
+        ...(pendingDelayClarification && { pendingDelayClarification,
+          delayClarificationClaim: composeLeadershipDelayClarificationClaim(facts, pendingDelayClarification) }) });
     }, "ReadCommitted");
   }
 
@@ -3643,11 +3650,14 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         ? { classification: "AGENT_INFERENCE" as const, scheduleRevision: schedule.revision,
           milestoneId: integrationStart.milestoneId, blockerMappingId: blocker.mappingId } : undefined;
       const receiptClaims = composeAtlasReceiptClaims({ ...answer, asOf });
+      const delayClarificationClaim = clarification?.clarification
+        ? composeLeadershipDelayClarificationClaim({ projectId, asOf }, clarification.clarification,
+          clarification.closed, answer.scheduleCitation?.availableUntil ?? null) : undefined;
       const updateClaim = composeLeadershipUpdateClaim({ projectId, asOf }, updateFreshness, observedUpdate?.policyRevisionId);
       const pmEscalation = escalation && escalation.availableUntil > asOf ? escalation : null;
       const detailClaims = composeAtlasDetailClaims({ ...answer, asOf, updateFreshness, pmEscalation, canonicalCreationReceiptId,
         integrationStart, jiraBlocker: blocker, forecastInference });
-      const leadershipFacts = { ...answer, asOf, updateFreshness, updateClaim, delayClarificationState,
+      const leadershipFacts = { ...answer, asOf, updateFreshness, updateClaim, delayClarificationState, delayClarificationClaim,
         ...(receiptClaims.length > 0 && { receiptClaims }),
         ...(detailClaims.length > 0 && { detailClaims }),
         canonicalCreationReceiptId, integrationStart, forecastInference,

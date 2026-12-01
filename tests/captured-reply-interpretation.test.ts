@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { readGroundedReplySuggestions } from "../packages/domain/src/project-update-capture.js";
-import { loadCapturedReplyInterpreter } from "../packages/platform/src/reply-interpreter.js";
+import { loadCapturedReplyInterpreter, loadLeadershipDraft } from "../packages/platform/src/reply-interpreter.js";
 
 const reply = "Status: The integration environment is ready.\nForecast finish remains 2026-12-08.";
 const suggestions = [{ factType: "project.forecast", value: "2026-12-08" }] as const;
@@ -58,6 +58,14 @@ it("binds the compatible provider to the operator-configured synthetic endpoint 
     expect(request).toHaveBeenCalledTimes(1);
     request.mockRejectedValueOnce(new DOMException("Synthetic timeout", "TimeoutError"));
     await expect(provider.interpret(reply, allowed)).rejects.toThrow(/^Reply interpretation unavailable$/u);
+    const slots = ["schedule", "update-freshness"];
+    const order = [...slots].reverse();
+    expect(() => loadLeadershipDraft(configFile, { ...config, DATA_MODE: "customer" }, request))
+      .toThrow("Leadership drafting configuration unavailable");
+    request.mockResolvedValueOnce(Response.json({ choices: [{ finish_reason: "stop",
+      message: { content: JSON.stringify({ order }) } }] }));
+    expect(await loadLeadershipDraft(configFile, config, request)!(slots)).toEqual({ order });
+    expect(JSON.parse(JSON.parse(String(request.mock.lastCall![1]?.body)).messages[1].content)).toEqual({ slots });
   } finally {
     await Promise.all([unlink(bearerFile).catch(() => {}), unlink(configFile).catch(() => {})]);
     await rmdir(directory);

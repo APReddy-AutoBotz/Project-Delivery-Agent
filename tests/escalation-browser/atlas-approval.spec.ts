@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Response as BrowserResponse } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { text as readStreamText } from "node:stream/consumers";
@@ -6,6 +6,20 @@ import yauzl from "yauzl";
 import { createDatabase, DatabaseAuthorityRepository, DatabaseCanonicalProjectRepository, DatabaseProjectFactRepository,
   DatabaseProjectUpdateRepository } from "../../packages/data/dist/index.js";
 import { canonicalFixture } from "../../scripts/acceptance/canonical-projects.mjs";
+import { readLeadershipEventAnswer } from "../../apps/web/src/bounded-json.js";
+import type { AtlasLeadershipAnswer, ProjectLeadershipAnswer } from "../../packages/domain/src/index.js";
+
+async function readLeadershipAnswer<T = ProjectLeadershipAnswer>(response: BrowserResponse, clarificationIds?: string[]) {
+  expect(response.headers()["content-type"]).toMatch(/^text\/event-stream/);
+  const body = await response.text();
+  if (clarificationIds) {
+    const prefix = "event: claim\ndata: ";
+    const claims = body.split("\n\n").filter(frame => frame.startsWith(prefix))
+      .map(frame => JSON.parse(frame.slice(prefix.length))).filter(entry => entry.slot === "delay-clarification");
+    expect(claims).toEqual([{ slot: "delay-clarification", claim: expect.objectContaining({ evidenceIds: clarificationIds }) }]);
+  }
+  return await readLeadershipEventAnswer(new Response(body), () => {}) as T;
+}
 
 async function readSlide(file: string | Buffer, slide = 1) {
   const archive = typeof file === "string" ? await yauzl.openPromise(file, { lazyEntries: true })
@@ -368,7 +382,8 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   }
   const clarificationReplay = await request.post(delayClarificationPath, { headers: leaderHeaders, data: clarificationCommand });
   expect(clarificationReplay.status()).toBe(200);
-  expect(await clarificationReplay.json()).toEqual(savedDelayClarification);
+  const issuedDelayRequest = await clarificationReplay.json();
+  expect(issuedDelayRequest).toEqual(savedDelayClarification);
   const assignedClarification = await request.get(delayClarificationPath, { headers: managerHeaders });
   expect(assignedClarification.status()).toBe(200);
   expect(await assignedClarification.json()).toEqual(savedDelayClarification);
@@ -670,7 +685,10 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   const pending = await request.get(answerPath, { headers: leaderHeaders });
   expect(pending.status()).toBe(200);
   const pendingAnswer = await pending.json();
-  expect(pendingAnswer).toMatchObject({ ownerReply: null, receipt: null, delayClarificationState: "RESOLVED" });
+  expect(pendingAnswer).toMatchObject({ ownerReply: null, receipt: null, delayClarificationState: "RESOLVED",
+    delayClarificationClaim: { state: "RESOLVED", evidenceIds: [issuedDelayRequest.id, assessment.id],
+      recordedAt: assessment.confirmedAt, projectId: fixture.projectId, asOf: pendingAnswer.asOf,
+      validUntil: pendingAnswer.scheduleCitation.availableUntil } });
   expect(pendingAnswer.updateFreshness).not.toHaveProperty("activeClarification");
   const afterReplacement = await request.get(delayClarificationPath, { headers: managerHeaders });
   expect(afterReplacement.status()).toBe(200);
@@ -797,6 +815,7 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   await page.getByRole("button", { name: /Leadership/ }).click();
   await page.getByRole("button", { name: /Atlas · Delivery approval/ }).click();
   await page.getByLabel("Saved snapshot ID").fill(snapshot.id);
+  const atlasComparisonStream = page.waitForResponse(response => response.url().endsWith(comparePath));
   await page.getByRole("button", { name: "Compare with current facts" }).click();
   const changes = page.getByRole("region", { name: "Changes since the saved snapshot" });
   const access = changes.getByRole("row").filter({ hasText: "Owner-confirmed API access" });
@@ -809,6 +828,10 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   await expect(changes).toContainText(snapshot.id);
   await answer.getByText("Draft a question for the assigned PM", { exact: true }).click();
   await expect(answer).toContainText("The request for this schedule has been answered.");
+  expect(await readLeadershipAnswer<AtlasLeadershipAnswer>(await atlasComparisonStream, [issuedDelayRequest.id, assessment.id]))
+    .toMatchObject({ delayClarificationClaim: { state: "RESOLVED" } });
+  await answer.getByRole("link", { name: "Delay clarification evidence" }).click();
+  await expect(answer.getByRole("listitem").filter({ hasText: `PM confirmation ${assessment.id}` })).toContainText(issuedDelayRequest.id);
   await expect(answer.getByRole("button", { name: "Ask the assigned PM", includeHidden: true })).toHaveCount(0);
 
   await leaderAccess(false);
@@ -931,8 +954,12 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   await expect(projectAnswer).toContainText(`Delay evidence requested. Request ${delayRequest.id}.`);
   const rereadDelay = page.waitForResponse((response) => response.url().endsWith(`/api/projects/${allowedProjectId}/leadership-answer`));
   await projectAnswer.getByRole("button", { name: "Ask", exact: true }).click();
-  expect(await (await rereadDelay).json()).toMatchObject({ cause: "UNKNOWN", pendingDelayClarification: delayRequest });
+  expect(await readLeadershipAnswer(await rereadDelay, [delayRequest.id])).toMatchObject({ cause: "UNKNOWN",
+    pendingDelayClarification: delayRequest, delayClarificationClaim: { state: "REQUESTED", projectId: allowedProjectId,
+      evidenceIds: [delayRequest.id], recordedAt: delayRequest.requestedAt } });
   await expect(projectAnswer).toContainText(`Delay evidence requested. Request ${delayRequest.id}.`);
+  await projectAnswer.getByRole("link", { name: "Delay clarification evidence" }).click();
+  await expect(projectAnswer.getByRole("listitem").filter({ hasText: delayRequest.id })).toContainText(delayRequest.requestedAt);
   await expect(projectAnswer.getByRole("button", { name: "Ask the assigned PM", includeHidden: true })).toHaveCount(0);
   const pmScheduleAnswer = await request.post(`/api/projects/${allowedProjectId}/leadership-answer`, {
     headers: managerHeaders, data: genericQuestion,
@@ -1025,7 +1052,7 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   await projectAnswer.getByRole("button", { name: "Compare with current facts" }).click();
   const comparedProjectResponse = await comparedProject;
   expect(comparedProjectResponse.status()).toBe(200);
-  expect(await comparedProjectResponse.json()).toMatchObject({ state: "COMPARISON", projectId: allowedProjectId,
+  expect(await readLeadershipAnswer(comparedProjectResponse)).toMatchObject({ state: "COMPARISON", projectId: allowedProjectId,
     updateFreshness: null, priorSnapshot: { id: savedReport.snapshotId, asOf: savedReport.draft.asOf,
       updateFreshness: savedReport.draft.updateFreshness },
     comparisonClaims: expect.arrayContaining([expect.objectContaining({ field: "Update freshness",
@@ -1225,7 +1252,8 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   await projectAnswer.getByRole("button", { name: "Ask", exact: true }).click();
   const groundedResponse = await groundedAnswer;
   expect(groundedResponse.status()).toBe(200);
-  const grounded = await groundedResponse.json();
+  const grounded = await readLeadershipAnswer(groundedResponse);
+  if (grounded.state !== "ANSWERED" || grounded.cause !== "HUMAN_CONFIRMED") throw new Error("Missing confirmed delay cause");
   expect(grounded.delayCause.claim).toMatchObject({ projectId: allowedProjectId, assessedAt: grounded.asOf,
     versionId: delayEvidence.id, evidenceIds: [delayEvidence.evidenceId], claimText: `PM-confirmed delay cause · ${causeText}`,
     provenance: "HUMAN_CONFIRMED", classification: "HUMAN_CONFIRMED", freshness: "CURRENT", conflict: "NONE", validUntil: expect.any(String) });
