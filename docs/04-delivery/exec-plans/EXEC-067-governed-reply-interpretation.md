@@ -113,3 +113,10 @@ Selecting Off again must send no request. The recorded evidence contains the
 profile identifiers and result. The external database profile continues to
 exercise deployment without the overlay. Customer endpoint interoperability
 and provider agreement evidence still require a customer.
+
+The AC-AI-002 native case switches the approved selection from a deterministic
+fixture to the customer-configured adapter. Both process the same captured
+reply and return the same grounded forecast. A controlled transport verifies
+which data would leave the API and injects a malformed result and a timeout.
+The capture remains available for manual review, fact versions stay intact,
+and the audit keeps the provider and contract versions with each outcome.
