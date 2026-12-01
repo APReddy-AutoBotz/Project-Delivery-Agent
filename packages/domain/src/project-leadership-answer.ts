@@ -103,6 +103,34 @@ const liveUpdateFreshness = projectLeadershipFactsSchema.shape.updateFreshness.u
 type LiveUpdateFreshness = z.infer<typeof liveUpdateFreshness>;
 type LeadershipClaimScope = Pick<ProjectLeadershipFacts, "projectId" | "asOf">;
 
+export const leadershipDelayClarificationClaimSchema = readClaim.extend({
+  state: z.enum(["REQUESTED", "RESOLVED"]),
+  scheduleRevision: projectLeadershipScheduleSchema.shape.revision,
+  evidenceIds: z.array(z.uuid()).min(1).max(2),
+  recordedAt: z.iso.datetime(),
+  validUntil: z.iso.datetime().nullable(),
+  freshness: z.literal("CURRENT"),
+  classification: z.literal("SYSTEM_VERIFIED"),
+}).refine((claim) => claim.evidenceIds.length === (claim.state === "REQUESTED" ? 1 : 2) &&
+  new Set(claim.evidenceIds).size === claim.evidenceIds.length &&
+  Date.parse(claim.recordedAt) <= Date.parse(claim.asOf) &&
+  (claim.validUntil === null || Date.parse(claim.validUntil) > Date.parse(claim.asOf)) &&
+  claim.claimText === (claim.state === "REQUESTED" ? `Delay evidence requested. Request ${claim.evidenceIds[0]}.` :
+    "The request for this schedule has been answered."));
+
+export function composeLeadershipDelayClarificationClaim(scope: LeadershipClaimScope,
+  request: ProjectDelayClarification, closure?: { id: string; confirmedAt: string }, validUntil: string | null = null) {
+  return leadershipDelayClarificationClaimSchema.parse({
+    projectId: scope.projectId, asOf: scope.asOf,
+    state: closure ? "RESOLVED" : "REQUESTED",
+    scheduleRevision: request.schedule.revision,
+    evidenceIds: closure ? [request.id, closure.id] : [request.id],
+    recordedAt: closure?.confirmedAt ?? request.requestedAt, validUntil,
+    claimText: closure ? "The request for this schedule has been answered." : `Delay evidence requested. Request ${request.id}.`,
+    provenance: "SYSTEM_VERIFIED", freshness: "CURRENT", conflict: "NONE", classification: "SYSTEM_VERIFIED",
+  });
+}
+
 const comparisonFields = ["Baseline date", "Forecast date", "Update freshness", "Update source", "Update obligation",
   "Owner-confirmed API access", "Simulated Jira action", "PM-confirmed cause", "PM forecast confidence"] as const;
 const comparisonRowClaimSchema = readClaim.extend({
@@ -234,7 +262,13 @@ export const projectLeadershipAnswerSchema = z.union([
     state: z.literal("ANSWERED"),
     cause: z.literal("UNKNOWN"),
     pendingDelayClarification: projectDelayClarificationSchema.optional(),
-  }),
+    delayClarificationClaim: leadershipDelayClarificationClaimSchema.optional(),
+  }).refine(({ projectId, asOf, schedule, pendingDelayClarification: pending, delayClarificationClaim: claim }) =>
+    pending ? Boolean(claim && schedule && (schedule.movementDays ?? 0) > 0 &&
+      JSON.stringify(pending.schedule) === JSON.stringify(schedule) &&
+      claim.state === "REQUESTED" && claim.projectId === projectId && claim.asOf === asOf &&
+      claim.scheduleRevision === schedule.revision && claim.evidenceIds[0] === pending.id &&
+      claim.recordedAt === pending.requestedAt && claim.validUntil === null) : claim === undefined),
   currentLeadershipFacts.safeExtend({
     state: z.literal("ANSWERED"),
     cause: z.literal("HUMAN_CONFIRMED"),

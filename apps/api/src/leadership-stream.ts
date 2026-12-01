@@ -21,6 +21,7 @@ export function leadershipClaims(view: LeadershipView, answer: LeadershipAnswer)
     if (project.state === "ANSWERED") {
       add("schedule", project.scheduleClaim);
       if (project.cause === "HUMAN_CONFIRMED") add("delay-cause", project.delayCause.claim);
+      else add("delay-clarification", project.delayClarificationClaim);
       add("update-freshness", project.updateClaim);
     } else if (project.state === "COMPARISON") {
       for (const claim of project.comparisonClaims) add("comparison " + claim.field, claim);
@@ -31,6 +32,7 @@ export function leadershipClaims(view: LeadershipView, answer: LeadershipAnswer)
     for (const claim of atlas.detailClaims ?? []) add(claim.kind, claim);
     add("jira-blocker", atlas.jiraBlocker?.claim);
     add("update-freshness", atlas.updateClaim);
+    add("delay-clarification", atlas.delayClarificationClaim);
     for (const claim of atlas.comparisonClaims ?? []) add("comparison " + claim.field, claim);
   }
   return claims;

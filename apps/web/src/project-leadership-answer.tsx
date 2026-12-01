@@ -65,9 +65,11 @@ export function ProjectLeadershipAnswer({ projectId, scope, request, isCurrent }
   const freshness = answer?.updateFreshness;
   const scheduleClaim = answer?.scheduleClaim;
   const updateClaim = answer?.updateClaim;
+  const clarificationClaim = answer?.cause === "UNKNOWN" ? answer.delayClarificationClaim : undefined;
   const scheduleEvidence = `project-answer-schedule-${projectId}`;
   const updateEvidence = `project-answer-update-${projectId}`;
   const causeEvidence = `project-answer-cause-${projectId}`;
+  const clarificationEvidence = `project-answer-clarification-${projectId}`;
 
   return <section className="panel" aria-label="Project leadership answer">
     <h2>Ask about this project</h2>
@@ -106,14 +108,14 @@ export function ProjectLeadershipAnswer({ projectId, scope, request, isCurrent }
       {confirmed && !cause && <p>The cause evidence has expired. Ask again to check current evidence.</p>}
       {answer.cause === "UNKNOWN" && schedule && days !== null && days > 0 && <>
         <p>The cause of the delay is unknown.</p>
-        {answer.pendingDelayClarification ?
-          <p>Delay evidence requested. Request {answer.pendingDelayClarification.id}.</p> :
+        {clarificationClaim ?
+          <p>{clarificationClaim.claimText} <a href={`#${clarificationEvidence}`}>Delay clarification evidence</a></p> :
           <RequestProjectDelayClarification key={JSON.stringify([scope, schedule.revision])}
             projectId={projectId} schedule={schedule} request={request} isCurrent={isCurrent} />}
       </>}
       {updateClaim && <p>{updateClaim.claimText} <a href={`#${updateEvidence}`}>Update evidence</a></p>}
       <p>Checked at {answer.asOf}.</p>
-      {(scheduleClaim || updateClaim || cause) && <ul>
+      {(scheduleClaim || updateClaim || cause || clarificationClaim) && <ul>
         {scheduleClaim && schedule && <li id={scheduleEvidence} tabIndex={-1}>Canonical schedule, revision {scheduleClaim.scheduleRevision}.
           Baseline {schedule.baseline ?? "unknown"}. Forecast {schedule.forecast ?? "unknown"}.
           Creation receipt {scheduleClaim.evidenceIds[0]}.</li>}
@@ -122,6 +124,9 @@ export function ProjectLeadershipAnswer({ projectId, scope, request, isCurrent }
           {freshness.obligationId && ` Open update obligation ${freshness.obligationId}.`}</li>}
         {cause && <li id={causeEvidence} tabIndex={-1}>
           Evidence {cause.claim.evidenceIds[0]}. PM confirmation {cause.confirmation.id} at {cause.confirmation.confirmedAt}.
+        </li>}
+        {clarificationClaim && <li id={clarificationEvidence} tabIndex={-1}>
+          Request {clarificationClaim.evidenceIds[0]} for schedule revision {clarificationClaim.scheduleRevision}, recorded at {clarificationClaim.recordedAt}.
         </li>}
       </ul>}
     </div>}

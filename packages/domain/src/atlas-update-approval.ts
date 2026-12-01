@@ -2,7 +2,7 @@ import { z } from "zod";
 import { canonicalDateSchema, canonicalSubjectSchema } from "./canonical-project.js";
 import { calendarDayDifference } from "./overdue-signals.js";
 import { projectUpdateAssessmentViewSchema } from "./project-updates.js";
-import { composeLeadershipComparisonClaims, leadershipComparisonClaimsSchema,
+import { composeLeadershipComparisonClaims, leadershipComparisonClaimsSchema, leadershipDelayClarificationClaimSchema,
   leadershipScheduleMovementText, leadershipUpdateClaimSchema, matchesLeadershipUpdateClaim, projectDelayClarificationCommandSchema,
   projectDelayClarificationSchema, projectLeadershipScheduleSchema, settledLeadershipClaimSchema } from "./project-leadership-answer.js";
 import { projectReportApprovalRequestSchema, projectReportDecisionSchema, projectReportVersionSchema } from "./project-management-draft.js";
@@ -169,6 +169,7 @@ const atlasDetailClaimSchema = z.strictObject({
 const atlasLeadershipAnswerFactsSchema = atlasLeadershipFactsSchema.extend({
   receiptClaims: atlasReceiptClaimsSchema.optional(),
   delayClarificationState: z.enum(["AVAILABLE", "REQUESTED", "RESOLVED"]).optional(),
+  delayClarificationClaim: leadershipDelayClarificationClaimSchema.optional(),
   updateFreshness: projectUpdateAssessmentViewSchema.shape.freshness.pick({
     state: true, assessedAt: true, sourceDate: true, sourceDateField: true,
   }).extend({
@@ -302,6 +303,12 @@ export const atlasLeadershipAnswerSchema = atlasLeadershipAnswerFactsSchema.exte
   comparisonClaims: leadershipComparisonClaimsSchema.optional(),
 }).refine(({ jiraBlocker, projectId, asOf }) => !jiraBlocker ||
   (jiraBlocker.claim.projectId === projectId && jiraBlocker.claim.assessedAt === asOf))
+  .refine(({ delayClarificationState: state, delayClarificationClaim: claim, projectId, asOf, schedule, scheduleCitation, delayAssessment }) =>
+    (!state || Boolean(schedule && (schedule.movementDays ?? 0) > 0 && !delayAssessment)) &&
+    (state === "REQUESTED" || state === "RESOLVED"
+      ? Boolean(claim && claim.state === state && claim.projectId === projectId && claim.asOf === asOf &&
+        claim.scheduleRevision === schedule?.revision && claim.validUntil === (scheduleCitation?.availableUntil ?? null))
+      : claim === undefined))
   .refine(({ scheduleCitation, schedule, canonicalCreationReceiptId }) => {
     if (!scheduleCitation && !canonicalCreationReceiptId) return true;
     const days = reviewedMovementDays(schedule);

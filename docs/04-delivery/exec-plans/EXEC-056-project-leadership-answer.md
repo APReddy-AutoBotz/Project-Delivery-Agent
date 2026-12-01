@@ -155,3 +155,13 @@ withdrawn during drafting produces a JSON denial before streaming.
 
 Rollback removes the optional binding and reverts the API and browser
 stream change together. Existing report snapshots use the same stored format.
+
+## Delay clarification status claims
+
+The selected-project and Atlas leadership answers cite the saved request for
+the current schedule revision. Atlas cites the matching PM confirmation when
+the request has been answered. It reuses the current PM assignment, issuance
+epoch and schedule scope and keeps the reviewed schedule's evidence deadline.
+The server validates both statements before streaming. The existing browser
+journey verifies the claim events and opens their evidence links.
+Apply or revert the API and browser changes together.
