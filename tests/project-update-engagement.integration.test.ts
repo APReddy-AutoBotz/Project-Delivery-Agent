@@ -11,10 +11,11 @@ import {
   DatabaseProjectFactRepository, DatabaseAuthorityRepository, DatabaseReplyProviderSelection, DatabaseOutboundShadow,
 } from "../packages/data/dist/index.js";
 import { CredentialKeyRingVault, loadConfig } from "../packages/platform/dist/index.js";
-import { atlasApprovalProjectCode, atlasCommentTemplate, type Actor } from "../packages/domain/src/index.js";
+import { atlasApprovalProjectCode, atlasCommentAuditEvents, atlasCommentTemplate, type Actor } from "../packages/domain/src/index.js";
 import { createApp } from "../apps/api/dist/app.js";
 import { installConnectorRoutes } from "../apps/api/dist/connector-routes.js";
 import { canonicalFixture } from "../scripts/acceptance/canonical-projects.mjs";
+import { seedEscalationHistory } from "../scripts/acceptance/escalation-history.mjs";
 const url = process.env.PDAA_DATABASE_URL!;
 if (!url || process.env.NODE_ENV === "production" || process.env.DATA_MODE !== "synthetic" ||
     !["localhost", "127.0.0.1"].includes(new URL(url).hostname) || !/^\/pdaa_test_[0-9]+$/.test(new URL(url).pathname))
@@ -986,6 +987,64 @@ async function assertCalendarOutcome(engagementId: string) {
     ["CLAIMED", "ENQUEUED", weekend ? "RELEASED" : "SUPPRESSED"].sort());
   if (weekend) expect(outcome.availableAt.getTime()).toBeGreaterThan(claimed[0].recordedAt.getTime());
 }
+
+it("AC-APP-004: Atlas approval expiry after claim prevents dispatch and preserves the attempt", async () => {
+  const f = await seedEscalationHistory(url, { isolatedCustomer: true, atlasApproval: true, atlasIntake: false });
+  const owner = f.owner as Actor, pm = f.pm as Actor;
+  const reply = await db.projectUpdateResponse.findFirstOrThrow({ where: { requestId: f.request.requestId } });
+  const project = f.projectId;
+  const shadow = { blocks: vi.fn<DatabaseOutboundShadow["blocks"]>() };
+  const updates = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
+    () => ({ globalShadowMode: "false", configuration: f.configuration }), true, undefined, undefined, null, shadow);
+  const { approvalId } = await updates.confirmAtlasReply(owner, f.request.locator,
+    { responseId: reply.id, accessStatus: "ACCESS_PENDING" }, randomUUID());
+  const reason = "The owner confirmed the dependency is still open.";
+  const decision = { approvalId, decision: "APPROVED", reason };
+  await expect(updates.decideAtlasApproval(pm, project, { ...decision, reason: "   " }, randomUUID()))
+    .rejects.toMatchObject({ code: "INVALID_REQUEST" });
+  const approval = await updates.decideAtlasApproval(pm, project, decision, randomUUID());
+  expect(approval.reason).toBe(reason);
+  const events = () => db.auditEvent.findMany({ where: { customerId: f.customerId,
+    detail: { path: ["approvalId"], equals: approvalId } }, orderBy: { event: "asc" } });
+  const approved = await events();
+  expect(approved).toEqual([expect.objectContaining({ event: atlasCommentAuditEvents.decision })]);
+  expect(approved[0]?.detail).not.toHaveProperty("reason");
+  const reasons = () => db.auditEvent.findMany({ where: { customerId: f.customerId, actor: pm.subject,
+    event: "atlas_demo.approval.reason_recorded", correlationId: approved[0]?.correlationId } });
+  const savedReason = await reasons();
+  expect(savedReason).toEqual([expect.objectContaining({ detail: expect.objectContaining({
+    projectId: project, decisionId: approved[0]?.id, reason,
+  }) })]);
+  expect((await updates.atlasApproval(pm, project))?.reason).toBe(reason);
+  await expect(updates.decideAtlasApproval(pm, project, decision, randomUUID())).resolves.toEqual(approval);
+  await expect(updates.decideAtlasApproval(pm, project, { ...decision, reason: "Different reason." }, randomUUID()))
+    .rejects.toMatchObject({ code: "CONFLICT" });
+  expect(await reasons()).toEqual(savedReason);
+  const clock = vi.spyOn(updates as unknown as { now(tx: unknown): Promise<Date> }, "now");
+  const expiry = new Date(approval.expiresAt);
+  shadow.blocks.mockResolvedValueOnce(false).mockImplementationOnce(async () => {
+    // The claim and dispatch preflight have checked the real database clock.
+    // Cross the deadline while the dispatch transaction checks shadow policy.
+    clock.mockResolvedValue(expiry);
+    return false;
+  });
+  try {
+    const correlationId = randomUUID();
+    await expect(updates.recordAtlasComment(pm, project, { approvalId }, correlationId))
+      .rejects.toMatchObject({ code: "CONFLICT" });
+    expect(shadow.blocks).toHaveBeenCalledTimes(2);
+    const history = await events();
+    expect(history).toEqual([approved[0], expect.objectContaining({
+      event: atlasCommentAuditEvents.attempt, actor: pm.subject, correlationId,
+      detail: expect.objectContaining({ projectId: project, approvalId, decisionId: approved[0]?.id }),
+    })]);
+    expect(history[1]!.occurredAt.getTime()).toBeLessThan(expiry.getTime());
+    await expect(updates.recordAtlasComment(pm, project, { approvalId }, randomUUID()))
+      .rejects.toMatchObject({ code: "DENIED" });
+    expect(await events()).toEqual(history);
+    expect(shadow.blocks).toHaveBeenCalledTimes(2);
+  } finally { clock.mockRestore(); }
+});
 
 it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagement without repeating capture", async () => {
   const f = await captureFixture();

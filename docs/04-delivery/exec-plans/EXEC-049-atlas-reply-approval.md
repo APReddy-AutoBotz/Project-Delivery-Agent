@@ -49,8 +49,11 @@ existing web screens, and the isolated escalation browser fixture.
 
 Two append-only audit event types record the response and fixture template
 references, confirmed status and decision. The project lock serializes
-confirmation, correction and decision. Repeating the same decision returns
-the recorded value. A later reply makes the previous proposal unavailable.
+confirmation, correction and decision. The PM can include an optional reason
+when approving or rejecting. The same transaction links an append-only reason
+event to the decision. Only the assigned PM review returns the reason. Repeating
+the same decision, comment and reason returns the recorded value. A later reply
+makes the previous proposal unavailable.
 The demo needs no schema migration.
 
 ## Security and privacy impact
@@ -82,11 +85,22 @@ journey for clarification, owner confirmation, a PM decision, a direct denial
 for a leadership reader, and persisted decision reload. Existing hosted
 Foundation validation includes the isolated browser harness.
 
+The focused AC-APP-004 check uses the saved Atlas reply and real audit records.
+It reaches the approval deadline while the separate dispatch transaction checks
+shadow policy. The effect write checks expiry and the capture epoch again. A
+retry leaves the original decision and attempt intact, with no effect or receipt.
+The same Atlas browser journey verifies that the reason survives a reload,
+changed reasons cannot overwrite the decision, and leadership receives only the
+existing evidence projection.
+
 ## Rollback and recovery
 
 Revert the feature code to remove the synthetic UI and routes. Existing
 append-only audit rows remain readable as historical metadata. The existing
 capture quarantine applies to restored installations.
+
+Reverting the optional reason preserves the existing decision payload and its
+readability. The linked reason events remain in immutable audit history.
 
 ## Progress log
 

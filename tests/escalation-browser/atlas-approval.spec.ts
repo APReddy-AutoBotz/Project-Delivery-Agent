@@ -301,10 +301,13 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   await proposedComment.fill("   ");
   await expect(approveComment).toBeDisabled();
   const editedComment = "API access remains pending. The PM will reconfirm the integration forecast after access is granted.";
+  const decisionReason = "The owner confirmed the dependency is still open.";
   await proposedComment.fill(editedComment);
+  await approval.getByRole("textbox", { name: "Decision reason (optional)", exact: true }).fill(decisionReason);
   await approveComment.click();
   await expect(approval).toContainText("Demo approval recorded.");
   await expect(approval).toContainText(editedComment);
+  await expect(approval).toContainText(decisionReason);
   await expect(approveComment).toHaveCount(0);
   const afterDecision = await request.get(queuePath, { headers: managerHeaders });
   expect(afterDecision.status()).toBe(200);
@@ -315,15 +318,19 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   });
   expect(persisted.status()).toBe(200);
   expect(await persisted.json()).toMatchObject({ approvalId, decision: "APPROVED", approver: "pm-atlas",
-    proposedComment: editedComment, receipt: null });
+    proposedComment: editedComment, reason: decisionReason, receipt: null });
   const replay = await request.post(projectPath + "/atlas-approval", {
-    headers: managerHeaders, data: { approvalId, decision: "APPROVED", proposedComment: editedComment },
+    headers: managerHeaders, data: { approvalId, decision: "APPROVED", proposedComment: editedComment, reason: decisionReason },
   });
   expect(replay.status()).toBe(200);
   const changedText = await request.post(projectPath + "/atlas-approval", {
-    headers: managerHeaders, data: { approvalId, decision: "APPROVED", proposedComment: editedComment + " " },
+    headers: managerHeaders, data: { approvalId, decision: "APPROVED", proposedComment: editedComment + " ", reason: decisionReason },
   });
   expect(changedText.status()).toBe(409);
+  const changedReason = await request.post(projectPath + "/atlas-approval", {
+    headers: managerHeaders, data: { approvalId, decision: "APPROVED", proposedComment: editedComment, reason: "Different reason." },
+  });
+  expect(changedReason.status()).toBe(409);
   const conflicting = await request.post(projectPath + "/atlas-approval", {
     headers: managerHeaders, data: { approvalId, decision: "REJECTED" },
   });
@@ -386,6 +393,7 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   expect(unknown.status()).toBe(200);
   const unknownFacts = await unknown.json();
   expect(unknownFacts).toMatchObject({ delayAssessment: null, receipt, delayClarificationState: "AVAILABLE" });
+  expect(JSON.stringify(unknownFacts)).not.toContain(decisionReason);
   const delayClarificationPath = projectPath + "/atlas-delay-clarification";
   const clarificationCommand = { scheduleRevision: unknownFacts.schedule.revision };
   expect((await request.post(delayClarificationPath, { headers: managerHeaders, data: clarificationCommand })).status()).toBe(404);

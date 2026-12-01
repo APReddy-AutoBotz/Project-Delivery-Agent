@@ -31,6 +31,7 @@ export const atlasApprovalDecisionSchema = z.strictObject({
   approvalId: z.uuid(),
   decision: z.enum(["APPROVED", "REJECTED"]),
   proposedComment: atlasProposedCommentSchema.optional(),
+  reason: atlasProposedCommentSchema.optional(),
 }).refine((value) => value.decision === "APPROVED" || value.proposedComment === undefined, {
   path: ["proposedComment"], message: "Comment text is only accepted for approval.",
 });
@@ -105,6 +106,7 @@ export const atlasApprovalViewSchema = z.strictObject({
   replacesApprovalId: z.uuid().optional(),
   expiresAt: z.iso.datetime(),
   decision: z.enum(["PENDING", "APPROVED", "REJECTED"]),
+  reason: atlasProposedCommentSchema.optional(),
   receipt: atlasCommentReceiptSchema.nullable(),
   executionPending: z.literal(true).optional(),
   delayReview: z.strictObject({
