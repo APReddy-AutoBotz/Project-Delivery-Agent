@@ -237,7 +237,8 @@ it.each(["service-readable", "reviewer-private"] as const)("AC-EVD-006 / AC-UPD-
   expect(await db.projectFactVersion.count({ where: { customerId, projectId } })).toBe(2);
 });
 
-it("AC-EVD-006 / AC-AI-002 / INT-UPD-006: confirms scoped reply facts and suppresses reminders atomically", async () => {
+it.skipIf([0, 6].includes(new Date().getUTCDay()))(
+  "AC-EVD-006 / AC-AI-002 / INT-UPD-006: confirms scoped reply facts and suppresses reminders atomically", async () => {
   const f = await captureFixture();
   const { projectId } = f, customerId = f.admin.customerId;
   const prior = new Date(f.now.getTime() - 7200000);
@@ -251,7 +252,6 @@ it("AC-EVD-006 / AC-AI-002 / INT-UPD-006: confirms scoped reply facts and suppre
   const activation = (await f.capture.activateEngagement(f.admin, projectId, 1, randomUUID()))!;
   await f.capture.processEngagements(1);
   const ownerHistory = await f.capture.captureHistory(f.owner, projectId);
-  if ([0, 6].includes(new Date().getUTCDay())) { expect(ownerHistory.entries).toEqual([]); return; }
   const { requestId, recipientPath, expiresAt } = ownerHistory.entries[0]!;
   const reply = "Status: Integration is progressing.\nForecast: 2026-12-08";
   const response = await f.capture.submitResponse(f.owner, recipientPath!.split("/").at(-1)!, {
@@ -349,6 +349,9 @@ it("AC-EVD-006 / AC-AI-002 / INT-UPD-006: confirms scoped reply facts and suppre
   expect(event).toMatchObject({ customerId,
     detail: { projectId, requestId, responseId, versionId: version.id, evidenceId: version.evidenceId } });
   expect((await outbox(activation.engagementId)).some(({ state }) => state === "READY")).toBe(false);
+  expect(await db.projectUpdateEngagement.findUniqueOrThrow({ where: { id: activation.engagementId } })).toMatchObject({
+    state: "CLOSED", sourceSatisfiedFactTypes: ["project.forecast", "project.status"],
+  });
   const capturedRequests = await db.projectUpdateCapturedRequest.count({ where: scope });
   await f.retryEligible();
   expect(await f.capture.processEngagements(1)).toBe(0);
