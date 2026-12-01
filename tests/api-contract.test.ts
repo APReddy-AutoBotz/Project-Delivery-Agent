@@ -1847,9 +1847,15 @@ it("SEC-SECRET-001: real HTTP headers, configuration and both output streams exc
       "database",
       "heartbeat",
       "identityMode",
+      "replyProvider",
       "shadowMode",
       "worker",
     ]);
+    expect(platform.replyProvider).toEqual({
+      approvedProviderIds: ["fixture-a", "fixture-b"],
+      providerId: "fixture-a",
+      revision: 1,
+    });
     await observe("/api/me", 401, canary);
     await observe("/api/platform", 403, manager);
     await observe("/api/projects/" + canary, 404, manager);
