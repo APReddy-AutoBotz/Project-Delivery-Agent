@@ -1,8 +1,7 @@
 import { z } from "zod";
+import { outboundActions, outboundConnectors, type OutboundAction } from "@pdaa/domain";
 
-export const outboundConnectors = ["jira", "smtp"] as const;
-export const outboundActions = ["jira-comment", "update-notification"] as const;
-type OutboundAction = typeof outboundActions[number];
+export { outboundActions, outboundConnectors };
 const connectorForAction = {
   "jira-comment": "jira",
   "update-notification": "smtp",

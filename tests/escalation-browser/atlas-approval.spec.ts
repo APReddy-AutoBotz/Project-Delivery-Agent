@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { text as readStreamText } from "node:stream/consumers";
 import yauzl from "yauzl";
-import { createDatabase, DatabaseAuthorityRepository, DatabaseCanonicalProjectRepository, DatabaseProjectFactRepository,
-  DatabaseProjectUpdateRepository } from "../../packages/data/dist/index.js";
+import { createDatabase, DatabaseAuthorityRepository, DatabaseCanonicalProjectRepository,
+  DatabaseProjectFactRepository, DatabaseProjectUpdateRepository } from "../../packages/data/dist/index.js";
 import { canonicalFixture } from "../../scripts/acceptance/canonical-projects.mjs";
 import { readLeadershipEventAnswer } from "../../apps/web/src/bounded-json.js";
 import type { AtlasLeadershipAnswer, ProjectLeadershipAnswer } from "../../packages/domain/src/index.js";
@@ -33,8 +33,8 @@ async function readSlide(file: string | Buffer, slide = 1) {
   throw new Error(`The deck has no slide ${slide}`);
 }
 
-test("Atlas reply, PM delay evidence and distributed final report share the same evidence", async ({ page, request }) => {
-  test.setTimeout(45_000);
+test("Atlas reply, PM delay evidence and distributed final report share the same evidence", async ({ page, request, browser }) => {
+  test.setTimeout(process.platform === "win32" ? 90_000 : 60_000);
   const fixture = JSON.parse(readFileSync(process.env.PDAA_ESCALATION_FIXTURE_PATH!, "utf8"));
   const projectPath = `/api/projects/${fixture.projectId}`;
   const receiptPath = projectPath + "/atlas-comment-receipt";
@@ -331,15 +331,42 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
 
   const shadowDb = createDatabase(target.toString());
   try {
-    const shadowed = new DatabaseProjectUpdateRepository(shadowDb, fixture.service, fixture.zones,
-      () => ({ globalShadowMode: "false", configuration: fixture.configuration, commentShadowed: true }), true);
-    const correlationId = randomUUID();
-    await expect(shadowed.recordAtlasComment({ customerId: fixture.customerId, subject: "pm-atlas", roles: ["project_manager"] },
-      fixture.projectId, { approvalId }, correlationId)).rejects.toMatchObject({ code: "CONFLICT" });
+    const operator = await request.post("/api/auth/development", { data: { persona: "operator" } });
+    expect(operator.status()).toBe(200);
+    const operatorHeaders = { Authorization: "Bearer " + (await operator.json()).token };
+    const policyPath = "/api/platform/outbound-shadow";
+    const policy = await request.get("/api/platform", { headers: operatorHeaders });
+    const revision = (await policy.json()).outboundShadow.revision;
+    const command = { expectedRevision: revision, global: false, connectors: [], actions: ["jira-comment"] };
+    expect((await request.post(policyPath, { headers: reviewerHeaders, data: command })).status()).toBe(403);
+    const operatorContext = await browser.newContext();
+    try {
+      const operatorPage = await operatorContext.newPage();
+      await operatorPage.goto(new URL("/", page.url()).href);
+      await operatorPage.getByRole("button", { name: /Platform operator/ }).click();
+      await operatorPage.getByRole("button", { name: /Platform & access/ }).click();
+      await operatorPage.getByRole("checkbox", { name: "Jira comments", exact: true }).check();
+      const [saved] = await Promise.all([
+        operatorPage.waitForResponse((response) => new URL(response.url()).pathname === policyPath &&
+          response.request().method() === "POST"),
+        operatorPage.getByRole("button", { name: "Save shadow controls" }).click(),
+      ]);
+      expect(saved.status()).toBe(200);
+      expect(await saved.json()).toMatchObject({ actions: ["jira-comment"], revision: revision + 1 });
+    } finally { await operatorContext.close(); }
+    expect((await request.post(policyPath, { headers: operatorHeaders, data: command })).status()).toBe(409);
+    const blocked = await record();
+    expect(blocked.status()).toBe(409);
+    const correlationId = blocked.headers()["x-request-id"];
+    expect(correlationId).toBeTruthy();
     expect(await shadowDb.auditEvent.findMany({ where: { customerId: fixture.customerId, correlationId },
       select: { event: true, detail: true } })).toEqual([
       { event: "atlas_demo.comment.shadow_suppressed", detail: expect.objectContaining({ approvalId, reason: "SHADOW_MODE" }) },
     ]);
+    const released = await request.post(policyPath, {
+      headers: operatorHeaders, data: { ...command, expectedRevision: revision + 1, actions: [] },
+    });
+    expect(released.status()).toBe(200);
   } finally {
     await shadowDb.$disconnect();
   }
@@ -816,6 +843,46 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
     await commentPanel.getByRole("button", { name: "Search comment audit" }).click();
     await expect(commentPanel.getByRole("listitem")).toHaveCount(1);
     await expect(commentPanel.getByRole("listitem")).toContainText("Fixture revision 3");
+    const shadowPath = projectPath + "/outbound-shadow";
+    const controls = auditTab.getByRole("group", { name: "Project outbound shadow controls" });
+    await controls.getByRole("checkbox", { name: "Update notifications" }).check();
+    const [updated] = await Promise.all([
+      auditTab.waitForResponse((response) => new URL(response.url()).pathname === shadowPath &&
+        response.request().method() === "POST"),
+      auditTab.getByRole("button", { name: "Save shadow controls" }).click(),
+    ]);
+    expect(updated.status()).toBe(200);
+    const saved = await updated.json();
+    expect(saved).toMatchObject({ actions: ["update-notification"], revision: 1 });
+    expect((await request.get(shadowPath, { headers: managerHeaders })).status()).toBe(404);
+    expect((await request.get(`/api/projects/${randomUUID()}/outbound-shadow`, { headers: reviewerHeaders })).status()).toBe(404);
+    expect((await request.post(shadowPath, {
+      headers: reviewerHeaders,
+      data: { expectedRevision: saved.revision, global: false, connectors: [], actions: [] },
+    })).status()).toBe(200);
+    await auditTab.evaluate((path) => {
+      const fetch = window.fetch.bind(window);
+      let revoked = false;
+      window.fetch = (resource, init) => {
+        if (resource !== path) return fetch(resource, init);
+        if (init?.method !== "POST") return revoked
+          ? Promise.resolve(new Response("{}", { status: 404 }))
+          : fetch(resource, init);
+        revoked = true;
+        const state = window as Window & { releaseShadowDenial?: () => void };
+        const body = new ReadableStream({ start(controller) {
+          state.releaseShadowDenial = () => { controller.enqueue(new TextEncoder().encode("{}")); controller.close(); };
+        } });
+        return Promise.resolve(new Response(body, { status: 404 }));
+      };
+    }, shadowPath);
+    await auditTab.getByRole("button", { name: "Save shadow controls" }).click();
+    await expect.poll(() => auditTab.evaluate(() => Boolean(
+      (window as Window & { releaseShadowDenial?: () => void }).releaseShadowDenial,
+    ))).toBe(true);
+    await expect(controls).toHaveCount(0);
+    await expect(commentPanel).toBeVisible();
+    await auditTab.evaluate(() => (window as Window & { releaseShadowDenial: () => void }).releaseShadowDenial());
   } finally { await auditTab.close(); }
   const newerDraft = await request.post(reportPath, { headers: leaderHeaders, data: {} });
   expect(newerDraft.status()).toBe(200);

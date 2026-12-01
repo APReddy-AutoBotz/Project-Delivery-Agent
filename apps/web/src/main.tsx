@@ -8,7 +8,8 @@ import {
   type UseQueryOptions,
 } from "@tanstack/react-query";
 import { UserManager, WebStorageStateStore } from "oidc-client-ts";
-import type { ReplyProviderSelectionCommand, ReplyProviderSelectionView } from "@pdaa/domain";
+import type { ReplyProviderSelectionCommand, ReplyProviderSelectionView,
+  OutboundShadowCommand, OutboundShadowView } from "@pdaa/domain";
 import { Button, TextField, SelectField, Message } from "./components.js";
 import {
   CreateProject,
@@ -49,6 +50,7 @@ import {
 import { uuid, savedEvidenceLink, denied, EvidenceAdmissionContext } from "./evidence-state.js";
 import { bindSessionRequest } from "./session-bound-request.js";
 import type { RequestFn } from "./request-types.js";
+import { decodeOutboundShadow, OutboundShadowControls, ProjectOutboundShadowControls } from "./outbound-shadow-controls.js";
 import { projectPolicyOwner } from "./project-policy-write-registry.js";
 import { accessGrantOwner, accessGrantWrites } from "./access-grant-write-registry.js";
 import { ManagedReadRegistry } from "./managed-read-registry.js";
@@ -102,6 +104,7 @@ type Platform = {
   identityMode: string;
   dataMode: string;
   replyProvider?: ReplyProviderSelectionView;
+  outboundShadow?: OutboundShadowView;
 };
 function decodeReplyProvider(value: unknown): ReplyProviderSelectionView | undefined {
   if (!value || typeof value !== "object") return undefined;
@@ -1090,6 +1093,12 @@ function App() {
                   <EvidenceAdmissionContext.Provider value={evidenceAdmission}>
                   <div hidden={!projectVisible}>
                   {project.data && <ProjectDetail project={project.data} />}
+                  {projectVisible && project.data && me.data?.roles.includes("pmo_admin") &&
+                    <ProjectOutboundShadowControls key={`${renderedIdentityIssuance}:${renderedProjectIssuance}`}
+                      projectId={project.data.id}
+                      scope={JSON.stringify([renderedSessionGeneration, selectionEpoch, projectAttempt,
+                        renderedIdentityIssuance, renderedProjectIssuance, me.data.customerId, me.data.subject])}
+                      request={projectRequest} isCurrent={isCurrentProjectAdmission} />}
                   {projectVisible && project.data?.code === atlasReviewProjectCode &&
                     auth.data?.mode === "development" && auth.data.dataMode === "synthetic" &&
                     me.data?.roles.includes("pmo_admin") &&
@@ -1413,6 +1422,19 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
   const [statusAttempt, setStatusAttempt] = useState(0), [auditAttempt, setAuditAttempt] = useState(0);
   const statusAttemptRef = React.useRef(0), auditAttemptRef = React.useRef(0);
   const statusKey = ["platform-owned", ownerScope, admissionScope, statusAttempt] as const;
+  const saveShadow = useMutation({
+    mutationFn: async (command: OutboundShadowCommand) => {
+      const owner = lifecycle.current;
+      const current = () => active.current && isCurrentScope() && lifecycle.current === owner;
+      try {
+        await request("/platform/outbound-shadow", {
+          method: "POST", body: JSON.stringify(command), redirect: "error",
+        }, 4096, undefined, undefined, current, 200);
+      } finally {
+        if (current()) await client.invalidateQueries({ queryKey: statusKey, exact: true });
+      }
+    },
+  });
   const saveProvider = useMutation({
     mutationFn: async (command: ReplyProviderSelectionCommand) => {
       const owner = lifecycle.current;
@@ -1456,7 +1478,8 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
           if (denied && live()) { statusDeniedRef.current = true; setStatusDenied(true); client.removeQueries({ queryKey: ["platform-owned", ownerScope] }); }
         }, { current: live, completion }, live, 200));
       if (!value || typeof value.database !== "string" || typeof value.worker !== "string" || typeof value.shadowMode !== "boolean") throw new Error("Platform status is unavailable.");
-      return { value: { ...value, replyProvider: decodeReplyProvider(value.replyProvider) }, issuance: read, lifecycle: owner };
+      return { value: { ...value, replyProvider: decodeReplyProvider(value.replyProvider),
+        outboundShadow: decodeOutboundShadow(value.outboundShadow) }, issuance: read, lifecycle: owner };
     },
     enabled: isCurrentScope() && !statusDenied,
     refetchInterval: 15000,
@@ -1492,6 +1515,7 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
   const currentStatus = isCurrentScope() && !statusDeniedRef.current && status.data && statusState?.data === status.data &&
     statusState.status === "success" && statusState.fetchStatus === "idle" && status.data.issuance === statusIssuance.current && status.data.lifecycle === lifecycle.current ? status.data.value : undefined;
   const providerSelection = actor.roles.includes("system_admin") ? currentStatus?.replyProvider : undefined;
+  const shadowPolicy = actor.roles.includes("system_admin") ? currentStatus?.outboundShadow : undefined;
   const providerCheckScope = JSON.stringify([admissionScope, providerSelection?.revision]);
   const providerStatus = isCurrentScope() && checkProvider.variables?.scope === providerCheckScope ? checkProvider : null;
   const currentAudit = isCurrentScope() && !auditDeniedRef.current && audit.data && auditState?.data === audit.data &&
@@ -1587,6 +1611,10 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
           Platform status is unavailable. <Button className="secondary" onClick={retryStatus}>Retry platform status</Button>
         </p>
       )}
+      {shadowPolicy && <OutboundShadowControls policy={shadowPolicy} pending={saveShadow.isPending}
+        saved={saveShadow.isSuccess} failed={saveShadow.isError} save={(command) => {
+          if (active.current && isCurrentScope() && !saveShadow.isPending) saveShadow.mutate(command);
+        }} />}
       {currentStatus && (
         <div>
           {providerSelection && (

@@ -97,10 +97,13 @@ import { z } from "zod";
 import {
   readGroundedReplySuggestions,
   replyProviderSelectionCommandSchema,
+  outboundShadowCommandSchema,
   type Actor,
   type CapturedReplyInterpreter,
   type ReplyProviderSelectionCommand,
   type ReplyProviderSelectionView,
+  type OutboundShadowCommand,
+  type OutboundShadowPolicy,
   type ProjectRepository,
   type CanonicalProjectRepository,
   type ProjectFactRepository,
@@ -126,6 +129,18 @@ const REPOSITORY = "PROJECT_REPOSITORY";
 const CONFIG = "APP_CONFIG";
 const REPLY_INTERPRETER = "REPLY_INTERPRETER";
 const REPLY_PROVIDER_SELECTION = "REPLY_PROVIDER_SELECTION";
+const OUTBOUND_SHADOW = "OUTBOUND_SHADOW";
+type ProjectShadow = { policy: OutboundShadowPolicy; installation: OutboundShadowPolicy };
+type OutboundShadow = {
+  read(): Promise<OutboundShadowPolicy>;
+  save(actor: Actor, input: OutboundShadowCommand, correlationId: string): Promise<
+    { state: "SAVED"; policy: OutboundShadowPolicy } | { state: "DENIED" | "STALE" }
+  >;
+  readProject(actor: Actor, projectId: string): Promise<ProjectShadow | null>;
+  saveProject(actor: Actor, projectId: string, input: OutboundShadowCommand, correlationId: string): Promise<
+    ({ state: "SAVED" } & ProjectShadow) | { state: "DENIED" | "STALE" }
+  >;
+};
 type ReplyProviderSelection = {
   read(): Promise<ReplyProviderSelectionView>;
   resolve(customerId: string): Promise<
@@ -179,6 +194,7 @@ class FoundationController {
     @Inject(IdentityService) private readonly identity: IdentityService,
     @Inject(REPLY_INTERPRETER) private readonly replyInterpreter: CapturedReplyInterpreter | null,
     @Inject(REPLY_PROVIDER_SELECTION) private readonly replyProviderSelection: ReplyProviderSelection | null,
+    @Inject(OUTBOUND_SHADOW) private readonly outboundShadow: OutboundShadow | null,
   ) {}
   private async actor(request: Request): Promise<Actor> {
     const header = request.headers.authorization;
@@ -247,6 +263,10 @@ class FoundationController {
     const replyProvider = selection && actor.roles.includes("system_admin") &&
       actor.customerId.toLowerCase() === this.config.CUSTOMER_ID.toLowerCase() &&
       await selection.read().catch(() => undefined);
+    const policy = this.outboundShadow &&
+      actor.customerId.toLowerCase() === this.config.CUSTOMER_ID.toLowerCase()
+      ? await this.outboundShadow.read().catch(() => null) : undefined;
+    const operator = this.operatorShadow();
     return {
       database: (await this.repository.ready()) ? "connected" : "unavailable",
       worker:
@@ -254,11 +274,67 @@ class FoundationController {
           ? "running"
           : "unavailable",
       heartbeat: heartbeat?.toISOString() ?? null,
-      shadowMode: this.config.SHADOW_MODE === "true",
+      shadowMode: operator.global || policy === null || policy?.global === true,
       identityMode: this.config.AUTH_MODE,
       dataMode: this.config.DATA_MODE,
       ...(replyProvider ? { replyProvider } : {}),
+      ...(policy && this.mayManageOutboundShadow(actor) ? { outboundShadow: { ...policy, operator } } : {}),
     };
+  }
+  private mayManageOutboundShadow(actor: Actor) {
+    return actor.customerId.toLowerCase() === this.config.CUSTOMER_ID.toLowerCase() &&
+      actor.roles.includes("system_admin");
+  }
+  private operatorShadow(installation?: OutboundShadowPolicy) {
+    return {
+      global: this.config.SHADOW_MODE === "true" || installation?.global === true,
+      connectors: [...new Set([...(this.config.PDAA_SHADOW_CONNECTORS ?? []), ...(installation?.connectors ?? [])])],
+      actions: [...new Set([...(this.config.PDAA_SHADOW_ACTIONS ?? []), ...(installation?.actions ?? [])])],
+    };
+  }
+  @Post("platform/outbound-shadow")
+  @HttpCode(200)
+  async saveOutboundShadow(@Req() req: Request, @Body() body: unknown) {
+    const actor = await this.admin(req);
+    if (!this.mayManageOutboundShadow(actor)) throw new ForbiddenException("Administrator access required");
+    const parsed = outboundShadowCommandSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException("Invalid request");
+    if (!this.outboundShadow) throw new ServiceUnavailableException("Shadow controls unavailable");
+    const result = await this.outboundShadow.save(actor, parsed.data, req.correlationId).catch(() => {
+      throw new ServiceUnavailableException("Shadow controls unavailable");
+    });
+    if (result.state === "SAVED") return { ...result.policy, operator: this.operatorShadow() };
+    if (result.state === "STALE") throw new ConflictException("Shadow settings changed");
+    throw new ForbiddenException("Administrator access required");
+  }
+  private async projectShadowActor(req: Request, id: string) {
+    const actor = await this.actor(req);
+    if (!z.uuid().safeParse(id).success || !actor.roles.includes("pmo_admin"))
+      throw new NotFoundException("Project unavailable");
+    if (!this.outboundShadow) throw new ServiceUnavailableException("Shadow controls unavailable");
+    return { actor, shadow: this.outboundShadow };
+  }
+  @Get("projects/:id/outbound-shadow")
+  async readProjectShadow(@Req() req: Request, @Param("id") id: string) {
+    const { actor, shadow } = await this.projectShadowActor(req, id);
+    const result = await shadow.readProject(actor, id).catch(() => {
+      throw new ServiceUnavailableException("Shadow controls unavailable");
+    });
+    if (!result) throw new NotFoundException("Project unavailable");
+    return { ...result.policy, operator: this.operatorShadow(result.installation) };
+  }
+  @Post("projects/:id/outbound-shadow")
+  @HttpCode(200)
+  async saveProjectShadow(@Req() req: Request, @Param("id") id: string, @Body() body: unknown) {
+    const { actor, shadow } = await this.projectShadowActor(req, id);
+    const parsed = outboundShadowCommandSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException("Invalid request");
+    const result = await shadow.saveProject(actor, id, parsed.data, req.correlationId).catch(() => {
+      throw new ServiceUnavailableException("Shadow controls unavailable");
+    });
+    if (result.state === "SAVED") return { ...result.policy, operator: this.operatorShadow(result.installation) };
+    if (result.state === "STALE") throw new ConflictException("Shadow settings changed");
+    throw new NotFoundException("Project unavailable");
   }
   private managedReplyProvider() {
     return syntheticReplyRuntime(this.config) || customerReplyRuntime(this.config) ? this.replyProviderSelection : null;
@@ -384,6 +460,7 @@ export async function createApp(
   leadershipDraft: LeadershipDraft | null = null,
   replyInterpreter: CapturedReplyInterpreter | null = null,
   replyProviderSelection: ReplyProviderSelection | null = null,
+  outboundShadow: OutboundShadow | null = null,
 ) {
   @Module({
     controllers: [
@@ -424,6 +501,7 @@ export async function createApp(
       { provide: LEADERSHIP_DRAFT, useValue: leadershipDraft },
       { provide: REPLY_INTERPRETER, useValue: replyInterpreter },
       { provide: REPLY_PROVIDER_SELECTION, useValue: replyProviderSelection },
+      { provide: OUTBOUND_SHADOW, useValue: outboundShadow },
       { provide: PM_ACTION_QUEUE_REPOSITORY, useValue: pmActionQueue },
       { provide: BLOCKER_AGE_ADVICE_REPOSITORY, useValue: blockerAgeAdvice },
       { provide: MILESTONE_CONFLICT_OBSERVATION_REPOSITORY, useValue: milestoneConflictObservation },

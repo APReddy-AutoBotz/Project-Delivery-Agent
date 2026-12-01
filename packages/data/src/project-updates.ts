@@ -88,12 +88,23 @@ import {
 import { ProjectUpdateScanCoordinator } from "./project-update-scan.js";
 import { projectEscalationHistoryBody } from "./project-update-history.js";
 import type { DatabaseIngestionRepository } from "./ingestion-persistence.js";
+import type { DatabaseOutboundShadow } from "./outbound-shadow.js";
 
 type Tx = Prisma.TransactionClient;
 
 const atlasConfirmedEvent = "atlas_demo.reply.confirmed";
 const { decision: atlasDecidedEvent, receipt: atlasCommentEvent, attempt: atlasCommentAttemptEvent,
   shadowed: atlasCommentShadowEvent, unverified: atlasCommentUnverifiedEvent } = atlasCommentAuditEvents;
+const atlasAttemptNotShadowed = Prisma.sql`
+  NOT EXISTS (
+    SELECT 1 FROM public."AuditEvent" suppression
+    WHERE suppression."customerId"=attempt."customerId" AND suppression.actor=attempt.actor
+      AND suppression."correlationId"=attempt."correlationId" AND suppression.event=${atlasCommentShadowEvent}
+      AND suppression.detail @> jsonb_build_object(
+        'projectId',attempt.detail->'projectId', 'approvalId',attempt.detail->'approvalId',
+        'decisionId',attempt.detail->'decisionId', 'attemptId',attempt.id::text, 'reason','SHADOW_MODE'
+      )
+  )`;
 const atlasFixtureCommentPostedEvent = "atlas_demo.fixture.comment_posted";
 const atlasFixtureChangedEvent = "atlas_demo.fixture.changed";
 const atlasFixtureSourceSubject = "atlas-jira-fixture";
@@ -441,6 +452,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       ((customerId: string) => Promise<CapturedReplyInterpreter | undefined>),
     private readonly reviewedCsv?: Pick<DatabaseIngestionRepository, "readReviewedCsvRow">,
     private readonly reportSchedule: ProjectReportSchedule | null = null,
+    private readonly outboundShadow?: Pick<DatabaseOutboundShadow, "blocks">,
   ) {
     this.authority = new DatabaseAuthorityRepository(db);
     this.zones = zones ? projectUpdateZoneConfigurationSchema.parse(zones) : null;
@@ -1810,7 +1822,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
             });
             if (Date.parse(check.scheduledAt) > Date.parse(check.candidateAt))
               await this.deferStage(tx, current, projectId, stage, check.scheduledAt, check.deferralReasons[0]!, correlationId);
-            else if (stage.mode === "SHADOW" || this.notificationShadowed())
+            else if (stage.mode === "SHADOW" || this.notificationShadowed() ||
+                await this.outboundShadow?.blocks(tx, customerId, projectId, "update-notification"))
               await this.suppressStage(tx, current, projectId, stage, "SHADOW_MODE", correlationId);
             else {
               const sequenceWait = await this.captureSequenceWait(tx, current, projectId, stage, prepared.policy);
@@ -1825,7 +1838,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         }
       }
       return processed;
-      });
+      }, this.outboundShadow ? "ReadCommitted" : "RepeatableRead");
     } catch (error) {
       // This timer survives rollback of source/stage work. A poisoned project
       // cannot monopolize later invocations or discard any pending intent.
@@ -2534,12 +2547,16 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const payloadDigest = hash({ approvalId, target, proposedComment, sourceRevision });
     if (decision?.proposedComment !== undefined && decision.payloadDigest !== payloadDigest)
       throw new ProjectUpdateError("UNAVAILABLE");
-    const attempt = await tx.auditEvent.findFirst({
-      where: { customerId: current.customerId, actor: detail.approver, event: atlasCommentAttemptEvent, AND: [
-        { detail: { path: ["projectId"], equals: projectId } },
-        { detail: { path: ["approvalId"], equals: approvalId } },
-      ] }, select: { id: true, detail: true },
-    });
+    // A recorded pre-dispatch veto proves this exact attempt made no effect.
+    // All other attempts, including a lost acknowledgement, still fence retries.
+    const [attempt, duplicateAttempt] = await tx.$queryRaw<{ id: string; detail: unknown }[]>`
+      SELECT attempt.id, attempt.detail FROM public."AuditEvent" attempt
+      WHERE attempt."customerId"=${current.customerId}::uuid AND attempt.actor=${detail.approver}
+        AND attempt.event=${atlasCommentAttemptEvent}
+        AND attempt.detail->>'projectId'=${projectId} AND attempt.detail->>'approvalId'=${approvalId}
+        AND ${atlasAttemptNotShadowed}
+      LIMIT 2`;
+    if (duplicateAttempt) throw new ProjectUpdateError("UNAVAILABLE");
     if (attempt) {
       const event = storedAtlasAttempt.parse(attempt.detail);
       if (event.decisionId !== decided?.id || decision?.decision !== "APPROVED" ||
@@ -3532,11 +3549,12 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           CASE WHEN event=${atlasDecidedEvent} THEN id::text ELSE detail->>'decisionId' END AS "decisionId",
           CASE
             WHEN event=${atlasCommentAttemptEvent} THEN id::text
-            WHEN event=${atlasCommentUnverifiedEvent} THEN detail->>'attemptId'
+            WHEN event IN (${atlasCommentUnverifiedEvent},${atlasCommentShadowEvent}) THEN detail->>'attemptId'
             WHEN event=${atlasCommentEvent} THEN (
               SELECT CASE WHEN count(*)=1 THEN min(attempt.id::text) END FROM public."AuditEvent" attempt
               WHERE attempt."customerId"=audit."customerId" AND attempt.actor=audit.actor
                 AND attempt.event=${atlasCommentAttemptEvent}
+                AND ${atlasAttemptNotShadowed}
                 AND attempt.detail @> jsonb_build_object(
                   'projectId', audit.detail->'projectId', 'approvalId', audit.detail->'approvalId',
                   'decisionId', audit.detail->'decisionId', 'responseId', audit.detail->'responseId',
@@ -4085,9 +4103,9 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       if (view.receipt) return { receipt: view.receipt } as const;
       if (attemptId) return { attemptId, dispatch: false } as const;
       if (!await this.matchAtlasCommentBase(tx, current, projectId, correlationId, view, confirmationId)) return null;
-      // The server loads scoped shadow rules at startup. Apply the rule before claiming
-      // so a blocked comment remains eligible after the configuration changes.
-      if (this.captureReader?.().commentShadowed === true) {
+      // Apply shadow before claiming so the proposal can be retried if the restriction is lifted.
+      if (this.captureReader?.().commentShadowed === true ||
+          await this.outboundShadow?.blocks(tx, current.customerId, projectId, "jira-comment")) {
         await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentShadowEvent, {
           projectId, approvalId: view.approvalId, decisionId, reason: "SHADOW_MODE",
         });
@@ -4110,6 +4128,13 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           const { view, attemptId, confirmationId, decisionId, payloadDigest } = await this.atlasApprovalForComment(tx, current, projectId, value);
           if (attemptId !== claimed.attemptId) throw new ProjectUpdateError("CONFLICT");
           if (!await this.matchAtlasCommentBase(tx, current, projectId, correlationId, view, confirmationId)) return false;
+          if (this.captureReader?.().commentShadowed === true ||
+              await this.outboundShadow?.blocks(tx, current.customerId, projectId, "jira-comment")) {
+            await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentShadowEvent, {
+              projectId, approvalId: view.approvalId, decisionId, attemptId, reason: "SHADOW_MODE",
+            });
+            return false;
+          }
           await this.engagementAudit(tx, current, projectId, correlationId, atlasFixtureCommentPostedEvent, {
             projectId, approvalId: view.approvalId, responseId: view.responseId, decisionId,
             fixtureRevision: view.sourceRevision + 1, accessStatus: view.accessStatus,

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { DatabaseConnectorRuntimeRepository, DatabaseProjectRepository } from "../packages/data/dist/index.js";
 import {
   createDatabase, DatabaseCanonicalProjectRepository, DatabaseProjectUpdateRepository,
-  DatabaseProjectFactRepository, DatabaseAuthorityRepository, DatabaseReplyProviderSelection,
+  DatabaseProjectFactRepository, DatabaseAuthorityRepository, DatabaseReplyProviderSelection, DatabaseOutboundShadow,
 } from "../packages/data/dist/index.js";
 import { CredentialKeyRingVault, loadConfig } from "../packages/platform/dist/index.js";
 import { atlasApprovalProjectCode, atlasCommentTemplate, type Actor } from "../packages/domain/src/index.js";
@@ -359,6 +359,21 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   const accessStatus = "ACCESS_PENDING";
   const { approvalId } = await f.capture.confirmAtlasReply(f.owner, locator, { responseId, accessStatus }, randomUUID());
   await f.capture.decideAtlasApproval(pm, projectId, { approvalId, decision: "APPROVED" }, randomUUID());
+  const cutover = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
+    () => ({ globalShadowMode: "false", configuration: f.configuration }), true,
+    undefined, undefined, null, { blocks: vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true) });
+  const vetoed = randomUUID();
+  await expect(cutover.recordAtlasComment(pm, projectId, { approvalId }, vetoed))
+    .rejects.toMatchObject({ code: "CONFLICT" });
+  const vetoedEvents = await db.auditEvent.findMany({ where: { customerId, correlationId: vetoed } });
+  const vetoedAttempt = vetoedEvents.find(({ event }) => event === "atlas_demo.comment.attempt_started");
+  expect(vetoedAttempt).toBeDefined();
+  expect(vetoedEvents).toHaveLength(2);
+  expect(vetoedEvents).toContainEqual(expect.objectContaining({
+    event: "atlas_demo.comment.shadow_suppressed",
+    detail: expect.objectContaining({ approvalId, attemptId: vetoedAttempt!.id, reason: "SHADOW_MODE" }),
+  }));
+  expect((await f.capture.atlasApproval(pm, projectId))?.executionPending).toBeUndefined();
   const commentFailure = vi.fn();
   const brokenComment = new DatabaseProjectUpdateRepository(
     captureFault((sql, values) => sql.includes('INSERT INTO public."AuditEvent"') &&
@@ -1185,14 +1200,69 @@ it("processes SHADOW under the API role, records a fenced suppression, and perfo
 it.skipIf([0, 6].includes(new Date().getUTCDay()))("INT-APP-006: a scoped notification shadow suppresses a due capture", async () => {
   const f = await captureFixture();
   const active = (await f.capture.activateEngagement(f.admin, f.projectId, 1, randomUUID()))!;
+  const controls = new DatabaseOutboundShadow(apiDatabase as never, f.admin.customerId);
+  const operator: Actor = { customerId: f.admin.customerId, subject: "shadow-operator", roles: ["system_admin"] };
+  const { revision, ...initial } = await controls.read();
+  const correlationId = randomUUID();
+  const command = { expectedRevision: revision, global: false, connectors: ["smtp"], actions: [] };
+  expect(await controls.save(f.admin, command, randomUUID())).toEqual({ state: "DENIED" });
+  expect(await controls.save(operator, command, correlationId)).toMatchObject({
+    state: "SAVED", policy: { connectors: ["smtp"], revision: revision + 1 },
+  });
   const shadowed = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
-    () => ({ globalShadowMode: "false", configuration: f.configuration, notificationShadowed: true }));
-  expect(await shadowed.processEngagements(1)).toBe(1);
-  const request = (await stages(active.engagementId)).find(stage => stage.kind === "REQUEST")!;
-  expect(await db.projectUpdateOutbox.findFirst({ where: { stageId: request.id } }))
-    .toMatchObject({ state: "SUPPRESSED", reason: "SHADOW_MODE", handoffAt: null });
-  expect((await shadowed.latest(f.admin, f.projectId))?.obligation?.id).toBe(active.obligationId);
-  expect((await shadowed.captureHistory(f.owner, f.projectId)).entries).toEqual([]);
+    () => ({ globalShadowMode: "false", configuration: f.configuration }), false,
+    undefined, undefined, null, controls);
+  try {
+    expect(await shadowed.processEngagements(1)).toBe(1);
+    const request = (await stages(active.engagementId)).find(stage => stage.kind === "REQUEST")!;
+    expect(await db.projectUpdateOutbox.findFirst({ where: { stageId: request.id } }))
+      .toMatchObject({ state: "SUPPRESSED", reason: "SHADOW_MODE", handoffAt: null });
+    expect((await shadowed.latest(f.admin, f.projectId))?.obligation?.id).toBe(active.obligationId);
+    expect((await shadowed.captureHistory(f.owner, f.projectId)).entries).toEqual([]);
+    expect(await db.auditEvent.findFirst({ where: { customerId: f.admin.customerId, correlationId } }))
+      .toMatchObject({ event: "outbound.shadow.changed", actor: operator.subject, detail: {
+        global: false, connectors: ["smtp"], actions: [], revision: revision + 1,
+      } });
+  } finally {
+    expect(await controls.save(operator, { ...initial, expectedRevision: revision + 1 }, randomUUID()))
+      .toMatchObject({ state: "SAVED" });
+  }
+});
+
+it.skipIf([0, 6].includes(new Date().getUTCDay()))("INT-APP-006: project shadow follows the current PMO grant", async () => {
+  const own = await captureFixture();
+  const other = await captureFixture();
+  const controls = new DatabaseOutboundShadow(apiDatabase as never, own.admin.customerId);
+  const command = { expectedRevision: 0, global: false, connectors: [], actions: ["update-notification"] };
+  const correlationId = randomUUID();
+  expect(await controls.readProject(own.admin, own.projectId)).toMatchObject({ policy: { revision: 0 } });
+  expect(await controls.readProject(own.admin, other.projectId)).toBeNull();
+  expect(await controls.saveProject(own.admin, other.projectId, command, randomUUID())).toEqual({ state: "DENIED" });
+  expect(await controls.saveProject(own.admin, own.projectId, command, correlationId))
+    .toMatchObject({ state: "SAVED", policy: { revision: 1, actions: ["update-notification"] } });
+  expect(await controls.saveProject(own.admin, own.projectId, command, randomUUID())).toEqual({ state: "STALE" });
+  const captured = (f: Awaited<ReturnType<typeof captureFixture>>) =>
+    new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
+      () => ({ globalShadowMode: "false", configuration: f.configuration }), false,
+      undefined, undefined, null, controls);
+  const ownActivation = (await own.capture.activateEngagement(own.admin, own.projectId, 1, randomUUID()))!;
+  await other.capture.activateEngagement(other.admin, other.projectId, 1, randomUUID());
+  const ownDispatch = captured(own), otherDispatch = captured(other);
+  expect(await ownDispatch.processEngagements(1)).toBe(1);
+  expect(await otherDispatch.processEngagements(1)).toBe(1);
+  expect((await outbox(ownActivation.engagementId)).some(({ state, reason }) =>
+    state === "SUPPRESSED" && reason === "SHADOW_MODE")).toBe(true);
+  expect((await ownDispatch.captureHistory(own.owner, own.projectId)).entries).toEqual([]);
+  expect((await otherDispatch.captureHistory(other.owner, other.projectId)).entries).toHaveLength(1);
+  expect(await db.auditEvent.findFirst({ where: { customerId: own.admin.customerId, correlationId } }))
+    .toMatchObject({ actor: own.admin.subject, event: "outbound.project_shadow.changed",
+      detail: { projectId: own.projectId, revision: 1, actions: ["update-notification"] } });
+  await db.accessGrant.deleteMany({ where: {
+    customerId: own.admin.customerId, subject: own.admin.subject, role: "pmo_admin",
+  } });
+  expect(await controls.readProject(own.admin, own.projectId)).toBeNull();
+  expect(await controls.saveProject(own.admin, own.projectId, { ...command, expectedRevision: 1 }, randomUUID()))
+    .toEqual({ state: "DENIED" });
 });
 
 it("retains unresolved actions and creates a reasoned deferral after recipient or source revocation", async () => {
