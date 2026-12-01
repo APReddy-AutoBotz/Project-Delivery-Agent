@@ -90,8 +90,10 @@ dies before it receives the API acknowledgement. The next wake job runs while bo
 queue jobs are still locked. It leaves the obligation, outbox, attempt history and captured
 request or weekend deferral intact. The fixture advances only the per-project wake throttle
 before that last tick. Existing transaction fault cases cover the stage/outbox and claim
-rollback boundaries. `FAIL-013` API restart during approval and live delivery evidence are
-still required for full `AC-WFL-001`.
+rollback boundaries. The `FAIL-013` Atlas case kills the API process after it commits the
+PM's decision and before the client receives its response. A separately started API process
+recovers that exact approval. Two execution requests return the same simulated receipt,
+backed by one attempt and one recorded effect. Live delivery verification remains open.
 
 ## Rollback and recovery
 

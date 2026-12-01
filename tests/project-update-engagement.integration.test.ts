@@ -1023,9 +1023,20 @@ it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagemen
   });
   const nonces = () => db.connectorTaskReceipt.count({ where: { keyId } });
   const taskKey = (phase: typeof checkpoint) => `${keyId}:${phase}`;
-  const queued = () => db.$queryRaw<{ key: string; lockedBy: string | null }[]>`
+  const queued = (client: Pick<typeof db, "$queryRaw"> = db) => client.$queryRaw<{ key: string; lockedBy: string | null }[]>`
     SELECT key, locked_by AS "lockedBy" FROM graphile_worker.jobs
-    WHERE key LIKE ${keyId + ":%"} ORDER BY id`;
+    WHERE key IN (${taskKey("before-dispatch")}, ${taskKey("before-ack")}, ${taskKey("replacement")}) ORDER BY id`;
+  const cleanup = () => db.$transaction(async (tx) => {
+    const [schema] = await tx.$queryRaw<{ present: boolean }[]>`
+      SELECT to_regclass('graphile_worker.jobs') IS NOT NULL AS present`;
+    if (schema?.present) {
+      for (const { key, lockedBy } of await queued(tx)) {
+        if (lockedBy) await tx.$executeRaw`SELECT graphile_worker.force_unlock_workers(ARRAY[${lockedBy}]::text[])`;
+        await tx.$executeRaw`SELECT graphile_worker.remove_job(${key}::text)`;
+      }
+      expect(await queued(tx)).toEqual([]);
+    }
+  });
   const worker = async (phase: typeof checkpoint) => {
     checkpoint = phase;
     reached = Promise.withResolvers<Boundary>();
@@ -1108,7 +1119,7 @@ it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagemen
     expect(await state()).toEqual(committed);
     expect(await queued()).toEqual(orphaned);
   } finally {
-    try { await current?.end(); } finally { await app.close(); }
+    try { await current?.end(); } finally { await Promise.all([app.close(), cleanup()]); }
   }
 }, 55_000);
 

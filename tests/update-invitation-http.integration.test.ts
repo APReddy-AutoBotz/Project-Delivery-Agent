@@ -1,12 +1,14 @@
 import { afterAll, expect, it } from "vitest";
-import { randomUUID } from "node:crypto";
+import { fork } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { SignJWT } from "jose";
 import { createApp } from "../apps/api/dist/app.js";
 import { createDatabase, DatabaseProjectFactRepository, DatabaseProjectRepository, DatabaseProjectUpdateRepository } from "../packages/data/dist/index.js";
 import { loadConfig } from "../packages/platform/dist/index.js";
 import { seedEscalationHistory } from "../scripts/acceptance/escalation-history.mjs";
 import { seedExpiredUpdateInvitation } from "./fixtures/expired-update-invitation.js";
-import type { Actor } from "../packages/domain/src/index.js";
+import { atlasCommentAuditEvents, type Actor } from "../packages/domain/src/index.js";
 
 const url = process.env.PDAA_DATABASE_URL!;
 if (!url || process.env.NODE_ENV === "production" || process.env.DATA_MODE !== "synthetic" ||
@@ -14,6 +16,86 @@ if (!url || process.env.NODE_ENV === "production" || process.env.DATA_MODE !== "
   throw new Error("Invitation HTTP checks require an isolated synthetic database");
 const db = createDatabase(url);
 afterAll(async () => db.$disconnect());
+
+it("FAIL-013 / AC-WFL-001: Atlas approval survives API acknowledgement loss and executes once after restart", async () => {
+  const f = await seedEscalationHistory(url, { isolatedCustomer: true, atlasApproval: true });
+  const updates = new DatabaseProjectUpdateRepository(db, f.service, f.zones,
+    () => ({ globalShadowMode: "false", configuration: f.configuration }), true);
+  const reply = await db.projectUpdateResponse.findFirstOrThrow({ where: { requestId: f.request.requestId } });
+  const { approvalId } = await updates.confirmAtlasReply(f.owner as Actor, f.request.locator,
+    { responseId: reply.id, accessStatus: "ACCESS_PENDING" }, randomUUID());
+  const projectPath = `/api/projects/${f.projectId}`;
+  const proposedComment = "The integration team is still waiting for API access.";
+  const env = { ...process.env, NODE_ENV: "test", AUTH_MODE: "development", DEPLOYMENT_MODE: "local", SHADOW_MODE: "false",
+    SESSION_SECRET: randomBytes(48).toString("base64url"),
+    PDAA_ATLAS_RESTART_FIXTURE: JSON.stringify({ customerId: f.customerId, projectId: f.projectId,
+      service: f.service, zones: f.zones, configuration: f.configuration }) };
+  const start = (hold: boolean) => {
+    const child = fork(new URL("../scripts/acceptance/atlas-approval-restart-child.mjs", import.meta.url), [], {
+      env: { ...env, PDAA_ATLAS_RESTART_HOLD: hold ? "1" : "0" }, stdio: ["ignore", "ignore", "ignore", "ipc"],
+    });
+    const exited = once(child, "close");
+    const message = async () => {
+      const [value] = await Promise.race([once(child, "message", { signal: AbortSignal.timeout(35_000) }),
+        exited.then(([code, signal]) => { throw new Error(`Atlas API exited (${code ?? signal})`); })]);
+      return value as { event: string; origin?: string };
+    };
+    const origin = async () => {
+      const ready = await message();
+      expect(ready).toMatchObject({ event: "listening", origin: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/) });
+      return ready.origin!;
+    };
+    const kill = async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      return exited;
+    };
+    return { message, origin, kill };
+  };
+  const headers = { "Content-Type": "application/json", Authorization: "" };
+  const post = (origin: string, path: string, body: unknown) => fetch(origin + path, {
+    method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000),
+  });
+  const events = () => db.auditEvent.findMany({ where: { customerId: f.customerId,
+    detail: { path: ["approvalId"], equals: approvalId } }, orderBy: { event: "asc" } });
+  const first = start(true);
+  let replacement: ReturnType<typeof start> | undefined;
+  try {
+    const firstOrigin = await first.origin();
+    const authentication = await post(firstOrigin, "/api/auth/development", { persona: "pm-atlas" });
+    expect(authentication.status).toBe(200);
+    headers.Authorization = "Bearer " + (await authentication.json()).token;
+    expect(await events()).toEqual([]);
+    const commit = first.message();
+    const approval = post(firstOrigin, projectPath + "/atlas-approval", { approvalId, decision: "APPROVED", proposedComment })
+      .then(async (response) => ({ status: response.status, body: await response.text() }), () => ({ disconnected: true }));
+    expect(await Promise.race([commit, approval])).toEqual({ event: "approval-committed" });
+    expect(await first.kill()).toEqual([null, "SIGKILL"]);
+    expect(await approval).toEqual({ disconnected: true });
+    const accepted = await events();
+    expect(accepted).toEqual([expect.objectContaining({ actor: f.pm.subject, event: atlasCommentAuditEvents.decision,
+      detail: expect.objectContaining({ approvalId, proposedComment, decision: "APPROVED" }) })]);
+
+    replacement = start(false);
+    const newOrigin = await replacement.origin();
+    const recovered = await fetch(newOrigin + projectPath + "/atlas-approval", { headers, signal: AbortSignal.timeout(10_000) });
+    expect(recovered.status).toBe(200);
+    expect(await recovered.json()).toMatchObject({ approvalId, proposedComment, decision: "APPROVED", receipt: null });
+    const record = () => post(newOrigin, projectPath + "/atlas-comment-receipt", { approvalId });
+    const firstReceipt = await record();
+    expect(firstReceipt.status).toBe(200);
+    const receipt = await firstReceipt.json();
+    expect(receipt).toMatchObject({ approvalId, target: "ATLAS-248", fixtureRevision: 1, result: "SIMULATED" });
+    const repeat = await record();
+    expect(repeat.status).toBe(200);
+    expect(await repeat.json()).toEqual(receipt);
+    const history = await events();
+    expect(history.map(({ event }) => event)).toEqual([atlasCommentAuditEvents.decision, atlasCommentAuditEvents.attempt,
+      atlasCommentAuditEvents.receipt, "atlas_demo.fixture.comment_posted"].sort());
+    expect(history.find(({ event }) => event === atlasCommentAuditEvents.decision)).toEqual(accepted[0]);
+    expect(history.find(({ event }) => event === atlasCommentAuditEvents.receipt)).toMatchObject({ id: receipt.id,
+      detail: expect.objectContaining({ approvalId, decisionId: accepted[0]?.id }) });
+  } finally { await Promise.all([first.kill(), replacement?.kill()]); }
+}, 95_000);
 
 it("SEC-UPD-003: authenticates real invitation GET/POST and withholds unauthorized links", async () => {
   // The guard-valid synthetic history creates captured stages directly, independent
