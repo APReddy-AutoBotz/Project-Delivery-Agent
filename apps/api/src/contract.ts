@@ -169,6 +169,7 @@ const project = z.strictObject({
   reportedStatus: z.string(),
 });
 const modes = z.enum(["oidc", "development"]);
+export const replyProviderCheckRequest = z.strictObject({});
 const dataModes = z.enum(["synthetic", "customer"]);
 // OpenAPI describes the same bounded wire shapes as the runtime domain
 // schemas. The domain's pre-parse array guards use z.custom so oversized input
@@ -897,6 +898,12 @@ export const contracts: Record<string, RouteContract> = {
       identityMode: modes,
       dataMode: dataModes,
     }),
+  },
+  "post /api/platform/reply-provider/check": {
+    status: 200,
+    request: replyProviderCheckRequest,
+    response: z.strictObject({ state: z.enum(["AVAILABLE", "UNAVAILABLE", "NOT_CONFIGURED"]) }),
+    errors: [400],
   },
   "get /api/audit": {
     status: 200,

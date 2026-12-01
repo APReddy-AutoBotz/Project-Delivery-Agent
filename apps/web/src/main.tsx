@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import {
   QueryClient,
   QueryClientProvider,
+  useMutation,
   useQuery,
   type UseQueryOptions,
 } from "@tanstack/react-query";
@@ -1394,6 +1395,19 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
   const [statusDenied, setStatusDenied] = useState(false), [auditDenied, setAuditDenied] = useState(false);
   const [statusAttempt, setStatusAttempt] = useState(0), [auditAttempt, setAuditAttempt] = useState(0);
   const statusAttemptRef = React.useRef(0), auditAttemptRef = React.useRef(0);
+  const checkProvider = useMutation<"AVAILABLE" | "UNAVAILABLE" | "NOT_CONFIGURED", Error, string>({
+    mutationFn: async () => {
+      const owner = lifecycle.current;
+      const current = () => active.current && isCurrentScope() && lifecycle.current === owner;
+      const response = await request<{ state?: unknown }>("/platform/reply-provider/check", {
+        method: "POST", body: "{}", redirect: "error",
+      }, 4096, undefined, undefined, current, 200);
+      if (response?.state !== "AVAILABLE" && response?.state !== "UNAVAILABLE" && response?.state !== "NOT_CONFIGURED")
+        throw new Error("Reply provider check unavailable");
+      return response.state;
+    },
+  });
+  const providerStatus = isCurrentScope() && checkProvider.variables === admissionScope ? checkProvider : null;
   React.useEffect(() => { active.current = true; if (lifecycle.current) { setStatusAttempt(++statusAttemptRef.current); setAuditAttempt(++auditAttemptRef.current); }
     return () => { active.current = false; lifecycle.current++; client.removeQueries({ queryKey: ["platform-owned", ownerScope] });
       client.removeQueries({ queryKey: ["access-operations-owned", ownerScope] }); }; }, [ownerScope]);
@@ -1536,6 +1550,17 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
         <p role="alert" className="error">
           Platform status is unavailable. <Button className="secondary" onClick={retryStatus}>Retry platform status</Button>
         </p>
+      )}
+      {currentStatus && (
+        <div>
+          <Button type="button" className="secondary" disabled={providerStatus?.isPending}
+            onClick={() => { if (isCurrentScope()) checkProvider.mutate(admissionScope); }}>Check reply provider</Button>
+          {providerStatus?.isPending && <p role="status">Checking reply provider…</p>}
+          {providerStatus?.data === "AVAILABLE" && <p role="status">Reply provider is available.</p>}
+          {providerStatus?.data === "NOT_CONFIGURED" && <p role="status">No reply provider is configured.</p>}
+          {(providerStatus?.isError || providerStatus?.data === "UNAVAILABLE") &&
+            <p role="alert" className="error">Reply provider is unavailable.</p>}
+        </div>
       )}
       <div className="detail-grid">
         <section className="panel">

@@ -33,3 +33,10 @@ with `dataClass` set to `SYNTHETIC_INTERNAL`, the approved HTTPS `endpoint`
 ending in `/chat/completions`, the `model`, and `bearerFile` pointing to an
 operator-owned secret file. The request uses the provider's JSON-object
 response format and the repository validates the result against the reply.
+
+An authenticated administrator can check the configured adapter from the
+Platform page. The request supplies no endpoint, credential, model or project
+data. The server sends one fixed synthetic status through the same adapter and
+validates the returned suggestion against that status. The response contains
+only the result. The operational log records the result category and request
+correlation ID. The local synthetic routing restriction still applies.

@@ -47,6 +47,7 @@ try {
     xlsxDecoder,
   );
   const healthAssessment = new DatabaseHealthAssessmentRepository(db);
+  const replyInterpreter = loadCapturedReplyInterpreter(process.env.PDAA_REPLY_INTERPRETATION_FILE, config);
   const projectUpdates = new DatabaseProjectUpdateRepository(
     db,
     config.projectUpdateServiceSubject,
@@ -59,7 +60,7 @@ try {
     }),
     config.AUTH_MODE === "development" && config.DATA_MODE === "synthetic" &&
       config.NODE_ENV !== "production" && config.DEPLOYMENT_MODE === "local",
-    loadCapturedReplyInterpreter(process.env.PDAA_REPLY_INTERPRETATION_FILE, config),
+    replyInterpreter,
     ingestion,
     config.projectReportSchedule,
   );
@@ -89,6 +90,7 @@ try {
     new DatabaseMilestoneConflictObservationRepository(db),
     xlsxImportMode === "enabled" ? ingestion : null,
     loadLeadershipDraft(process.env.PDAA_LEADERSHIP_DRAFT_FILE, config) ?? null,
+    replyInterpreter ?? null,
   );
   app.enableShutdownHooks();
   await app.listen(config.API_PORT, config.API_HOST);
