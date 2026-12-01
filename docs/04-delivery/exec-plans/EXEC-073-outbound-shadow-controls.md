@@ -28,3 +28,28 @@ delivery and the parked Jira staging activation retain their release gates.
 
 Roll back by removing the scoped settings and reverting the change. Existing
 proposals, approvals, suppression receipts and outbox history remain saved.
+
+## System administrator controls
+
+In **Platform & access**, the system administrator can add or lift the
+application's global, connector and action-class restrictions. The operator
+settings are a floor and apply in combination with the saved settings.
+Changes require the current revision and record the actor and correlation in
+the append-only audit ledger. This deployment-wide control requires the
+system administrator role. A scoped PMO grant does not extend to the entire
+installation.
+
+Both dispatch paths check the saved restrictions against their customer
+inside the transaction. A shared lock holds that policy through the capture
+or simulated comment. An administrator change takes the exclusive lock.
+The dispatcher reads the current committed revision after locking. If shadow
+starts after a comment claim, the dispatch check records that it withheld the
+effect for that exact attempt. Once the restriction lifts, the assigned PM
+can try again through the normal preflight. Uncertain outcomes still require
+reconciliation. Confirmed facts, proposals and audit remain available.
+
+Reuse the existing Atlas browser and native notification cases. Verify the
+administrator command, stale revision, denial for a scoped role, audit
+receipt and continued proposal after suppression. Before reverting, carry any
+active application restrictions into the operator's deployment settings.
+Live delivery and scoped PMO controls remain separate release work.

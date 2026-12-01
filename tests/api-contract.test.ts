@@ -29,7 +29,7 @@ import {
   ingestionReceiptReadResultSchema,
 } from "../packages/domain/src/index.js";
 import { buildBlockerAgeAdvice, buildPmActionQueue, composeAtlasDetailClaims, composeAtlasReceiptClaims, composeProjectComparisonClaims,
-  ingestionCsvPreviewFormSchema, type AtlasLeadershipAnswer } from "../packages/domain/dist/index.js";
+  ingestionCsvPreviewFormSchema, type AtlasLeadershipAnswer, type OutboundShadowCommand, type OutboundShadowPolicy } from "../packages/domain/dist/index.js";
 import { HealthAssessmentError, ProjectUpdateError } from "../packages/domain/dist/index.js";
 import type {
   ScheduleAdviceHealthRepository,
@@ -668,6 +668,12 @@ const replyProviderSelection = {
     return { state: "SELECTED", selection: await this.read() } as const;
   },
 };
+const outboundShadow = {
+  read: async (): Promise<OutboundShadowPolicy> => ({ global: false, connectors: [], actions: [], revision: 0 }),
+  async save(_actor: unknown, { expectedRevision, ...restrictions }: OutboundShadowCommand) {
+    return { state: "SAVED", policy: { ...restrictions, revision: expectedRevision + 1 } } as const;
+  },
+};
 
 beforeAll(async () => {
   ({ app, spec } = await createApp(
@@ -709,6 +715,7 @@ beforeAll(async () => {
     leadershipDraft,
     null,
     replyProviderSelection,
+    outboundShadow,
   ));
   check = compileContract(spec);
   await app.listen(0, "127.0.0.1");
@@ -1037,6 +1044,9 @@ it("SEC-ADM-004: customer OIDC system administrators can select and check an app
 });
 
 it("CI-FND-001: every actual serialized success matches its published schema and status", async () => {
+  expect(await request("/api/platform/outbound-shadow", 200, operator, "POST",
+    { global: true, connectors: ["smtp"], actions: ["jira-comment"], expectedRevision: 0 }))
+    .toMatchObject({ global: true, connectors: ["smtp"], actions: ["jira-comment"], revision: 1 });
   await request("/api/platform/reply-provider/selection", 200, operator, "POST",
     { providerId: "fixture-a", expectedRevision: 1 });
   expect(await request("/api/platform/reply-provider/check", 200, operator, "POST", { expectedRevision: 1 }))
@@ -1383,7 +1393,7 @@ it("CI-FND-001: every actual serialized success matches its published schema and
       .map((method) => method + " " + path),
   );
   expect([...covered].sort()).toEqual(declared.sort());
-  expect(covered.size).toBe(112);
+  expect(covered.size).toBe(113);
   assertContractSnapshot(
     spec,
     JSON.parse(
@@ -1908,6 +1918,7 @@ it("SEC-SECRET-001: real HTTP headers, configuration and both output streams exc
       "database",
       "heartbeat",
       "identityMode",
+      "outboundShadow",
       "replyProvider",
       "shadowMode",
       "worker",

@@ -11,6 +11,7 @@ import {
   DatabaseHealthAssessmentRepository,
   DatabaseProjectUpdateRepository,
   DatabaseReplyProviderSelection,
+  DatabaseOutboundShadow,
   DatabasePmActionQueueRepository,
   DatabaseBlockerAgeAdviceRepository,
   DatabaseMilestoneConflictObservationRepository,
@@ -57,6 +58,7 @@ try {
   const providerSelection = approvedProviders
     ? new DatabaseReplyProviderSelection(db, config.CUSTOMER_ID, approvedProviders)
     : null;
+  const outboundShadow = new DatabaseOutboundShadow(db, config.CUSTOMER_ID);
   const projectUpdates = new DatabaseProjectUpdateRepository(
     db,
     config.projectUpdateServiceSubject,
@@ -72,6 +74,7 @@ try {
     providerSelection ? async (customerId) => (await providerSelection.resolve(customerId))?.interpreter : replyInterpreter,
     ingestion,
     config.projectReportSchedule,
+    outboundShadow,
   );
   const connectorRuntime = new DatabaseConnectorRuntimeRepository(db, new CredentialKeyRingVault(config.credentialKeys));
   const { app } = await createApp(
@@ -101,6 +104,7 @@ try {
     loadLeadershipDraft(process.env.PDAA_LEADERSHIP_DRAFT_FILE, config) ?? null,
     replyInterpreter ?? null,
     providerSelection,
+    outboundShadow,
   );
   app.enableShutdownHooks();
   await app.listen(config.API_PORT, config.API_HOST);

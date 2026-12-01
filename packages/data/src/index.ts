@@ -14,6 +14,7 @@ export { DatabaseIngestionRepository } from "./ingestion-persistence.js";
 export { DatabaseHealthAssessmentRepository } from "./health-assessment.js";
 export { DatabaseProjectUpdateRepository } from "./project-updates.js";
 export { DatabaseReplyProviderSelection } from "./reply-provider-selection.js";
+export { DatabaseOutboundShadow } from "./outbound-shadow.js";
 export { IngestionPersistenceError } from "@pdaa/domain";
 export { DatabaseConnectorRuntimeRepository } from "./connector-runtime.js";
 export type { JiraOAuthAccess, JiraOAuthCredential, JiraCredentialRotation } from "./connector-runtime.js";

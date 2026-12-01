@@ -10,6 +10,8 @@ import {
   replyProviderSelectionCommandSchema,
   replyProviderSelectionSchema,
   replyProviderSelectionViewSchema,
+  outboundShadowCommandSchema,
+  outboundShadowViewSchema,
   roleSchema,
   canonicalSetupSchema,
   canonicalProgrammeSchema,
@@ -909,7 +911,14 @@ export const contracts: Record<string, RouteContract> = {
       identityMode: modes,
       dataMode: dataModes,
       replyProvider: replyProviderSelectionViewSchema.optional(),
+      outboundShadow: outboundShadowViewSchema.optional(),
     }),
+  },
+  "post /api/platform/outbound-shadow": {
+    status: 200,
+    request: outboundShadowCommandSchema,
+    response: outboundShadowViewSchema,
+    errors: [400, 409, 503],
   },
   "post /api/platform/reply-provider/selection": {
     status: 200,
