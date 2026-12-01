@@ -14,6 +14,11 @@ function isExactSelector(selector) {
   );
 }
 
+function isExactRemovalSelector(selector) {
+  const [parent, child, ...extra] = selector.split(">");
+  return extra.length === 0 && isExactSelector(parent) && packageName.test(child ?? "");
+}
+
 export function checkDependencies(
   manifests,
   entries,
@@ -42,7 +47,10 @@ export function checkDependencies(
       typeof entry.name !== "string" ||
       reviewed.has(entry.name) ||
       typeof entry.version !== "string" ||
-      !exactVersion.test(entry.version) ||
+      (entry.version === "-"
+        ? !isExactRemovalSelector(entry.name) || entry.runtime !== false ||
+          entry.replacementName !== undefined || typeof entry.reason !== "string" || !entry.reason.trim()
+        : !exactVersion.test(entry.version)) ||
       typeof entry.runtime !== "boolean" ||
       (entry.replacementName !== undefined &&
         (typeof entry.replacementName !== "string" ||
@@ -63,6 +71,7 @@ export function checkDependencies(
       : entry.version;
     if (version !== expectedSpec)
       throw new Error("Unreviewed workspace override: " + name);
+    if (version === "-") continue;
     const key = (entry.replacementName ?? name) + "@" + entry.version;
     wanted.set(key, (wanted.get(key) ?? false) || entry.runtime);
   }

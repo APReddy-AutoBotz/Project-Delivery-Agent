@@ -248,7 +248,9 @@ and all-layer scans. [npm archive](https://registry.npmjs.org/isarray/-/isarray-
 
 The `https@1.0.0` archive contains only a manifest. PptxGenJS 4.0.1 uses
 the Node `node:https` module. The workspace override removes the
-metadata-only dependency from PptxGenJS's installed tree. Distribution
+metadata-only dependency from PptxGenJS's installed tree. The dependency
+check requires that exact parent version and child edge in the review register.
+Distribution
 approval still requires the existing review. [npm archive](https://registry.npmjs.org/https/-/https-1.0.0.tgz)
 
 ## Node supplemental original notices, 2026-09-08

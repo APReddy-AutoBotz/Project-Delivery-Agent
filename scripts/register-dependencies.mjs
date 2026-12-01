@@ -25,8 +25,9 @@ for (const file of manifests) {
 }
 for (const item of JSON.parse(
   readFileSync("docs/07-research/DEPENDENCY_OVERRIDES.json", "utf8"),
-))
-  deps.set(`${item.name}@${item.version}`, item);
+)) {
+  if (item.version !== "-") deps.set(`${item.name}@${item.version}`, item);
+}
 const entries = await Promise.all(
   [...deps.values()].map(async (item) => {
     const source = `https://registry.npmjs.org/${encodeURIComponent(item.name)}/${item.version}`;
