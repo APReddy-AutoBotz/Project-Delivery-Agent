@@ -39634,6 +39634,12 @@
                         "REJECTED"
                       ]
                     },
+                    "reason": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500,
+                      "pattern": "^[^\\p{Cc}\\p{Surrogate}]+$"
+                    },
                     "receipt": {
                       "nullable": true,
                       "type": "object",
@@ -40183,6 +40189,12 @@
                         "REJECTED"
                       ]
                     },
+                    "reason": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500,
+                      "pattern": "^[^\\p{Cc}\\p{Surrogate}]+$"
+                    },
                     "receipt": {
                       "nullable": true,
                       "type": "object",
@@ -40664,6 +40676,12 @@
                     ]
                   },
                   "proposedComment": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500,
+                    "pattern": "^[^\\p{Cc}\\p{Surrogate}]+$"
+                  },
+                  "reason": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 500,

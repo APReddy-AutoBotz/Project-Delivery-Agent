@@ -114,7 +114,7 @@ export function AtlasPmApproval({ projectId, scope, request, isCurrent }: {
   const review = useQuery({
     queryKey: ["atlas-demo-approval", projectId, scope],
     queryFn: async () => {
-      const raw = await request(path, undefined, 4096);
+      const raw = await request(path, undefined, 8192);
       if (raw === null) return null;
       const parsed = decodeAtlasApproval(raw);
       if (!parsed) throw new Error("Atlas review was unavailable");
@@ -125,10 +125,13 @@ export function AtlasPmApproval({ projectId, scope, request, isCurrent }: {
   const sending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [failedApprovalId, setFailedApprovalId] = useState<string | null>(null);
-  const [draft, setDraft] = useState<{ approvalId: string; text: string } | null>(null);
+  const [draft, setDraft] = useState<{ approvalId: string; text: string; reason: string } | null>(null);
   const proposal = review.isSuccess && !review.isFetching && isCurrent() ? review.data : null;
-  const proposedComment = proposal?.decision === "PENDING" && draft?.approvalId === proposal.approvalId
-    ? draft.text : proposal?.proposedComment ?? "";
+  const pendingDraft = proposal?.decision === "PENDING" && draft?.approvalId === proposal.approvalId ? draft : null;
+  const proposedComment = pendingDraft?.text ?? proposal?.proposedComment ?? "";
+  const decisionReason = pendingDraft?.reason ?? "";
+  const trimmedReason = decisionReason.trim();
+  const validReason = !trimmedReason || validAtlasApprovalComment(trimmedReason);
   const expiresAt = proposal?.expiresAt;
   const expired = expiresAt !== undefined && Date.now() >= Date.parse(expiresAt);
   const refresh = review.refetch;
@@ -143,6 +146,7 @@ export function AtlasPmApproval({ projectId, scope, request, isCurrent }: {
   async function submit(decision?: "APPROVED" | "REJECTED") {
     if (!proposal || sending.current || !isCurrent() || Date.now() >= Date.parse(proposal.expiresAt)) return;
     if (decision ? proposal.decision !== "PENDING" : proposal.decision !== "APPROVED" || proposal.receipt) return;
+    if (decision && !validReason) return;
     if (decision === "APPROVED" && !validAtlasApprovalComment(proposedComment)) return;
     sending.current = true;
     setBusy(true);
@@ -150,12 +154,12 @@ export function AtlasPmApproval({ projectId, scope, request, isCurrent }: {
     try {
       const raw = await request(decision ? path : `/projects/${projectId}/atlas-comment-receipt`, {
         method: "POST", body: JSON.stringify({ approvalId: proposal.approvalId, ...(decision && { decision }),
-          ...(decision === "APPROVED" && { proposedComment }) }),
-      }, 4096, undefined, undefined, isCurrent);
+          ...(decision === "APPROVED" && { proposedComment }), ...(decision && trimmedReason && { reason: trimmedReason }) }),
+      }, decision ? 8192 : 4096, undefined, undefined, isCurrent);
       if (decision) {
         const result = decodeAtlasApproval(raw);
         if (result?.approvalId !== proposal.approvalId || result.decision !== decision ||
-            (decision === "APPROVED" && result.proposedComment !== proposedComment))
+            (decision === "APPROVED" && result.proposedComment !== proposedComment) || result.reason !== (trimmedReason || undefined))
           throw new Error("Atlas decision could not be verified");
       } else if (decodeAtlasCommentReceipt(raw)?.approvalId !== proposal.approvalId) {
         throw new Error("Atlas receipt could not be verified");
@@ -189,8 +193,16 @@ export function AtlasPmApproval({ projectId, scope, request, isCurrent }: {
           : "Proposed comment"}</dt>
         <dd>{proposal.decision === "PENDING" ? <input id={`atlas-comment-${projectId}`} type="text"
           value={proposedComment} maxLength={atlasCommentMaxLength} disabled={busy || expired}
-          onChange={(event) => setDraft({ approvalId: proposal.approvalId, text: event.currentTarget.value })} />
+          onChange={(event) => setDraft({ approvalId: proposal.approvalId, text: event.currentTarget.value, reason: decisionReason })} />
           : proposal.proposedComment}</dd>
+        {(proposal.decision === "PENDING" || proposal.reason) && <>
+          <dt>{proposal.decision === "PENDING" ? <label htmlFor={`atlas-reason-${projectId}`}>Decision reason (optional)</label>
+            : "Decision reason"}</dt>
+          <dd>{proposal.decision === "PENDING" ? <input id={`atlas-reason-${projectId}`} type="text"
+            value={decisionReason} maxLength={atlasCommentMaxLength} disabled={busy || expired}
+            onChange={(event) => setDraft({ approvalId: proposal.approvalId, text: proposedComment, reason: event.currentTarget.value })} />
+            : proposal.reason}</dd>
+        </>}
         <dt>Evidence</dt><dd>Reply from {proposal.confirmedBy} received at {proposal.replyReceivedAt}</dd>
         <dt>Required approver</dt><dd>{proposal.approver}</dd>
         <dt>Review expires</dt><dd>{proposal.expiresAt}</dd>
@@ -200,9 +212,9 @@ export function AtlasPmApproval({ projectId, scope, request, isCurrent }: {
         <Message>The Jira fixture changed. Review the updated diff and approve it again.</Message>}
       {proposal.decision !== "PENDING" ? <Message>{proposal.decision === "APPROVED" ? "Demo approval recorded." : "Demo rejection recorded."}</Message>
         : <div className="actions">
-          <Button className="primary" disabled={busy || expired || !validAtlasApprovalComment(proposedComment)}
+          <Button className="primary" disabled={busy || expired || !validReason || !validAtlasApprovalComment(proposedComment)}
             onClick={() => void submit("APPROVED")}>Approve demo comment</Button>
-          <Button className="secondary" disabled={busy || expired} onClick={() => void submit("REJECTED")}>Reject demo comment</Button>
+          <Button className="secondary" disabled={busy || expired || !validReason} onClick={() => void submit("REJECTED")}>Reject demo comment</Button>
         </div>}
       {proposal.decision === "APPROVED" && !proposal.receipt && <>
         {proposal.executionPending && <Message>The fixture outcome is unverified. Check for the existing comment receipt.</Message>}

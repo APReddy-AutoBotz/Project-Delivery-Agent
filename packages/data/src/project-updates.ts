@@ -93,6 +93,7 @@ import type { DatabaseOutboundShadow } from "./outbound-shadow.js";
 type Tx = Prisma.TransactionClient;
 
 const atlasConfirmedEvent = "atlas_demo.reply.confirmed";
+const atlasDecisionReasonEvent = "atlas_demo.approval.reason_recorded";
 const { decision: atlasDecidedEvent, receipt: atlasCommentEvent, attempt: atlasCommentAttemptEvent,
   shadowed: atlasCommentShadowEvent, unverified: atlasCommentUnverifiedEvent } = atlasCommentAuditEvents;
 const atlasAttemptNotShadowed = Prisma.sql`
@@ -162,6 +163,10 @@ const storedAtlasConfirmation = atlasReplyConfirmationSchema.extend({
 const storedAtlasDecision = atlasApprovalDecisionSchema.safeExtend({
   projectId: z.uuid(), captureIssuanceEpoch: z.uuid(),
   payloadDigest: payloadDigestSchema.optional(),
+});
+const storedAtlasDecisionReason = z.strictObject({
+  projectId: z.uuid(), decisionId: z.uuid(), captureIssuanceEpoch: z.uuid(),
+  reason: atlasApprovalDecisionSchema.shape.reason.unwrap(),
 });
 const storedAtlasComment = z.strictObject({
   projectId: z.uuid(), approvalId: z.uuid(), responseId: z.uuid(), decisionId: z.uuid(),
@@ -2533,6 +2538,15 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     if (decision && decision.captureIssuanceEpoch !== row.issuanceEpoch)
       throw new ProjectUpdateError("UNAVAILABLE");
     if (audience === "leadership" && decision?.decision !== "APPROVED") return null;
+    const reasonEvent = decided && audience === "pm" ? await tx.auditEvent.findFirst({
+      where: { customerId: current.customerId, actor: current.subject, event: atlasDecisionReasonEvent, AND: [
+        { detail: { path: ["projectId"], equals: projectId } },
+        { detail: { path: ["decisionId"], equals: decided.id } },
+      ] }, select: { detail: true },
+    }) : null;
+    const savedReason = reasonEvent ? storedAtlasDecisionReason.parse(reasonEvent.detail) : null;
+    if (savedReason && savedReason.captureIssuanceEpoch !== row.issuanceEpoch)
+      throw new ProjectUpdateError("UNAVAILABLE");
     const recorded = await tx.auditEvent.findFirst({
       where: { customerId: current.customerId, actor: detail.approver, event: atlasCommentEvent, AND: [
         { detail: { path: ["projectId"], equals: projectId } },
@@ -2582,6 +2596,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       replacesApprovalId: comparison?.replacesApprovalId,
       expiresAt: new Date(Math.min(row.expiresAt.getTime(), row.purgeAfter.getTime(), latest.purgeAfter.getTime())).toISOString(),
       decision: decision?.decision ?? "PENDING", receipt,
+      ...(savedReason && { reason: savedReason.reason }),
       executionPending: attempt && !receipt ? true : undefined,
     });
     return { view, draftComment, confirmationId: confirmed.id, locator: invitation.locator, stageId: row.stageId,
@@ -4038,19 +4053,22 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
       if (!approval || !view || view.approvalId !== parsed.data.approvalId || await this.now(tx) >= new Date(view.expiresAt))
         throw new ProjectUpdateError("CONFLICT");
-      const { approvalId, decision } = parsed.data;
+      const { approvalId, decision, reason } = parsed.data;
       const proposedComment = parsed.data.proposedComment ?? approval.draftComment;
       if (view.decision !== "PENDING") {
-        if (view.decision !== decision || view.proposedComment !== proposedComment) throw new ProjectUpdateError("CONFLICT");
+        if (view.decision !== decision || view.proposedComment !== proposedComment || view.reason !== reason)
+          throw new ProjectUpdateError("CONFLICT");
         return view;
       }
-      await this.engagementAudit(tx, current, projectId, correlationId, atlasDecidedEvent, {
+      const decisionId = await this.engagementAudit(tx, current, projectId, correlationId, atlasDecidedEvent, {
         approvalId, decision, projectId, payloadDigest: hash({
           approvalId, target: view.target, proposedComment, sourceRevision: view.sourceRevision,
         }),
         ...(decision === "APPROVED" && (view.replacesApprovalId || proposedComment !== approval.draftComment) && { proposedComment }),
       });
-      return { ...view, proposedComment, decision };
+      if (reason !== undefined)
+        await this.engagementAudit(tx, current, projectId, correlationId, atlasDecisionReasonEvent, { projectId, decisionId, reason });
+      return { ...view, proposedComment, decision, ...(reason !== undefined && { reason }) };
     }, "ReadCommitted");
   }
 
