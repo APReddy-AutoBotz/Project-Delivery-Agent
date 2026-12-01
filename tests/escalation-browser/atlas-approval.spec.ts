@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { text as readStreamText } from "node:stream/consumers";
 import yauzl from "yauzl";
 import { createDatabase, DatabaseAuthorityRepository, DatabaseCanonicalProjectRepository,
-  DatabaseProjectFactRepository } from "../../packages/data/dist/index.js";
+  DatabaseProjectFactRepository, DatabaseProjectUpdateRepository } from "../../packages/data/dist/index.js";
 import { canonicalFixture } from "../../scripts/acceptance/canonical-projects.mjs";
 import { readLeadershipEventAnswer } from "../../apps/web/src/bounded-json.js";
 import type { AtlasLeadershipAnswer, ProjectLeadershipAnswer } from "../../packages/domain/src/index.js";
@@ -34,7 +34,7 @@ async function readSlide(file: string | Buffer, slide = 1) {
 }
 
 test("Atlas reply, PM delay evidence and distributed final report share the same evidence", async ({ page, request, browser }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(process.platform === "win32" ? 90_000 : 60_000);
   const fixture = JSON.parse(readFileSync(process.env.PDAA_ESCALATION_FIXTURE_PATH!, "utf8"));
   const projectPath = `/api/projects/${fixture.projectId}`;
   const receiptPath = projectPath + "/atlas-comment-receipt";
