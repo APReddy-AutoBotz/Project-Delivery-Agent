@@ -3,6 +3,30 @@ import type { AuthorityAssessment } from "./authority-persistence.js";
 import { calendarDayDifference } from "./overdue-signals.js";
 import { projectUpdateAssessmentViewSchema } from "./project-updates.js";
 
+export const leadershipDraftRevision = "leadership-claim-order-v1" as const;
+const leadershipDraftSlot = z.string().min(1).max(96).regex(/^[A-Za-z0-9_ -]+$/u);
+export const leadershipDraftMetadataSchema = z.strictObject({
+  provider: z.enum(["FIXTURE", "OPENAI_COMPATIBLE"]),
+  model: z.string().min(1).max(96).regex(/^[A-Za-z0-9._:/-]+$/u),
+  promptRevision: z.literal(leadershipDraftRevision),
+  schemaRevision: z.literal(leadershipDraftRevision),
+});
+export type LeadershipDraft = ((slots: readonly string[]) => Promise<unknown>) & {
+  readonly metadata: z.infer<typeof leadershipDraftMetadataSchema>;
+};
+export const leadershipDraftAuditInputSchema = z.strictObject({
+  view: z.enum(["project", "atlas"]),
+  metadata: leadershipDraftMetadataSchema,
+  inputs: z.array(z.strictObject({ slot: leadershipDraftSlot, evidenceIds: z.array(z.uuid()).min(1).max(64) }))
+    .min(2).max(24).refine((inputs) => new Set(inputs.map(({ slot }) => slot)).size === inputs.length),
+});
+export type LeadershipDraftAuditInput = z.infer<typeof leadershipDraftAuditInputSchema>;
+export const leadershipDraftAuditOutcomeSchema = z.discriminatedUnion("outcome", [
+  z.strictObject({ outcome: z.literal("ORDERED"), order: z.array(leadershipDraftSlot).min(2).max(24) }),
+  z.strictObject({ outcome: z.enum(["INVALID_ORDER", "UNAVAILABLE"]) }),
+]);
+export type LeadershipDraftAuditOutcome = z.infer<typeof leadershipDraftAuditOutcomeSchema>;
+
 const settledProvenance = z.enum(["SYSTEM_VERIFIED", "HUMAN_CONFIRMED"]);
 const claimText = z.string().min(1).max(540).refine((value) => value.trim().length > 0 && !/[\0\p{Surrogate}]/u.test(value));
 export const settledLeadershipClaimSchema = z.strictObject({

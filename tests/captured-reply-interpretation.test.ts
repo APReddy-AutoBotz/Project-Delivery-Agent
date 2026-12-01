@@ -72,7 +72,10 @@ it("binds the compatible provider to the operator-configured synthetic endpoint 
       .toThrow("Leadership drafting configuration unavailable");
     request.mockResolvedValueOnce(Response.json({ choices: [{ finish_reason: "stop",
       message: { content: JSON.stringify({ order }) } }] }));
-    expect(await loadLeadershipDraft(configFile, config, request)!(slots)).toEqual({ order });
+    const draft = loadLeadershipDraft(configFile, config, request)!;
+    expect(draft.metadata).toMatchObject({ provider: "OPENAI_COMPATIBLE", model: "fixture-model",
+      promptRevision: "leadership-claim-order-v1", schemaRevision: "leadership-claim-order-v1" });
+    expect(await draft(slots)).toEqual({ order });
     expect(JSON.parse(JSON.parse(String(request.mock.lastCall![1]?.body)).messages[1].content)).toEqual({ slots });
   } finally {
     await Promise.all([bearerFile, configFile, catalogFile].map((file) => unlink(file).catch(() => {})));

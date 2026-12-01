@@ -36,7 +36,7 @@ import {
   LEADERSHIP_DRAFT,
   unavailableProjectUpdateRepository,
 } from "./project-update-controller.js";
-import type { LeadershipDraft } from "./leadership-stream.js";
+import type { LeadershipDraft } from "@pdaa/domain";
 import {
   CanonicalController,
   CANONICAL_REPOSITORY,

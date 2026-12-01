@@ -28,7 +28,7 @@ import {
   ingestionConfigurationSchema,
   ingestionReceiptReadResultSchema,
 } from "../packages/domain/src/index.js";
-import { buildBlockerAgeAdvice, buildPmActionQueue, composeAtlasDetailClaims, composeAtlasReceiptClaims, composeProjectComparisonClaims,
+import { buildBlockerAgeAdvice, buildPmActionQueue, composeAtlasDetailClaims, composeAtlasReceiptClaims, composeProjectComparisonClaims, leadershipDraftRevision,
   ingestionCsvPreviewFormSchema, type AtlasLeadershipAnswer, type OutboundShadowCommand, type OutboundShadowPolicy } from "../packages/domain/dist/index.js";
 import { HealthAssessmentError, ProjectUpdateError } from "../packages/domain/dist/index.js";
 import type {
@@ -614,6 +614,8 @@ const projectUpdateRepository: ProjectUpdateRepository = {
     } satisfies AtlasLeadershipAnswer;
     return { ...facts, receiptClaims: composeAtlasReceiptClaims(facts), detailClaims: composeAtlasDetailClaims(facts) };
   }),
+  startLeadershipDraft: vi.fn<ProjectUpdateRepository["startLeadershipDraft"]>(async () => project.id),
+  finishLeadershipDraft: vi.fn<ProjectUpdateRepository["finishLeadershipDraft"]>(async () => undefined),
   atlasManagementSnapshot: vi.fn(async () => atlasManagementFixture),
   createAtlasManagementSnapshot: vi.fn(async () => atlasManagementFixture),
   requestAtlasReportApproval: vi.fn(async () => atlasReportPendingFixture),
@@ -640,7 +642,9 @@ const projectUpdateRepository: ProjectUpdateRepository = {
     obligationId: "40000000-0000-4000-8000-000000000111", policyRevision: 1,
     mode: "CAPTURE" as const, stageCount: 1, remainingFactTypes: ["project.forecast"], configurationActions: [] })),
 };
-const leadershipDraft = vi.fn(async (slots: readonly string[]): Promise<unknown> => ({ order: [...slots].reverse() }));
+const leadershipDraft = Object.assign(vi.fn(async (slots: readonly string[]): Promise<unknown> => ({ order: [...slots].reverse() })), {
+  metadata: { provider: "FIXTURE", model: "atlas-order-fixture", promptRevision: leadershipDraftRevision, schemaRevision: leadershipDraftRevision } as const,
+});
 const replyProvider = {
   metadata: { provider: "FIXTURE", model: "fixture", promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1" } as const,
   interpret: vi.fn(async (): Promise<unknown> => ({
@@ -756,13 +760,20 @@ it("AI-QA-002 rejects unsupported model output before either leadership route st
     expect(frames.every(({ event }) => event === "event: claim")).toBe(true);
     return { body, claims: frames.map(({ body }) => body) };
   };
-  const ordered = await parse(await readAtlas());
+  const orderedResponse = await readAtlas();
+  const correlationId = orderedResponse.headers.get("x-request-id");
+  const ordered = await parse(orderedResponse);
   const slots = leadershipDraft.mock.lastCall![0];
   expect(slots.length).toBeGreaterThan(2);
   expect(ordered.claims.map(({ slot }) => slot)).toEqual([...slots].reverse());
   expect(ordered.claims.find(({ slot }) => slot === "jira-blocker").claim).toMatchObject({
     claimText: "The synthetic Jira blocker ATLAS-248 is open.", evidenceIds: [project.id], provenance: "SYSTEM_VERIFIED",
   });
+  expect(projectUpdateRepository.startLeadershipDraft).toHaveBeenLastCalledWith(
+    expect.objectContaining({ subject: "leader-atlas" }), project.id, { view: "atlas", metadata: leadershipDraft.metadata,
+      inputs: slots.map((slot) => ({ slot, evidenceIds: ordered.claims.find((claim) => claim.slot === slot).claim.evidenceIds })) }, correlationId);
+  expect(projectUpdateRepository.finishLeadershipDraft).toHaveBeenLastCalledWith(
+    expect.objectContaining({ subject: "leader-atlas" }), project.id, project.id, { outcome: "ORDERED", order: [...slots].reverse() }, correlationId);
 
   for (const invalidDraft of [
     { order: [...slots].reverse(), claimText: "The project lost 99 million." },
@@ -774,7 +785,21 @@ it("AI-QA-002 rejects unsupported model output before either leadership route st
     const rejected = await parse(await readAtlas());
     expect(rejected.claims.map(({ slot }) => slot)).toEqual(slots);
     expect(rejected.body).not.toMatch(/unsupported-budget|99 million/);
+    expect(projectUpdateRepository.finishLeadershipDraft).toHaveBeenLastCalledWith(expect.anything(), project.id,
+      project.id, { outcome: "INVALID_ORDER" }, expect.any(String));
   }
+
+  leadershipDraft.mockRejectedValueOnce(new Error("Synthetic private provider diagnostic"));
+  const unavailable = await parse(await readAtlas());
+  expect(unavailable.claims.map(({ slot }) => slot)).toEqual(slots);
+  expect(unavailable.body).not.toContain("Synthetic private provider diagnostic");
+  expect(projectUpdateRepository.finishLeadershipDraft).toHaveBeenLastCalledWith(expect.anything(), project.id,
+    project.id, { outcome: "UNAVAILABLE" }, expect.any(String));
+
+  const calls = leadershipDraft.mock.calls.length;
+  vi.mocked(projectUpdateRepository.startLeadershipDraft).mockRejectedValueOnce(new ProjectUpdateError("UNAVAILABLE"));
+  expect((await parse(await readAtlas())).claims.map(({ slot }) => slot)).toEqual(slots);
+  expect(leadershipDraft.mock.calls).toHaveLength(calls);
 
   const reads = vi.mocked(projectUpdateRepository.atlasLeadershipAnswer);
   reads.mockImplementationOnce(reads.getMockImplementation()!).mockRejectedValueOnce(new ProjectUpdateError("DENIED"));

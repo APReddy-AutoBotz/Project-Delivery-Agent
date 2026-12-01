@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { extractExplicitCapturedFacts, projectUpdateStatusConfirmationSchema, readGroundedReplySuggestions,
-  replyProviderIdSchema, type CapturedReplyInterpreter } from "@pdaa/domain";
+import { extractExplicitCapturedFacts, leadershipDraftRevision, projectUpdateStatusConfirmationSchema, readGroundedReplySuggestions,
+  replyProviderIdSchema, type CapturedReplyInterpreter, type LeadershipDraft } from "@pdaa/domain";
 import { readSecretFile, type Config } from "./config.js";
 
 const providerConfig = z.strictObject({
@@ -189,11 +189,13 @@ export function loadLeadershipDraft(
   path: string | undefined,
   config: Pick<Config, "DATA_MODE" | "DEPLOYMENT_MODE" | "NODE_ENV">,
   request: typeof fetch = fetch,
-) {
+): LeadershipDraft | undefined {
   const client = loadCompletion(path, syntheticReplyRuntime(config) ? "synthetic" : null, request, "Leadership drafting");
   if (!client) return undefined;
-  return (available: readonly string[]) => client.complete(
+  const draft = (available: readonly string[]) => client.complete(
     "Arrange the provided leadership evidence slots in a useful briefing order. Return a JSON object with only an order array. Use each exact slot once.",
     { slots: available },
   );
+  return Object.assign(draft, { metadata: { provider: "OPENAI_COMPATIBLE", model: client.model,
+    promptRevision: leadershipDraftRevision, schemaRevision: leadershipDraftRevision } as const });
 }

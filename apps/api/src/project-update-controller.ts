@@ -14,7 +14,7 @@ import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { IdentityService } from "@pdaa/platform";
 import { z } from "zod";
 import { atlasManagementPreview, renderAtlasManagementSnapshot, renderProjectManagementDraft } from "./atlas-management-snapshot.js";
-import { leadershipClaims, validateLeadershipDraft, wantsLeadershipStream, type LeadershipAnswer, type LeadershipDraft,
+import { leadershipClaims, validateLeadershipDraft, wantsLeadershipStream, type LeadershipAnswer,
   type LeadershipView } from "./leadership-stream.js";
 import {
   atlasLeadershipAnswerSchema,
@@ -42,6 +42,8 @@ import {
   ingestionReassessmentPageRequestSchema,
   ProjectUpdateError,
   type Actor,
+  type LeadershipDraft,
+  type LeadershipDraftAuditOutcome,
   type ProjectManagementDraft,
   type ProjectManagementSnapshot,
   type ProjectReportApproval,
@@ -86,6 +88,8 @@ export const unavailableProjectUpdateRepository: ProjectUpdateRepository = {
   async requestAtlasDelayClarification() { throw new ProjectUpdateError("DENIED"); },
   async atlasLeadershipAnswer() { throw new ProjectUpdateError("DENIED"); },
   async projectLeadershipAnswer() { throw new ProjectUpdateError("DENIED"); },
+  async startLeadershipDraft() { throw new ProjectUpdateError("DENIED"); },
+  async finishLeadershipDraft() { throw new ProjectUpdateError("DENIED"); },
   async projectDelayClarification() { throw new ProjectUpdateError("DENIED"); },
   async requestProjectDelayClarification() { throw new ProjectUpdateError("DENIED"); },
   async confirmProjectDelayCause() { throw new ProjectUpdateError("DENIED"); },
@@ -184,23 +188,33 @@ export class ProjectUpdateController {
 
   private async leadershipAnswer<T extends LeadershipAnswer>(req: Request, projectId: string, view: LeadershipView,
     schema: z.ZodType<T>, read: (actor: Actor) => Promise<T>) {
-    const load = async () => {
-      const answer = await this.run(async () => read(await this.actor(req)));
+    const load = () => this.run(async () => {
+      const actor = await this.actor(req);
+      const answer = await read(actor);
       if (wantsLeadershipStream(req.headers.accept) && "projectId" in answer &&
           answer.projectId !== projectId.toLowerCase()) throw new HttpException("", 500);
-      return answer;
-    };
-    const answer = await load();
-    if (!this.draft || req.method === "HEAD" || !wantsLeadershipStream(req.headers.accept)) return answer;
+      return { actor, answer };
+    });
+    const { actor, answer } = await load();
+    const draft = this.draft;
+    if (!draft || req.method === "HEAD" || !wantsLeadershipStream(req.headers.accept)) return answer;
     const parsed = schema.safeParse(answer);
     if (!parsed.success) throw new HttpException("", 500);
-    const slots = leadershipClaims(view, parsed.data).map(({ slot }) => slot);
+    const inputs = leadershipClaims(view, parsed.data).map(({ slot, claim }) => ({ slot, evidenceIds: claim.evidenceIds }));
+    const slots = inputs.map(({ slot }) => slot);
     if (slots.length < 2) return answer;
     try {
-      req.leadershipOrder = validateLeadershipDraft(await this.draft(slots.slice()), slots);
-    } catch { /* Use the deterministic order when drafting is unavailable. */ }
+      const runId = await this.repository.startLeadershipDraft(actor, projectId, { view, metadata: draft.metadata, inputs }, req.correlationId);
+      let outcome: LeadershipDraftAuditOutcome = { outcome: "UNAVAILABLE" };
+      try {
+        const order = validateLeadershipDraft(await draft(slots.slice()), slots);
+        outcome = order ? { outcome: "ORDERED", order } : { outcome: "INVALID_ORDER" };
+      } catch { /* Record the bounded outcome without provider diagnostics. */ }
+      await this.repository.finishLeadershipDraft(actor, projectId, runId, outcome, req.correlationId);
+      if (outcome.outcome === "ORDERED") req.leadershipOrder = outcome.order;
+    } catch { /* Use the deterministic order when audit or drafting is unavailable. */ }
     // The model may have been waiting while the viewer's grants or sources changed.
-    return load();
+    return (await load()).answer;
   }
 
   @Get("project-update-policy")
