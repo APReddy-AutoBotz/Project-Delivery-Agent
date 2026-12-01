@@ -3,6 +3,29 @@
   "reviewRequired": true,
   "packages": [
     {
+      "name": "isarray",
+      "version": "1.0.0",
+      "integrity": "sha512-VLghIWNM6ELQzo7zwmcg0NmTVyWKYjvIeM83yjp0wRDTmUnrM678fQbcKBo6n2CJEF0szoG//ytg+TKla89ALQ==",
+      "targets": ["api", "worker"],
+      "source": {
+        "archive": "https://registry.npmjs.org/isarray/-/isarray-1.0.0.tgz",
+        "sha256": "e23c76f14f5222e07e39d89858b61e8e33f96956de9e0df3659cbdf8db950c87"
+      },
+      "manifest": {
+        "path": "package.json",
+        "size": 958,
+        "sha256": "93165ce56e458216c18240cd961a522af5b18e51da06f55d88ac552234455d95"
+      },
+      "notices": [
+        {
+          "path": "README.md",
+          "size": 1890,
+          "sha256": "ff138e683771b187f3629c383db72ee7d632009010a36d08e18e8d2a34222ec7"
+        }
+      ],
+      "embeddedManifests": []
+    },
+    {
       "name": "@tokenizer/token",
       "version": "0.3.0",
       "integrity": "sha512-OvjF+z51L3ov0OyAU0duzsYuvO01PH7x4t6DJx+guahgTnBHkhJdG7soQeTSFLWN3efnHyibZ4Z8l2EuWwJN3A==",

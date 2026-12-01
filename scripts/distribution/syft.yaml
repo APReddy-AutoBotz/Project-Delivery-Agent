@@ -26,6 +26,7 @@ file:
       - '/srv/THIRD_PARTY_NOTICES.txt'
       - '/app/runtime-inventory.json'
       - '/app/node_modules/.pnpm/@tokenizer+token@0.3.0/node_modules/@tokenizer/token/README.md'
+      - '/app/node_modules/.pnpm/isarray@1.0.0/node_modules/isarray/README.md'
       - '/app/node_modules/.pnpm/pg-types@2.2.0/node_modules/pg-types/README.md'
       - '/app/node_modules/.pnpm/pgpass@1.0.5/node_modules/pgpass/README.md'
       - '/usr/share/caddy/modules/**'

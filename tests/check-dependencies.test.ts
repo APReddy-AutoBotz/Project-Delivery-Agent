@@ -21,6 +21,22 @@ const replacement = {
 const pinnedAlias = "npm:@tooling/matcher@4.0.7-a";
 
 describe("reviewed dependency overrides", () => {
+  it("allows removal of only an exact reviewed dependency edge", () => {
+    const removal = { name: "renderer@1.2.3>placeholder", version: "-", runtime: false, reason: "Empty package" };
+    const config = { [removal.name]: "-" };
+    expect(checkDependencies([], [], [removal], config)).toBe(0);
+    expect(() => checkDependencies([], [], [], config)).toThrow("Workspace overrides differ");
+    for (const invalid of [
+      { ...removal, name: "renderer@^1.2.3>placeholder" },
+      { ...removal, name: "placeholder" },
+      { ...removal, runtime: true },
+      { ...removal, reason: "" },
+    ]) {
+      expect(() => checkDependencies([], [], [invalid], { [invalid.name]: "-" }))
+        .toThrow("Invalid or duplicate override review");
+    }
+  });
+
   it("registers an exact alias under the replacement package's identity", () => {
     expect(
       checkDependencies([], [replacement], [entry], { [name]: pinnedAlias }),

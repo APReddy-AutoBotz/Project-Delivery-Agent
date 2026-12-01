@@ -65,6 +65,13 @@
     "consumers": ["Vite", "Vitest", "typescript-eslint via tinyglobby and fdir"]
   },
   {
+    "name": "pptxgenjs@4.0.1>https",
+    "version": "-",
+    "reason": "Remove the manifest-only npm dependency. PptxGenJS 4.0.1 imports the built-in node:https module.",
+    "runtime": false,
+    "consumers": ["@pdaa/reporting via pptxgenjs"]
+  },
+  {
     "name": "proxy-addr",
     "version": "2.0.8",
     "runtime": true,
