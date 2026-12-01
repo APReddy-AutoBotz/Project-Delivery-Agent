@@ -79,6 +79,8 @@ import {
   ForbiddenException,
   NotFoundException,
   BadRequestException,
+  ConflictException,
+  ServiceUnavailableException,
   HttpCode,
   HttpException,
 } from "@nestjs/common";
@@ -94,8 +96,11 @@ import {
 import { z } from "zod";
 import {
   readGroundedReplySuggestions,
+  replyProviderSelectionCommandSchema,
   type Actor,
   type CapturedReplyInterpreter,
+  type ReplyProviderSelectionCommand,
+  type ReplyProviderSelectionView,
   type ProjectRepository,
   type CanonicalProjectRepository,
   type ProjectFactRepository,
@@ -120,6 +125,15 @@ type Request = {
 const REPOSITORY = "PROJECT_REPOSITORY";
 const CONFIG = "APP_CONFIG";
 const REPLY_INTERPRETER = "REPLY_INTERPRETER";
+const REPLY_PROVIDER_SELECTION = "REPLY_PROVIDER_SELECTION";
+type ReplyProviderSelection = {
+  read(): Promise<ReplyProviderSelectionView>;
+  interpreter(customerId: string): Promise<CapturedReplyInterpreter | undefined>;
+  choose(actor: Actor, command: ReplyProviderSelectionCommand, correlationId: string): Promise<
+    { state: "SELECTED"; selection: ReplyProviderSelectionView } |
+    { state: "DENIED" | "UNAPPROVED" | "STALE" }
+  >;
+};
 
 // NFR-SEC-001: body-parser 2.4 adds zstd. Preserve the prior encodings on
 // requests that would be consumed by these parsers, including their error shape.
@@ -162,6 +176,7 @@ class FoundationController {
     @Inject(CONFIG) private readonly config: Config,
     @Inject(IdentityService) private readonly identity: IdentityService,
     @Inject(REPLY_INTERPRETER) private readonly replyInterpreter: CapturedReplyInterpreter | null,
+    @Inject(REPLY_PROVIDER_SELECTION) private readonly replyProviderSelection: ReplyProviderSelection | null,
   ) {}
   private async actor(request: Request): Promise<Actor> {
     const header = request.headers.authorization;
@@ -224,8 +239,11 @@ class FoundationController {
     return project;
   }
   @Get("platform") async platform(@Req() req: Request) {
-    await this.admin(req);
+    const actor = await this.admin(req);
     const heartbeat = await this.repository.heartbeat();
+    const replyProvider = this.replyProviderSelection && this.localSyntheticProvider() && actor.roles.includes("system_admin") &&
+      actor.customerId.toLowerCase() === this.config.CUSTOMER_ID.toLowerCase() &&
+      await this.replyProviderSelection.read().catch(() => undefined);
     return {
       database: (await this.repository.ready()) ? "connected" : "unavailable",
       worker:
@@ -236,20 +254,43 @@ class FoundationController {
       shadowMode: this.config.SHADOW_MODE === "true",
       identityMode: this.config.AUTH_MODE,
       dataMode: this.config.DATA_MODE,
+      ...(replyProvider ? { replyProvider } : {}),
     };
+  }
+  private localSyntheticProvider() {
+    return this.config.DATA_MODE === "synthetic" && this.config.DEPLOYMENT_MODE === "local" &&
+      this.config.NODE_ENV !== "production";
+  }
+  @Post("platform/reply-provider/selection")
+  @HttpCode(200)
+  async selectReplyProvider(@Req() req: Request, @Body() body: unknown) {
+    const actor = await this.admin(req);
+    if (!actor.roles.includes("system_admin")) throw new ForbiddenException("Administrator access required");
+    const parsed = replyProviderSelectionCommandSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException("Invalid request");
+    if (!this.replyProviderSelection || !this.localSyntheticProvider())
+      throw new NotFoundException("Reply provider selection unavailable");
+    const result = await this.replyProviderSelection.choose(actor, parsed.data, req.correlationId).catch(() => {
+      throw new ServiceUnavailableException("Reply provider selection unavailable");
+    });
+    if (result.state === "SELECTED") return result.selection;
+    if (result.state === "STALE") throw new ConflictException("Reply provider selection changed");
+    if (result.state === "UNAPPROVED") throw new BadRequestException("Invalid request");
+    throw new ForbiddenException("Administrator access required");
   }
   @Post("platform/reply-provider/check")
   @HttpCode(200)
   async checkReplyProvider(@Req() req: Request, @Body() body: unknown) {
-    await this.admin(req);
+    const actor = await this.admin(req);
     if (!replyProviderCheckRequest.safeParse(body).success) throw new BadRequestException("Invalid request");
-    const interpreter = this.replyInterpreter;
-    if (!interpreter || this.config.DATA_MODE !== "synthetic" || this.config.DEPLOYMENT_MODE !== "local" ||
-        this.config.NODE_ENV === "production") return { state: "NOT_CONFIGURED" } as const;
+    if (!this.localSyntheticProvider()) return { state: "NOT_CONFIGURED" } as const;
     const sample = "Status: Synthetic integration checks are on track.";
     const allowed = ["project.status"] as const;
     let state: "AVAILABLE" | "UNAVAILABLE" = "UNAVAILABLE";
     try {
+      const interpreter = this.replyProviderSelection
+        ? await this.replyProviderSelection.interpreter(actor.customerId) : this.replyInterpreter;
+      if (!interpreter) return { state: "NOT_CONFIGURED" } as const;
       const output = await interpreter.interpret(sample, allowed);
       if (readGroundedReplySuggestions(sample, allowed, output).length === 1) state = "AVAILABLE";
     } catch { /* Provider failures stay inside the configured boundary. */ }
@@ -325,6 +366,7 @@ export async function createApp(
   xlsxRepository: XlsxApplicationRepository | null = null,
   leadershipDraft: LeadershipDraft | null = null,
   replyInterpreter: CapturedReplyInterpreter | null = null,
+  replyProviderSelection: ReplyProviderSelection | null = null,
 ) {
   @Module({
     controllers: [
@@ -364,6 +406,7 @@ export async function createApp(
       { provide: PROJECT_UPDATE_REPOSITORY, useValue: projectUpdates },
       { provide: LEADERSHIP_DRAFT, useValue: leadershipDraft },
       { provide: REPLY_INTERPRETER, useValue: replyInterpreter },
+      { provide: REPLY_PROVIDER_SELECTION, useValue: replyProviderSelection },
       { provide: PM_ACTION_QUEUE_REPOSITORY, useValue: pmActionQueue },
       { provide: BLOCKER_AGE_ADVICE_REPOSITORY, useValue: blockerAgeAdvice },
       { provide: MILESTONE_CONFLICT_OBSERVATION_REPOSITORY, useValue: milestoneConflictObservation },

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { readGroundedReplySuggestions } from "../packages/domain/src/project-update-capture.js";
-import { loadCapturedReplyInterpreter, loadLeadershipDraft } from "../packages/platform/src/reply-interpreter.js";
+import { loadCapturedReplyInterpreter, loadLeadershipDraft, loadReplyProviderCatalog } from "../packages/platform/src/reply-interpreter.js";
 
 const reply = "Status: The integration environment is ready.\nForecast finish remains 2026-12-08.";
 const suggestions = [{ factType: "project.forecast", value: "2026-12-08" }] as const;
@@ -30,12 +30,20 @@ it("validates the exact supported reply values before returning inference", () =
 
 it("binds the compatible provider to the operator-configured synthetic endpoint and bounded request", async () => {
   const directory = await mkdtemp(join(tmpdir(), "pdaa-reply-"));
-  const bearerFile = join(directory, "bearer"), configFile = join(directory, "provider.json");
+  const bearerFile = join(directory, "bearer"), configFile = join(directory, "provider.json"),
+    catalogFile = join(directory, "catalog.json");
   const endpoint = "https://reply-provider.example.test/v1/chat/completions";
   try {
     await writeFile(bearerFile, "synthetic-provider-bearer\n");
     await writeFile(configFile, JSON.stringify({ dataClass: "SYNTHETIC_INTERNAL", endpoint, model: "fixture-model", bearerFile }));
     const config = { DATA_MODE: "synthetic", DEPLOYMENT_MODE: "local", NODE_ENV: "test" } as const;
+    const profile = { id: "approved-private", file: configFile };
+    await writeFile(catalogFile, JSON.stringify({ profiles: [profile] }));
+    expect(loadReplyProviderCatalog(catalogFile, config)?.get(profile.id)?.metadata.model).toBe("fixture-model");
+    expect(() => loadReplyProviderCatalog(catalogFile, { ...config, NODE_ENV: "production" }))
+      .toThrow("Reply provider catalog unavailable");
+    await writeFile(catalogFile, JSON.stringify({ profiles: [profile, profile] }));
+    expect(() => loadReplyProviderCatalog(catalogFile, config)).toThrow("Reply provider catalog unavailable");
     const request = vi.fn<typeof fetch>(async () => Response.json({ choices: [{ finish_reason: "stop",
       message: { content: JSON.stringify({ suggestions }) } }] }));
     expect(loadCapturedReplyInterpreter(undefined, config, request)).toBeUndefined();
@@ -67,7 +75,7 @@ it("binds the compatible provider to the operator-configured synthetic endpoint 
     expect(await loadLeadershipDraft(configFile, config, request)!(slots)).toEqual({ order });
     expect(JSON.parse(JSON.parse(String(request.mock.lastCall![1]?.body)).messages[1].content)).toEqual({ slots });
   } finally {
-    await Promise.all([unlink(bearerFile).catch(() => {}), unlink(configFile).catch(() => {})]);
+    await Promise.all([bearerFile, configFile, catalogFile].map((file) => unlink(file).catch(() => {})));
     await rmdir(directory);
   }
 });

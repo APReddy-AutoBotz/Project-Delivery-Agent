@@ -8,6 +8,7 @@ import {
   type UseQueryOptions,
 } from "@tanstack/react-query";
 import { UserManager, WebStorageStateStore } from "oidc-client-ts";
+import { replyProviderSelectionViewSchema, type ReplyProviderSelectionCommand, type ReplyProviderSelectionView } from "@pdaa/domain";
 import { Button, TextField, SelectField, Message } from "./components.js";
 import {
   CreateProject,
@@ -99,6 +100,7 @@ type Platform = {
   shadowMode: boolean;
   identityMode: string;
   dataMode: string;
+  replyProvider?: ReplyProviderSelectionView;
 };
 type AccessOperation = { id: string; event: "access.granted" | "access.revoked"; actor: string; occurredAt: string };
 const operationUuid = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/i;
@@ -1395,6 +1397,20 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
   const [statusDenied, setStatusDenied] = useState(false), [auditDenied, setAuditDenied] = useState(false);
   const [statusAttempt, setStatusAttempt] = useState(0), [auditAttempt, setAuditAttempt] = useState(0);
   const statusAttemptRef = React.useRef(0), auditAttemptRef = React.useRef(0);
+  const statusKey = ["platform-owned", ownerScope, admissionScope, statusAttempt] as const;
+  const saveProvider = useMutation({
+    mutationFn: async (command: ReplyProviderSelectionCommand) => {
+      const owner = lifecycle.current;
+      const current = () => active.current && isCurrentScope() && lifecycle.current === owner;
+      try {
+        await request("/platform/reply-provider/selection", {
+          method: "POST", body: JSON.stringify(command), redirect: "error",
+        }, 4096, undefined, undefined, current, 200);
+      } finally {
+        if (current()) await client.invalidateQueries({ queryKey: statusKey, exact: true });
+      }
+    },
+  });
   const checkProvider = useMutation<"AVAILABLE" | "UNAVAILABLE" | "NOT_CONFIGURED", Error, string>({
     mutationFn: async () => {
       const owner = lifecycle.current;
@@ -1407,11 +1423,9 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
       return response.state;
     },
   });
-  const providerStatus = isCurrentScope() && checkProvider.variables === admissionScope ? checkProvider : null;
   React.useEffect(() => { active.current = true; if (lifecycle.current) { setStatusAttempt(++statusAttemptRef.current); setAuditAttempt(++auditAttemptRef.current); }
     return () => { active.current = false; lifecycle.current++; client.removeQueries({ queryKey: ["platform-owned", ownerScope] });
       client.removeQueries({ queryKey: ["access-operations-owned", ownerScope] }); }; }, [ownerScope]);
-  const statusKey = ["platform-owned", ownerScope, admissionScope, statusAttempt] as const;
   const auditKey = ["access-operations-owned", ownerScope, admissionScope, auditAttempt] as const;
   const status = useProtectedQuery({
     queryKey: statusKey,
@@ -1423,7 +1437,8 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
           if (denied && live()) { statusDeniedRef.current = true; setStatusDenied(true); client.removeQueries({ queryKey: ["platform-owned", ownerScope] }); }
         }, { current: live, completion }, live, 200));
       if (!value || typeof value.database !== "string" || typeof value.worker !== "string" || typeof value.shadowMode !== "boolean") throw new Error("Platform status is unavailable.");
-      return { value, issuance: read, lifecycle: owner };
+      const replyProvider = replyProviderSelectionViewSchema.safeParse(value.replyProvider);
+      return { value: { ...value, replyProvider: replyProvider.data }, issuance: read, lifecycle: owner };
     },
     enabled: isCurrentScope() && !statusDenied,
     refetchInterval: 15000,
@@ -1458,6 +1473,9 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
   const statusState = client.getQueryState<typeof status.data>(statusKey), auditState = client.getQueryState<typeof audit.data>(auditKey);
   const currentStatus = isCurrentScope() && !statusDeniedRef.current && status.data && statusState?.data === status.data &&
     statusState.status === "success" && statusState.fetchStatus === "idle" && status.data.issuance === statusIssuance.current && status.data.lifecycle === lifecycle.current ? status.data.value : undefined;
+  const providerSelection = actor.roles.includes("system_admin") ? currentStatus?.replyProvider : undefined;
+  const providerCheckScope = JSON.stringify([admissionScope, providerSelection?.revision]);
+  const providerStatus = isCurrentScope() && checkProvider.variables === providerCheckScope ? checkProvider : null;
   const currentAudit = isCurrentScope() && !auditDeniedRef.current && audit.data && auditState?.data === audit.data &&
     auditState.status === "success" && auditState.fetchStatus === "idle" && audit.data.issuance === auditIssuance.current && audit.data.lifecycle === lifecycle.current ? audit.data.value : undefined;
   const renderedStatusIssuance = statusIssuance.current, renderedAuditIssuance = auditIssuance.current, renderedLifecycle = lifecycle.current;
@@ -1553,8 +1571,29 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
       )}
       {currentStatus && (
         <div>
-          <Button type="button" className="secondary" disabled={providerStatus?.isPending}
-            onClick={() => { if (isCurrentScope()) checkProvider.mutate(admissionScope); }}>Check reply provider</Button>
+          {providerSelection && (
+            <form key={providerCheckScope} onSubmit={(event) => {
+              event.preventDefault();
+              if (!active.current || !isCurrentScope() || saveProvider.isPending || checkProvider.isPending) return;
+              const choice = new FormData(event.currentTarget).get("providerId");
+              if (typeof choice !== "string" || (choice !== "" && !providerSelection.approvedProviderIds.includes(choice))) return;
+              checkProvider.reset();
+              saveProvider.mutate({ providerId: choice || null, expectedRevision: providerSelection.revision });
+            }}>
+              <SelectField label="Reply provider" name="providerId" defaultValue={providerSelection.providerId ?? ""}
+                disabled={saveProvider.isPending}>
+                <option value="">Off</option>
+                {providerSelection.approvedProviderIds.map((id) => <option key={id} value={id}>{id}</option>)}
+              </SelectField>
+              <Button type="submit" className="secondary" disabled={saveProvider.isPending || checkProvider.isPending}>
+                Save reply provider
+              </Button>
+              {saveProvider.isSuccess && <p role="status">Reply provider selection saved.</p>}
+              {saveProvider.isError && <p role="alert" className="error">Couldn’t confirm the change. Check the current selection before retrying.</p>}
+            </form>
+          )}
+          <Button type="button" className="secondary" disabled={checkProvider.isPending || saveProvider.isPending}
+            onClick={() => { if (active.current && isCurrentScope()) checkProvider.mutate(providerCheckScope); }}>Check reply provider</Button>
           {providerStatus?.isPending && <p role="status">Checking reply provider…</p>}
           {providerStatus?.data === "AVAILABLE" && <p role="status">Reply provider is available.</p>}
           {providerStatus?.data === "NOT_CONFIGURED" && <p role="status">No reply provider is configured.</p>}

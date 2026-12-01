@@ -7,6 +7,8 @@ import type {
 import { z } from "zod";
 import { xlsxContractPath } from "./xlsx-ingestion-routes.js";
 import {
+  replyProviderSelectionCommandSchema,
+  replyProviderSelectionViewSchema,
   roleSchema,
   canonicalSetupSchema,
   canonicalProgrammeSchema,
@@ -897,7 +899,14 @@ export const contracts: Record<string, RouteContract> = {
       shadowMode: z.boolean(),
       identityMode: modes,
       dataMode: dataModes,
+      replyProvider: replyProviderSelectionViewSchema.optional(),
     }),
+  },
+  "post /api/platform/reply-provider/selection": {
+    status: 200,
+    request: replyProviderSelectionCommandSchema,
+    response: replyProviderSelectionViewSchema,
+    errors: [400, 404, 409, 503],
   },
   "post /api/platform/reply-provider/check": {
     status: 200,

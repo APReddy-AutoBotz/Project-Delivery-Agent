@@ -349,6 +349,19 @@ export interface CapturedReplyInterpreter {
   interpret(text: string, allowed: readonly CapturedUpdateFactType[]): Promise<unknown>;
 }
 
+export const replyProviderIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/u);
+export const replyProviderSelectionSchema = z.strictObject({
+  providerId: replyProviderIdSchema.nullable(),
+  revision: z.int().nonnegative(),
+});
+export const replyProviderSelectionViewSchema = replyProviderSelectionSchema.extend({
+  approvedProviderIds: z.array(replyProviderIdSchema).min(1).max(8),
+});
+export const replyProviderSelectionCommandSchema = replyProviderSelectionSchema
+  .omit({ revision: true }).extend({ expectedRevision: replyProviderSelectionSchema.shape.revision });
+export type ReplyProviderSelectionView = z.infer<typeof replyProviderSelectionViewSchema>;
+export type ReplyProviderSelectionCommand = z.infer<typeof replyProviderSelectionCommandSchema>;
+
 export function readGroundedReplySuggestions(text: string, allowed: readonly CapturedUpdateFactType[], output: unknown) {
   const parsed = z.strictObject({ suggestions: capturedReplySuggestions }).safeParse(output);
   const supported = extractExplicitCapturedFacts(text, true);
