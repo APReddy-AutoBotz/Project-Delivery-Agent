@@ -18,7 +18,8 @@ const db = createDatabase(url);
 afterAll(async () => db.$disconnect());
 
 it("FAIL-013 / AC-WFL-001: Atlas approval survives API acknowledgement loss and executes once after restart", async () => {
-  const f = await seedEscalationHistory(url, { isolatedCustomer: true, atlasApproval: true });
+  // Approval needs the durable captured reply, while source intake has its own browser journey.
+  const f = await seedEscalationHistory(url, { isolatedCustomer: true, atlasApproval: true, atlasIntake: false });
   const updates = new DatabaseProjectUpdateRepository(db, f.service, f.zones,
     () => ({ globalShadowMode: "false", configuration: f.configuration }), true);
   const reply = await db.projectUpdateResponse.findFirstOrThrow({ where: { requestId: f.request.requestId } });
