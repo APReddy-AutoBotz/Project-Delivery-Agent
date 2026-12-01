@@ -34,5 +34,6 @@ bounded reason when dispatch cannot be verified, or a later lookup cannot
 find exactly one matching effect. Preserve one entry per observed reason
 and attempt. The PM can check the existing effect again without dispatching
 the comment a second time. If recording at the time of failure is unavailable,
-the stored attempt still permits a later authorized lookup. Older receipts
-without an explicit attempt link remain readable.
+the stored attempt still permits a later authorized lookup. The audit search
+links a receipt to a single matching attempt from existing records. Receipts
+keep their stored format so earlier versions can read them after rollback.

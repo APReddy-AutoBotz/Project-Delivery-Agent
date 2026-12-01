@@ -157,7 +157,6 @@ const storedAtlasComment = z.strictObject({
   captureIssuanceEpoch: z.uuid(), fixtureRevision: z.number().int().positive(),
   template: z.literal(atlasCommentTemplate), accessStatus: atlasReplyConfirmationSchema.shape.accessStatus,
   payloadDigest: payloadDigestSchema,
-  attemptId: z.uuid().optional(),
 });
 const storedAtlasFixtureComment = storedAtlasComment.extend({ attemptId: z.uuid(), marker: z.string() });
 const storedAtlasAttempt = z.strictObject({
@@ -2552,7 +2551,6 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     if (recorded) {
       const event = storedAtlasComment.parse(recorded.detail);
       if (event.decisionId !== decided?.id || decision?.decision !== "APPROVED" ||
-          (event.attemptId !== undefined && event.attemptId !== attempt?.id) ||
           event.payloadDigest !== payloadDigest || event.responseId !== latest.id ||
           event.accessStatus !== detail.accessStatus || event.fixtureRevision !== sourceRevision + 1 ||
           event.captureIssuanceEpoch !== row.issuanceEpoch)
@@ -3532,7 +3530,21 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         parsed.data, Object.values(atlasCommentAuditEvents), Prisma.sql`
           detail->>'approvalId' AS "approvalId",
           CASE WHEN event=${atlasDecidedEvent} THEN id::text ELSE detail->>'decisionId' END AS "decisionId",
-          CASE WHEN event=${atlasCommentAttemptEvent} THEN id::text ELSE detail->>'attemptId' END AS "attemptId",
+          CASE
+            WHEN event=${atlasCommentAttemptEvent} THEN id::text
+            WHEN event=${atlasCommentUnverifiedEvent} THEN detail->>'attemptId'
+            WHEN event=${atlasCommentEvent} THEN (
+              SELECT CASE WHEN count(*)=1 THEN min(attempt.id::text) END FROM public."AuditEvent" attempt
+              WHERE attempt."customerId"=audit."customerId" AND attempt.actor=audit.actor
+                AND attempt.event=${atlasCommentAttemptEvent}
+                AND attempt.detail @> jsonb_build_object(
+                  'projectId', audit.detail->'projectId', 'approvalId', audit.detail->'approvalId',
+                  'decisionId', audit.detail->'decisionId', 'responseId', audit.detail->'responseId',
+                  'captureIssuanceEpoch', audit.detail->'captureIssuanceEpoch', 'payloadDigest', audit.detail->'payloadDigest',
+                  'sourceRevision', (audit.detail->>'fixtureRevision')::int - 1
+                )
+            )
+          END AS "attemptId",
           CASE event WHEN ${atlasDecidedEvent} THEN detail->>'decision'
             WHEN ${atlasCommentAttemptEvent} THEN 'ATTEMPT_STARTED'
             WHEN ${atlasCommentShadowEvent} THEN 'SHADOWED'
@@ -3555,7 +3567,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const rows = await tx.$queryRaw<Row[]>`
       WITH matching AS (
         SELECT id, actor, event, "occurredAt", "correlationId", ${projection}
-        FROM public."AuditEvent"
+        FROM public."AuditEvent" audit
         WHERE "customerId"=${customerId}::uuid AND detail->>'projectId'=${projectId}
           AND event IN (${Prisma.join(events)})
           AND (${actor}::text IS NULL OR actor=${actor}) AND (${event}::text IS NULL OR event=${event})
@@ -4139,8 +4151,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       }
       const parsed = storedAtlasFixtureComment.safeParse(matches[0]!.detail);
       if (parsed.success) {
-        const { marker: postedMarker, ...effect } = parsed.data;
-        if (effect.attemptId === attemptId && postedMarker === marker && effect.approvalId === view.approvalId &&
+        const { marker: postedMarker, attemptId: postedAttempt, ...effect } = parsed.data;
+        if (postedAttempt === attemptId && postedMarker === marker && effect.approvalId === view.approvalId &&
             effect.decisionId === decisionId && effect.payloadDigest === payloadDigest && effect.responseId === view.responseId &&
             effect.accessStatus === view.accessStatus && effect.fixtureRevision === view.sourceRevision + 1 &&
             effect.captureIssuanceEpoch === captureIssuanceEpoch) {

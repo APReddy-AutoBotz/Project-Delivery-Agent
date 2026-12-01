@@ -435,6 +435,10 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   } });
   const recovered = await f.capture.recordAtlasComment(pm, projectId, { approvalId }, randomUUID());
   expect(recovered).toMatchObject({ approvalId, fixtureRevision: 1, result: "SIMULATED" });
+  expect((await db.auditEvent.findUniqueOrThrow({ where: { id: recovered.id } })).detail).toEqual({
+    projectId, approvalId, responseId, decisionId, captureIssuanceEpoch, payloadDigest, fixtureRevision: 1,
+    accessStatus, template: atlasCommentTemplate,
+  });
   expect((await f.capture.atlasCommentAudit(f.admin, projectId, { approvalId: approvalId.toUpperCase(),
     event: "atlas_demo.comment.recorded",
   })).entries).toEqual([expect.objectContaining({

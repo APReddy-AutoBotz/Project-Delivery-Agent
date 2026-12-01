@@ -46,9 +46,11 @@ is stale, and the synthetic Jira blocker ATLAS-248 is open.
    **Distributed report** to check the receipt and download the approved deck.
 
 For an audit walkthrough, sign in as the scoped PMO Administrator and open
-the Atlas project. In **Atlas comment audit**, search by approval ID to find
-the decision, attempt, and receipt. An **Unverified outcome** entry shows the
-attempt ID and the reason reconciliation could not confirm the result.
+the Atlas project. In **Atlas comment audit**, choose **Search comment audit**
+with all filters blank. Copy the Approval ID displayed for the receipt and
+search by that ID to find its decision and attempt. An **Unverified outcome**
+entry shows the attempt ID and the reason reconciliation could not confirm
+the result.
 
 ## Rehearsal evidence
 
