@@ -1,6 +1,6 @@
 # Implementation Status
 
-Updated: 2026-12-01
+Updated: 2026-12-02
 
 ## Accepted implementation completion
 
@@ -21,8 +21,8 @@ the [STORY-021 clarification record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#rep
 the [STORY-027 leadership scope record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#leadership-project-and-time-scope-acceptance),
 the [STORY-028 leadership claim and citation record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#leadership-claim-and-citation-acceptance)
 and the [STORY-029 delay explanation record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#leadership-delay-explanation-acceptance).
-Several open stories already have working components. Track the first usable
-workflow by its observable steps alongside the accepted-story count.
+Several open stories already have working components. The Atlas walkthrough
+shows which steps are available alongside the accepted-story count.
 
 STORY-001 (TypeScript workspace and runtime/API contracts) and STORY-002
 (PostgreSQL foundation and repository interfaces) are accepted under delegated
@@ -49,20 +49,18 @@ brings it to **11/38 (28.9%)** on verified GOLDEN-002 and GOLDEN-003 evidence.
 Unfinished stories and all five customer release holds remain open.
 Original19/20 capture is stopped.
 
-## Fastest path to the first closed-loop demo
+## Runnable Atlas demo and remaining release work
 
-Use the existing Atlas scenario and one scoped PM, one contributor and one
-leadership user. Use the existing synthetic Jira and reviewed spreadsheet
-fixtures. A synthetic adapter can exercise the comment execution and receipt
-path before live Jira authorization is available. The approved R1 scope and
-customer release criteria are tracked in the [vertical slice](RELEASE-1-VERTICAL-SLICE.md).
+Run `pnpm demo:atlas` after local setup and use the provided contributor,
+project manager, and leadership accounts. The demo uses synthetic Jira and
+reviewed spreadsheet fixtures. [Local setup](../06-commercial-deployment/LOCAL_DEVELOPMENT.md#atlas-approval-demo) · [Approved R1 scope](RELEASE-1-VERTICAL-SLICE.md)
 
 | Step | Available on main | Release work |
 | --- | --- | --- |
 | 1. Calculate delivery concern | Source-backed GOLDEN-002 and the GOLDEN-003 reconciliation. [PR #188](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/188) | STORY-015 software acceptance is recorded in the evidence ledger. |
-| 2. Connect reply to decision | A reviewer can ask for clarification through the secure invitation, review explicit status and forecast suggestions, and confirm both facts atomically before cadence reassessment. The Atlas owner can confirm access status for assigned-PM review. [PR #204](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/204) and [PR #208](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/208). | Add approved provider-backed interpretation and complete production engagement acceptance. [Issues #9](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/9) and [#10](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/10). |
-| 3. Connect decision to action | The Atlas demo requires reapproval after a fixture change, records one durable comment attempt and can recover its matching simulated receipt. [PR #203](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/203) and [PR #208](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/208). | Live action remains gated by OD-013 and OD-014. [Issues #7](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/7), [#10](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/10) and [#14](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/14). |
-| 4. Show the outcome | The assigned PM sees the pending Atlas comment approval. Leadership can ask the GOLDEN-001 question, compare current evidence with a saved snapshot, and freeze the same facts for the management view, editable PowerPoint and email preview. Final approval and in-app distribution use the frozen snapshot. [PR #197](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/197), [PR #208](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/208) and [PR #210](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/210). | Complete the leadership claim and citation composer. [Issue #12](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/12). |
+| 2. Connect reply to decision | A reviewer can ask for clarification through the secure invitation, review status and forecast suggestions, and confirm both facts atomically before cadence reassessment. Customer operators can configure an optional provider catalog that filters replies to approved fields. A system administrator can select a catalog profile or turn interpretation off. [PR #204](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/204) · [PR #208](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/208) · [PR #292](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/292) | Verify production notifications and engagement, and run the provider acceptance checks against an approved customer endpoint. [Issue #9](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/9) · [Issue #10](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/10) |
+| 3. Connect decision to action | The Atlas demo requires reapproval after a fixture change, records one durable comment attempt, and lets the PM recover its simulated receipt after confirming the required facts. A scoped PMO administrator can search for the receipt and see the linked reason when recovery cannot verify the result. [PR #203](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/203) · [PR #289](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/289) · [PR #291](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/291) | Verify customer Jira access and approved comment execution after the onboarding and comment privacy decisions. [Issue #7](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/7) · [Issue #10](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/10) · [Issue #14](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/14) |
+| 4. Show the outcome | Leadership can ask the GOLDEN-001 question with source citations, compare current evidence with a saved snapshot, and freeze the same facts for the management view, editable PowerPoint and email preview. Final approval and in-app distribution use the frozen snapshot. [PR #197](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/197) · [PR #210](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/210) · [Leadership acceptance](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/286) | Leadership Q&A is accepted. The event demo and pilot completion criteria remain in release readiness. [Issue #12](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/12) · [Issue #14](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/14) |
 | Customer release preparation | OIDC, secret storage, database profiles, recovery and distribution evidence collection | Resolve [OD-013 and OD-014](../00-governance/OPEN_DECISIONS.md), prove permitted live Jira behavior and resolve the inventory, licenses and notices, vulnerabilities, distributed layers and signing holds against the intended release images. [Issues #5](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/5), [#7](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/7) and [#14](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/14). |
 
 The packaged restore rehearsal now proves that the same current invitation works
@@ -88,13 +86,10 @@ The packaged Node 24.22.3 build passed post-merge checks. The six API, worker
 and operations scans no longer report the 11 targeted Node findings.
 [Node release evidence](exec-plans/EXEC-054-node-runtime-security-release.md#validation-evidence).
 
-Provider-backed interpretation, live connector policy and the general acceptance
-scenarios remain on the critical path. Customer release timing depends on the
-external decisions and the
-remaining release evidence. Pause additional
-spreadsheet variants, native research, UI polish and isolated proof work unless
-they resolve a defect or an acceptance gap on this path. Keep existing
-acceptance evidence and resolve demonstrated gaps as part of the feature PR.
+Customer release work centers on the foundation security and distribution review,
+production notifications, approved provider routing, and live Jira execution.
+Use existing acceptance evidence and address demonstrated gaps in the related
+feature PR. [Foundation review](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/5) · [Release readiness](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/14)
 
 ### Validation that supports this sequence
 
