@@ -329,6 +329,21 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   });
   expect(conflicting.status()).toBe(409);
 
+  const shadowDb = createDatabase(target.toString());
+  try {
+    const shadowed = new DatabaseProjectUpdateRepository(shadowDb, fixture.service, fixture.zones,
+      () => ({ globalShadowMode: "false", configuration: fixture.configuration, commentShadowed: true }), true);
+    const correlationId = randomUUID();
+    await expect(shadowed.recordAtlasComment({ customerId: fixture.customerId, subject: "pm-atlas", roles: ["project_manager"] },
+      fixture.projectId, { approvalId }, correlationId)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await shadowDb.auditEvent.findMany({ where: { customerId: fixture.customerId, correlationId },
+      select: { event: true, detail: true } })).toEqual([
+      { event: "atlas_demo.comment.shadow_suppressed", detail: expect.objectContaining({ approvalId, reason: "SHADOW_MODE" }) },
+    ]);
+  } finally {
+    await shadowDb.$disconnect();
+  }
+
   await approval.getByRole("button", { name: "Record simulated comment" }).click();
   const receiptPanel = approval.getByRole("region", { name: "Simulated comment receipt" });
   await expect(receiptPanel).toContainText("Simulated comment recorded");

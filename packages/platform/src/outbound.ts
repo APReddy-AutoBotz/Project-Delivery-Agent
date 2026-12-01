@@ -1,5 +1,27 @@
 import { z } from "zod";
-import type { Config } from "./config.js";
+
+export const outboundConnectors = ["jira", "smtp"] as const;
+export const outboundActions = ["jira-comment", "update-notification"] as const;
+type OutboundAction = typeof outboundActions[number];
+const connectorForAction = {
+  "jira-comment": "jira",
+  "update-notification": "smtp",
+} as const satisfies Record<OutboundAction, typeof outboundConnectors[number]>;
+type ShadowConfiguration = {
+  SHADOW_MODE: "true" | "false";
+  PDAA_SHADOW_CONNECTORS?: readonly typeof outboundConnectors[number][];
+  PDAA_SHADOW_ACTIONS?: readonly OutboundAction[];
+};
+
+export function outboundShadowed(config: ShadowConfiguration | null | undefined, action?: OutboundAction): boolean {
+  if (config?.SHADOW_MODE !== "false") return true;
+  const { PDAA_SHADOW_CONNECTORS: connectors = [], PDAA_SHADOW_ACTIONS: actions = [] } = config;
+  if (!Array.isArray(connectors) || !Array.isArray(actions) ||
+      connectors.some(connector => !outboundConnectors.includes(connector)) ||
+      actions.some(value => !outboundActions.includes(value))) return true;
+  if (!action) return Boolean(connectors.length || actions.length);
+  return !Object.hasOwn(connectorForAction, action) || connectors.includes(connectorForAction[action]) || actions.includes(action);
+}
 
 const policySchema = z.strictObject({
   shadow: z.literal(false),
@@ -11,13 +33,14 @@ const policySchema = z.strictObject({
 // configuration, policy and adapter. Never expose this factory or its readers as
 // model tools. Invocation arguments cannot grant permission or supply approval.
 export function createOutboundDispatcher<T>(boundary: {
-  readConfiguration: () => Pick<Config, "SHADOW_MODE">;
+  readConfiguration: () => ShadowConfiguration;
+  action?: OutboundAction;
   readPolicy: () => unknown | Promise<unknown>;
   dispatch: () => Promise<T>;
 }): () => Promise<T> {
-  const { readConfiguration, readPolicy, dispatch } = boundary;
+  const { readConfiguration, action, readPolicy, dispatch } = boundary;
   const requireActive = () => {
-    if (readConfiguration()?.SHADOW_MODE !== "false")
+    if (outboundShadowed(readConfiguration(), action))
       throw new Error("Outbound action blocked");
   };
   return async () => {

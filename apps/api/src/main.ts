@@ -24,6 +24,7 @@ import {
   CredentialVault,
   loadCapturedReplyInterpreter,
   loadLeadershipDraft,
+  outboundShadowed,
 } from "@pdaa/platform";
 import { createApp } from "./app.js";
 import { JiraRuntimeService } from "./jira-runtime.js";
@@ -50,7 +51,12 @@ try {
     db,
     config.projectUpdateServiceSubject,
     config.projectUpdateZones,
-    () => ({ globalShadowMode: config.SHADOW_MODE, configuration: config.projectUpdateCapture }),
+    () => ({
+      globalShadowMode: config.SHADOW_MODE,
+      configuration: config.projectUpdateCapture,
+      notificationShadowed: outboundShadowed(config, "update-notification"),
+      commentShadowed: outboundShadowed(config, "jira-comment"),
+    }),
     config.AUTH_MODE === "development" && config.DATA_MODE === "synthetic" &&
       config.NODE_ENV !== "production" && config.DEPLOYMENT_MODE === "local",
     loadCapturedReplyInterpreter(process.env.PDAA_REPLY_INTERPRETATION_FILE, config),
