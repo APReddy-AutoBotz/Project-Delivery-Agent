@@ -52,6 +52,7 @@ import {
   completeContract,
   errorMessages,
   grantSchema,
+  replyProviderCheckRequest,
   revokeSchema,
   developmentSchema,
   accessOperationWireSchema,
@@ -92,7 +93,9 @@ import {
 } from "@nestjs/swagger";
 import { z } from "zod";
 import {
+  readGroundedReplySuggestions,
   type Actor,
+  type CapturedReplyInterpreter,
   type ProjectRepository,
   type CanonicalProjectRepository,
   type ProjectFactRepository,
@@ -116,6 +119,7 @@ type Request = {
 };
 const REPOSITORY = "PROJECT_REPOSITORY";
 const CONFIG = "APP_CONFIG";
+const REPLY_INTERPRETER = "REPLY_INTERPRETER";
 
 // NFR-SEC-001: body-parser 2.4 adds zstd. Preserve the prior encodings on
 // requests that would be consumed by these parsers, including their error shape.
@@ -157,6 +161,7 @@ class FoundationController {
     @Inject(REPOSITORY) private readonly repository: ProjectRepository,
     @Inject(CONFIG) private readonly config: Config,
     @Inject(IdentityService) private readonly identity: IdentityService,
+    @Inject(REPLY_INTERPRETER) private readonly replyInterpreter: CapturedReplyInterpreter | null,
   ) {}
   private async actor(request: Request): Promise<Actor> {
     const header = request.headers.authorization;
@@ -233,6 +238,25 @@ class FoundationController {
       dataMode: this.config.DATA_MODE,
     };
   }
+  @Post("platform/reply-provider/check")
+  @HttpCode(200)
+  async checkReplyProvider(@Req() req: Request, @Body() body: unknown) {
+    await this.admin(req);
+    if (!replyProviderCheckRequest.safeParse(body).success) throw new BadRequestException("Invalid request");
+    const interpreter = this.replyInterpreter;
+    if (!interpreter || this.config.DATA_MODE !== "synthetic" || this.config.DEPLOYMENT_MODE !== "local" ||
+        this.config.NODE_ENV === "production") return { state: "NOT_CONFIGURED" } as const;
+    const sample = "Status: Synthetic integration checks are on track.";
+    const allowed = ["project.status"] as const;
+    let state: "AVAILABLE" | "UNAVAILABLE" = "UNAVAILABLE";
+    try {
+      const output = await interpreter.interpret(sample, allowed);
+      if (readGroundedReplySuggestions(sample, allowed, output).length === 1) state = "AVAILABLE";
+    } catch { /* Provider failures stay inside the configured boundary. */ }
+    operationalLog(state === "AVAILABLE" ? "ai.reply_provider_check.available" : "ai.reply_provider_check.unavailable",
+      { correlationId: req.correlationId });
+    return { state };
+  }
   @ApiOperation({ deprecated: true, description: "Deprecated system-administrator access-operation view. Other audit events and PMO-only access are unavailable." })
   @Get("audit") async audit(@Req() req: Request) {
     // Deprecated alias for the scoped operational view; the old generic feed
@@ -300,6 +324,7 @@ export async function createApp(
   milestoneRequestObservation: import("@pdaa/domain").MilestoneRequestObservationRepository = unavailableMilestoneRequestObservationRepository,
   xlsxRepository: XlsxApplicationRepository | null = null,
   leadershipDraft: LeadershipDraft | null = null,
+  replyInterpreter: CapturedReplyInterpreter | null = null,
 ) {
   @Module({
     controllers: [
@@ -338,6 +363,7 @@ export async function createApp(
       { provide: HEALTH_ASSESSMENT_REPOSITORY, useValue: healthAssessment },
       { provide: PROJECT_UPDATE_REPOSITORY, useValue: projectUpdates },
       { provide: LEADERSHIP_DRAFT, useValue: leadershipDraft },
+      { provide: REPLY_INTERPRETER, useValue: replyInterpreter },
       { provide: PM_ACTION_QUEUE_REPOSITORY, useValue: pmActionQueue },
       { provide: BLOCKER_AGE_ADVICE_REPOSITORY, useValue: blockerAgeAdvice },
       { provide: MILESTONE_CONFLICT_OBSERVATION_REPOSITORY, useValue: milestoneConflictObservation },

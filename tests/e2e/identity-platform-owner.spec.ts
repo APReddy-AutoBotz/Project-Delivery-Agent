@@ -6,7 +6,7 @@ for (const nextActor of ["actor-a", "actor-b"] as const) {
     const upstream = new URL(String(test.info().project.use.baseURL));
     if (upstream.protocol !== "http:" || !["localhost", "127.0.0.1"].includes(upstream.hostname)) throw new Error("Local upstream required");
     const customerId = "10000000-0000-4000-8000-000000000001", scopeId = "30000000-0000-4000-8000-000000000001";
-    let phase = 0, identity: ServerResponse | undefined, writes = 0;
+    let phase = 0, identity: ServerResponse | undefined, writes = 0, providerChecks = 0;
     const commands: Array<{ method: string | undefined; bearer: string | undefined; body: unknown }> = [];
     const reads: Array<{ path: string; identityFinished: string | undefined }> = [];
     const server = createServer((req, res) => {
@@ -22,6 +22,10 @@ for (const nextActor of ["actor-a", "actor-b"] as const) {
       if (path === "/api/project-setup") return json(200, { truncated: false, portfolios: [] });
       if (path === "/api/platform") { reads.push({ path, identityFinished: req.headers["x-test-identity-finished"] as string | undefined });
         return json(200, { database: phase < 2 ? "actor-a database" : `${nextActor} database`, worker: "running", heartbeat: null, shadowMode: true, identityMode: "development", dataMode: "synthetic" }); }
+      if (path === "/api/platform/reply-provider/check") {
+        if (req.method !== "POST" || req.headers.authorization !== "Bearer platform-synthetic-token") return json(403, {});
+        providerChecks++; return json(200, { state: "AVAILABLE" });
+      }
       if (path === "/api/access-operations") { reads.push({ path, identityFinished: req.headers["x-test-identity-finished"] as string | undefined }); return json(200, []); }
       if (path === "/api/access-grants") { writes++; const chunks: Buffer[] = []; req.on("data", (chunk: Buffer) => chunks.push(chunk)); req.on("end", () => {
         commands.push({ method: req.method, bearer: req.headers.authorization, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) }); res.writeHead(204); res.end(); }); return; }
@@ -61,6 +65,9 @@ for (const nextActor of ["actor-a", "actor-b"] as const) {
       await page.getByRole("button", { name: "Platform operator" }).click();
       await page.getByRole("button", { name: /Platform & access/ }).click();
       await expect(page.getByText("actor-a database")).toBeVisible();
+      await page.getByRole("button", { name: "Check reply provider" }).click();
+      await expect(page.getByText("Reply provider is available.")).toBeVisible();
+      expect(providerChecks).toBe(1);
       await page.getByLabel("Account subject").fill("temporary-subject"); await page.getByLabel("Scope identifier").fill(scopeId);
       await page.getByLabel("Account subject").evaluate((input) => {
         if (!(input instanceof HTMLInputElement) || !input.form) throw new Error("Access form unavailable");
@@ -88,6 +95,7 @@ for (const nextActor of ["actor-a", "actor-b"] as const) {
       await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       expect(writes).toBe(0); expect(await page.evaluate(() => (window as unknown as { dispatches?: number }).dispatches ?? 0)).toBe(0);
       await expect(page.getByText("actor-a database")).not.toBeVisible();
+      await expect(page.getByText("Reply provider is available.")).not.toBeVisible();
       phase = 2; identity!.end(JSON.stringify({ customerId, subject: nextActor, roles: ["system_admin"] }));
       await expect.poll(() => page.evaluate(() => { const s = window as unknown as { eof?: boolean; released?: boolean }; return Boolean(s.eof && s.released); })).toBe(true);
       await expect(page.getByText(`${nextActor} database`)).toBeVisible();

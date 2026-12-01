@@ -633,6 +633,12 @@ const projectUpdateRepository: ProjectUpdateRepository = {
     mode: "CAPTURE" as const, stageCount: 1, remainingFactTypes: ["project.forecast"], configurationActions: [] })),
 };
 const leadershipDraft = vi.fn(async (slots: readonly string[]): Promise<unknown> => ({ order: [...slots].reverse() }));
+const replyProvider = {
+  metadata: { provider: "FIXTURE", model: "fixture", promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1" } as const,
+  interpret: vi.fn(async (): Promise<unknown> => ({
+    suggestions: [{ factType: "project.status", value: "Synthetic integration checks are on track." }],
+  })),
+};
 
 beforeAll(async () => {
   ({ app, spec } = await createApp(
@@ -672,6 +678,7 @@ beforeAll(async () => {
       asOf: "2026-10-21T11:00:00.000Z", ruleRevision: "milestone-required-state/v1" as const, outcome: "NOT_DETECTED" as const }, requestStatus: null })) },
     xlsxRepository,
     leadershipDraft,
+    replyProvider,
   ));
   check = compileContract(spec);
   await app.listen(0, "127.0.0.1");
@@ -900,7 +907,36 @@ it("fails access operation history closed on invalid data and repository errors"
   const legacy = await request("/api/audit", 503, operator);
   expect(JSON.stringify(legacy)).not.toContain("health.assessed");
 });
+it("SEC-ADM-004: an administrator checks only the configured provider with a fixed sample", async () => {
+  const path = "/api/platform/reply-provider/check";
+  replyProvider.interpret.mockClear();
+  await request(path, 401, undefined, "POST", {});
+  await request(path, 403, manager, "POST", {});
+  await request(path, 400, operator, "POST", { endpoint: "https://private.example.test/alternate" });
+  expect(replyProvider.interpret).not.toHaveBeenCalled();
+  expect(await request(path, 200, operator, "POST", {})).toEqual({ state: "AVAILABLE" });
+  expect(replyProvider.interpret).toHaveBeenCalledWith("Status: Synthetic integration checks are on track.", ["project.status"]);
+  replyProvider.interpret.mockResolvedValueOnce({
+    suggestions: [{ factType: "project.status", value: "Unsupported provider text" }],
+  });
+  expect(await request(path, 200, operator, "POST", {})).toEqual({ state: "UNAVAILABLE" });
+  replyProvider.interpret.mockRejectedValueOnce(new Error("Private provider diagnostic and credential"));
+  expect(await request(path, 200, operator, "POST", {})).toEqual({ state: "UNAVAILABLE" });
+
+  const unconfigured = await createApp(config, repository);
+  await unconfigured.app.listen(0, "127.0.0.1");
+  try {
+    const response = await fetch(await unconfigured.app.getUrl() + path, {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + operator }, body: "{}",
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ state: "NOT_CONFIGURED" });
+  } finally { await unconfigured.app.close(); }
+});
+
 it("CI-FND-001: every actual serialized success matches its published schema and status", async () => {
+  expect(await request("/api/platform/reply-provider/check", 200, operator, "POST", {}))
+    .toEqual({ state: "AVAILABLE" });
   await request(`/api/project-update-invitations/${project.id}`, 200, manager);
   await request(`/api/project-update-invitations/${project.id}/atlas-confirmation`, 200, manager, "POST",
     { responseId: project.id, accessStatus: "ACCESS_PENDING" });
@@ -1237,7 +1273,7 @@ it("CI-FND-001: every actual serialized success matches its published schema and
       .map((method) => method + " " + path),
   );
   expect([...covered].sort()).toEqual(declared.sort());
-  expect(covered.size).toBe(109);
+  expect(covered.size).toBe(110);
   assertContractSnapshot(
     spec,
     JSON.parse(

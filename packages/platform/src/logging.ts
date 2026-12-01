@@ -3,6 +3,8 @@ const events = new Set([
   "api.started",
   "api.start_failed",
   "api.fatal",
+  "ai.reply_provider_check.available",
+  "ai.reply_provider_check.unavailable",
   "worker.started",
   "worker.pool_error",
   "worker.connection_error",
