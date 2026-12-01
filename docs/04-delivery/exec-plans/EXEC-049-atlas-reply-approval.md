@@ -86,9 +86,9 @@ for a leadership reader, and persisted decision reload. Existing hosted
 Foundation validation includes the isolated browser harness.
 
 The focused AC-APP-004 check uses the saved Atlas reply and real audit records.
-It reaches the approval deadline after the dispatch claim commits.
-The separate dispatch transaction denies the expired approval. A retry leaves
-the original decision and attempt intact, with no simulated effect or receipt.
+It reaches the approval deadline while the separate dispatch transaction checks
+shadow policy. The effect write checks expiry and the capture epoch again. A
+retry leaves the original decision and attempt intact, with no effect or receipt.
 The same Atlas browser journey verifies that the reason survives a reload,
 changed reasons cannot overwrite the decision, and leadership receives only the
 existing evidence projection.

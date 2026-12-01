@@ -4143,7 +4143,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     if (claimed.dispatch) {
       try {
         const posted = await this.transaction(async (tx) => {
-          const { view, attemptId, confirmationId, decisionId, payloadDigest } = await this.atlasApprovalForComment(tx, current, projectId, value);
+          const { view, attemptId, confirmationId, decisionId, payloadDigest, captureIssuanceEpoch } =
+            await this.atlasApprovalForComment(tx, current, projectId, value);
           if (attemptId !== claimed.attemptId) throw new ProjectUpdateError("CONFLICT");
           if (!await this.matchAtlasCommentBase(tx, current, projectId, correlationId, view, confirmationId)) return false;
           if (this.captureReader?.().commentShadowed === true ||
@@ -4157,7 +4158,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
             projectId, approvalId: view.approvalId, responseId: view.responseId, decisionId,
             fixtureRevision: view.sourceRevision + 1, accessStatus: view.accessStatus,
             template: atlasCommentTemplate, payloadDigest, attemptId, marker: atlasActionMarker(view.approvalId),
-          });
+          }, { expiresAt: new Date(view.expiresAt), generation: captureIssuanceEpoch });
           return true;
         }, "ReadCommitted");
         if (!posted) throw new ProjectUpdateError("CONFLICT");

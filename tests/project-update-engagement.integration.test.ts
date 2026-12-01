@@ -993,16 +993,9 @@ it("AC-APP-004: Atlas approval expiry after claim prevents dispatch and preserve
   const owner = f.owner as Actor, pm = f.pm as Actor;
   const reply = await db.projectUpdateResponse.findFirstOrThrow({ where: { requestId: f.request.requestId } });
   const project = f.projectId;
-  let afterCommit: (() => void) | undefined;
-  const timedDatabase = { ...apiDatabase, $transaction: async (...args: Parameters<typeof apiDatabase.$transaction>) => {
-    const result = await apiDatabase.$transaction(...args);
-    const notify = afterCommit;
-    afterCommit = undefined;
-    notify?.();
-    return result;
-  } };
-  const updates = new DatabaseProjectUpdateRepository(timedDatabase as never, f.service, f.zones,
-    () => ({ globalShadowMode: "false", configuration: f.configuration }), true);
+  const shadow = { blocks: vi.fn<DatabaseOutboundShadow["blocks"]>() };
+  const updates = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
+    () => ({ globalShadowMode: "false", configuration: f.configuration }), true, undefined, undefined, null, shadow);
   const { approvalId } = await updates.confirmAtlasReply(owner, f.request.locator,
     { responseId: reply.id, accessStatus: "ACCESS_PENDING" }, randomUUID());
   const reason = "The owner confirmed the dependency is still open.";
@@ -1029,13 +1022,17 @@ it("AC-APP-004: Atlas approval expiry after claim prevents dispatch and preserve
   expect(await reasons()).toEqual(savedReason);
   const clock = vi.spyOn(updates as unknown as { now(tx: unknown): Promise<Date> }, "now");
   const expiry = new Date(approval.expiresAt);
-  // Let the claim commit with database time, then advance only the approval
-  // clock to the exact deadline before the independent dispatch transaction.
-  afterCommit = () => { clock.mockResolvedValue(expiry); };
+  shadow.blocks.mockResolvedValueOnce(false).mockImplementationOnce(async () => {
+    // The claim and dispatch preflight have checked the real database clock.
+    // Cross the deadline while the dispatch transaction checks shadow policy.
+    clock.mockResolvedValue(expiry);
+    return false;
+  });
   try {
     const correlationId = randomUUID();
     await expect(updates.recordAtlasComment(pm, project, { approvalId }, correlationId))
-      .rejects.toMatchObject({ code: "DENIED" });
+      .rejects.toMatchObject({ code: "CONFLICT" });
+    expect(shadow.blocks).toHaveBeenCalledTimes(2);
     const history = await events();
     expect(history).toEqual([approved[0], expect.objectContaining({
       event: atlasCommentAuditEvents.attempt, actor: pm.subject, correlationId,
@@ -1045,6 +1042,7 @@ it("AC-APP-004: Atlas approval expiry after claim prevents dispatch and preserve
     await expect(updates.recordAtlasComment(pm, project, { approvalId }, randomUUID()))
       .rejects.toMatchObject({ code: "DENIED" });
     expect(await events()).toEqual(history);
+    expect(shadow.blocks).toHaveBeenCalledTimes(2);
   } finally { clock.mockRestore(); }
 });
 
