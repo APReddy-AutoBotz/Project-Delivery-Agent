@@ -1,11 +1,19 @@
 // EXEC-015 Stage 2b; AC-UPD-007, FR-UPD-010, FR-ESC-006, NFR-REL-002 / NFR-SEC-001.
 import { afterAll, expect, it, vi } from "vitest";
-import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { fileURLToPath } from "node:url";
+import { DatabaseConnectorRuntimeRepository, DatabaseProjectRepository } from "../packages/data/dist/index.js";
 import {
   createDatabase, DatabaseCanonicalProjectRepository, DatabaseProjectUpdateRepository,
   DatabaseProjectFactRepository, DatabaseAuthorityRepository, DatabaseReplyProviderSelection,
 } from "../packages/data/dist/index.js";
+import { CredentialKeyRingVault, loadConfig } from "../packages/platform/dist/index.js";
 import { atlasApprovalProjectCode, atlasCommentTemplate, type Actor } from "../packages/domain/src/index.js";
+import { createApp } from "../apps/api/dist/app.js";
+import { installConnectorRoutes } from "../apps/api/dist/connector-routes.js";
 import { canonicalFixture } from "../scripts/acceptance/canonical-projects.mjs";
 const url = process.env.PDAA_DATABASE_URL!;
 if (!url || process.env.NODE_ENV === "production" || process.env.DATA_MODE !== "synthetic" ||
@@ -963,6 +971,131 @@ async function assertCalendarOutcome(engagementId: string) {
     ["CLAIMED", "ENQUEUED", weekend ? "RELEASED" : "SUPPRESSED"].sort());
   if (weekend) expect(outcome.availableAt.getTime()).toBeGreaterThan(claimed[0].recordedAt.getTime());
 }
+
+it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagement without repeating capture", async () => {
+  const f = await captureFixture();
+  const activation = (await f.capture.activateEngagement(f.admin, f.projectId, 1, randomUUID()))!;
+  const keyId = "restart-" + randomUUID();
+  const keys = { currentKeyId: keyId, keys: { [keyId]: randomBytes(32).toString("base64url") } };
+  const config = { ...loadConfig(process.env), projectUpdateTaskKeys: keys };
+  const connector = new DatabaseConnectorRuntimeRepository(apiDatabase as never, new CredentialKeyRingVault(config.credentialKeys));
+  const taskPath = "/internal/project-updates/process";
+  type Boundary = { status?: number; processed?: number };
+  let reached = Promise.withResolvers<Boundary>();
+  let checkpoint: "before-dispatch" | "before-ack" | "replacement" = "before-dispatch";
+  const { app } = await createApp(config, new DatabaseProjectRepository(db),
+    undefined, undefined, undefined, undefined, undefined, undefined, (target) => {
+      target.use((request: IncomingMessage, response: ServerResponse & { json: (body: unknown) => unknown }, next: () => void) => {
+        if (request.url !== taskPath) return next();
+        if (checkpoint === "before-dispatch") { reached.resolve({}); return; }
+        const sendJson = response.json.bind(response);
+        response.json = (body) => {
+          reached.resolve({ status: response.statusCode, processed: (body as Boundary).processed });
+          if (checkpoint === "replacement") return sendJson(body);
+          return response;
+        };
+        next();
+      });
+      installConnectorRoutes(target, config, connector, {} as never, f.capture);
+    });
+  const state = async () => ({
+    obligation: await db.projectUpdateObligation.findUniqueOrThrow({ where: { id: activation.obligationId } }),
+    engagement: await db.projectUpdateEngagement.findUniqueOrThrow({ where: { id: activation.engagementId } }),
+    outbox: await db.projectUpdateOutbox.findMany({ where: { projectId: f.projectId }, orderBy: { id: "asc" } }),
+    attempts: await db.projectUpdateDispatchAttempt.findMany({ where: { projectId: f.projectId }, orderBy: { id: "asc" } }),
+    captures: await db.projectUpdateCapturedRequest.findMany({ where: { projectId: f.projectId }, orderBy: { id: "asc" } }),
+    invitations: await db.projectUpdateInvitation.findMany({ where: { projectId: f.projectId }, orderBy: { id: "asc" } }),
+  });
+  const nonces = () => db.connectorTaskReceipt.count({ where: { keyId } });
+  const taskKey = (phase: typeof checkpoint) => `${keyId}:${phase}`;
+  const queued = () => db.$queryRaw<{ key: string; lockedBy: string | null }[]>`
+    SELECT key, locked_by AS "lockedBy" FROM graphile_worker.jobs
+    WHERE key LIKE ${keyId + ":%"} ORDER BY id`;
+  const worker = async (phase: typeof checkpoint) => {
+    checkpoint = phase;
+    reached = Promise.withResolvers<Boundary>();
+    // One normal wake job per process, without the unrelated recurring tasks.
+    // The previous job may still have its dead worker's lock.
+    const child = spawn(process.execPath, ["--input-type=module", "--eval", `
+      import { addJobAdhoc, Logger, runOnce } from "graphile-worker";
+      import { signConnectorTaskRequest } from "@pdaa/platform";
+      import { createTasks } from "./dist/tasks.js";
+      const options = { connectionString: process.env.PDAA_DATABASE_URL,
+        schema: "graphile_worker", logger: new Logger(() => () => {}) };
+      const config = { INTERNAL_API_URL: process.env.PDAA_RESTART_API,
+        projectUpdateTaskKeys: JSON.parse(process.env.PDAA_RESTART_KEYS) };
+      const tasks = createTasks({ recordHeartbeat: async () => {} }, config, fetch, signConnectorTaskRequest);
+      const task = "project_update_engagement_dispatch";
+      await addJobAdhoc(options, task, {}, { jobKey: process.env.PDAA_RESTART_JOB });
+      await runOnce({ ...options, taskList: { [task]: tasks[task] },
+        preset: { worker: { completeJobBatchDelay: 0, failJobBatchDelay: 0 } } });
+    `], {
+      cwd: fileURLToPath(new URL("../apps/worker/", import.meta.url)),
+      env: { ...process.env, PDAA_RESTART_API: await app.getUrl(),
+        PDAA_RESTART_KEYS: JSON.stringify(keys), PDAA_RESTART_JOB: taskKey(phase) },
+      stdio: "ignore", windowsHide: true,
+    });
+    const exited = once(child, "close");
+    const end = async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      return exited;
+    };
+    const boundary = Promise.race([reached.promise, exited.then(([code, signal]) => {
+      throw new Error(`Graphile worker exited before ${phase} (${code ?? signal})`);
+    }), once(AbortSignal.timeout(12_000), "abort").then(() => {
+      throw new Error(`Graphile worker did not reach ${phase}`);
+    })]);
+    return { boundary, exited, end };
+  };
+  let current: Awaited<ReturnType<typeof worker>> | undefined;
+  try {
+    await app.listen(0, "127.0.0.1");
+    const pending = await state();
+    expect(pending.captures).toEqual([]);
+    expect(pending.outbox.filter((row) => row.availableAt <= f.now)).toEqual([
+      expect.objectContaining({ state: "READY", claimGeneration: 0 }),
+    ]);
+    current = await worker("before-dispatch");
+    await current.boundary;
+    expect(await current.end()).toEqual([null, "SIGKILL"]);
+    expect(await nonces()).toBe(0);
+    expect(await state()).toEqual(pending);
+    expect(await queued()).toEqual([{ key: taskKey("before-dispatch"), lockedBy: expect.any(String) }]);
+
+    current = await worker("before-ack");
+    expect(await current.boundary).toEqual({ status: 200, processed: 1 });
+    expect(await current.end()).toEqual([null, "SIGKILL"]);
+    expect(await nonces()).toBe(1);
+    const committed = await state();
+    const claimed = committed.attempts.filter((row) => row.event === "CLAIMED");
+    expect(claimed).toHaveLength(1);
+    const weekend = [0, 6].includes(claimed[0]!.recordedAt.getUTCDay());
+    expect(committed.obligation).toMatchObject({ state: "OPEN" });
+    expect(committed.outbox.find((row) => row.id === claimed[0]!.outboxId)).toMatchObject({
+      state: weekend ? "READY" : "CAPTURED", claimGeneration: 1, reason: weekend ? "WEEKEND" : null,
+    });
+    expect(committed.captures).toHaveLength(weekend ? 0 : 1);
+    expect(committed.invitations).toHaveLength(weekend ? 0 : 1);
+    expect(committed.attempts.filter((row) => row.outboxId === claimed[0]!.outboxId).map((row) => row.event).sort())
+      .toEqual(["CLAIMED", "ENQUEUED", weekend ? "RELEASED" : "CAPTURED"].sort());
+    const orphaned = await queued();
+    expect(orphaned).toEqual(["before-dispatch", "before-ack"].map((phase) => ({
+      key: `${keyId}:${phase}`, lockedBy: expect.any(String),
+    })));
+
+    // Skip only the minute-long wake throttle. Outbox timestamps and claims
+    // remain exactly as committed by the previous worker's API request.
+    await f.retryEligible();
+    current = await worker("replacement");
+    expect(await current.boundary).toEqual({ status: 200, processed: 0 });
+    expect(await Promise.race([current.exited, once(AbortSignal.timeout(5_000), "abort")])).toEqual([0, null]);
+    expect(await nonces()).toBe(2);
+    expect(await state()).toEqual(committed);
+    expect(await queued()).toEqual(orphaned);
+  } finally {
+    try { await current?.end(); } finally { await app.close(); }
+  }
+}, 55_000);
 
 it("activates server-selected stages idempotently and denies stale revisions or read-only actors", async () => {
   const f = await fixture();
