@@ -788,10 +788,11 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   await expect(receiptPanel).toContainText("Fixture revision");
   expect(await (await retryReceipt()).json()).toMatchObject({ approvalId: newComparison.approvalId, fixtureRevision: 3, result: "SIMULATED" });
   const commentAudit = projectPath + "/atlas-comment-audit";
-  const commentQuery = new URLSearchParams({ approvalId: newComparison.approvalId, actor: "pm-atlas" });
-  const auditTrail = await request.get(`${commentAudit}?${commentQuery}`, { headers: reviewerHeaders });
+  const commentQuery = new URLSearchParams({ approvalId: newComparison.approvalId.toUpperCase(), actor: "pm-atlas" });
+  const auditTrail = await request.get(`/api/projects/${fixture.projectId.toUpperCase()}/atlas-comment-audit?${commentQuery}`, { headers: reviewerHeaders });
   expect(auditTrail.status()).toBe(200);
   const auditView = await auditTrail.json();
+  expect(auditView.projectId).toBe(fixture.projectId);
   expect(auditView.entries).toHaveLength(3);
   expect(auditView.entries).toEqual(expect.arrayContaining([
     expect.objectContaining({ outcome: "APPROVED", approvalId: newComparison.approvalId }),

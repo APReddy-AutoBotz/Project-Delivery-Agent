@@ -3517,14 +3517,14 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
 
   async atlasCommentAudit(actorValue: Actor, projectValue: string, search: AtlasCommentAuditSearch) {
     const current = this.reportingActor(actorValue, "pmo_admin");
-    const projectId = parseProjectId(projectValue);
+    const projectId = parseProjectId(projectValue).toLowerCase();
     const parsed = atlasCommentAuditSearchSchema.safeParse(search);
     if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
     return this.transaction(async (tx) => {
       await this.lockAtlasProject(tx, current, projectId);
       await this.authorize(tx, current, projectId, false);
       type AuditRow = Omit<z.input<typeof atlasCommentAuditPageSchema.shape.entries.element>, "occurredAt"> & { occurredAt: Date };
-      const { approvalId } = parsed.data;
+      const approvalId = parsed.data.approvalId?.toLowerCase();
       const page = await this.readProjectAuditPage<AuditRow>(tx, current.customerId, projectId,
         parsed.data, Object.values(atlasCommentAuditEvents), Prisma.sql`
           detail->>'approvalId' AS "approvalId",
