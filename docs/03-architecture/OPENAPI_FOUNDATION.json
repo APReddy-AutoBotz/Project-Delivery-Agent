@@ -49456,6 +49456,7 @@
                 "atlas_demo.approval.decided",
                 "atlas_demo.comment.attempt_started",
                 "atlas_demo.comment.shadow_suppressed",
+                "atlas_demo.comment.reconciliation_unverified",
                 "atlas_demo.comment.recorded"
               ]
             }
@@ -49546,6 +49547,12 @@
                             "format": "uuid",
                             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                           },
+                          "attemptId": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
                           "actor": {
                             "type": "string",
                             "minLength": 1,
@@ -49567,6 +49574,7 @@
                               "atlas_demo.approval.decided",
                               "atlas_demo.comment.attempt_started",
                               "atlas_demo.comment.shadow_suppressed",
+                              "atlas_demo.comment.reconciliation_unverified",
                               "atlas_demo.comment.recorded"
                             ]
                           },
@@ -49582,7 +49590,28 @@
                               "REJECTED",
                               "ATTEMPT_STARTED",
                               "SHADOWED",
+                              "UNVERIFIED",
                               "SIMULATED"
+                            ]
+                          },
+                          "errorClass": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "DISPATCH_UNVERIFIED",
+                                  "MATCH_NOT_FOUND",
+                                  "AMBIGUOUS_MATCH",
+                                  "EFFECT_MISMATCH"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "nullable": true,
+                                "enum": [
+                                  null
+                                ]
+                              }
                             ]
                           },
                           "sourceRevision": {
@@ -49603,10 +49632,12 @@
                           "approvalId",
                           "decisionId",
                           "correlationId",
+                          "attemptId",
                           "actor",
                           "event",
                           "occurredAt",
                           "outcome",
+                          "errorClass",
                           "sourceRevision",
                           "fixtureRevision"
                         ],

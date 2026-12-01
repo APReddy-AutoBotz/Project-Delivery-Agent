@@ -1,127 +1,59 @@
 # Event Demo Scenario
 
-## Purpose
+Use the synthetic Atlas project to show how a late integration milestone leads
+to an owner update, a PM decision, and a leadership report with traceable
+evidence. This walkthrough supports STORY-038 in [Issue #14](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/14).
 
-Provide a short, memorable demonstration of the complete product value rather than a broad feature tour.
+## Start Atlas
 
-## Synthetic portfolio
+Complete local setup, start the local PostgreSQL composition, and build the
+workspace. Run `pnpm demo:atlas` and open the owner invitation printed in the
+terminal. The harness starts the app on port 5174 with a fresh local synthetic
+database. Stop it with Ctrl+C after the session. [Local setup](../06-commercial-deployment/LOCAL_DEVELOPMENT.md#atlas-approval-demo)
 
-### Project Atlas
+Atlas has an October 15 baseline and an October 29 forecast in its reviewed
+portfolio spreadsheet. Integration testing started late, the saved PM update
+is stale, and the synthetic Jira blocker ATLAS-248 is open.
 
-- Reported RAG: Green
-- Baseline go-live: 15 October 2026
-- Forecast go-live: 29 October 2026
-- Critical milestone: Integration testing
-- Blocker: API access
-- Jira issue: ATLAS-248
-- Responsible owner: Developer A
-- Project manager: Maria Project
-- Sponsor: Alex Executive
-- Latest PM update: More than seven days old
+## Walkthrough
 
-### Project Draco
+1. **Answer the contextual request.** Sign in as the Atlas contributor. Read
+   the project's last known position and the information the request asks
+   for. Submit “Access is still pending from Infrastructure.” Select
+   **Access pending** and **Confirm for PM review**.
+2. **Review the delivery concern and approve the comment.** Sign out, return
+   to the app home page, and sign in as the project manager. In
+   **Action suggestions**, show Atlas's stale update, ranked actions, and
+   ATLAS-248 blocker review. Open **Review Atlas comment**. Compare the
+   fixture's current and proposed comment, explain the owner confirmation,
+   and choose **Approve demo comment**.
+3. **Record the simulated action and the PM assessment.** Choose
+   **Record simulated comment**. Show the receipt and fixture revision.
+   Select medium forecast confidence and choose
+   **Confirm API access caused the delay**.
+4. **Answer the leadership question.** Sign out and return to the home page.
+   Sign in as Leadership, open **Atlas · Delivery approval**, and choose
+   **Why is Atlas delayed?** Follow the citations for the 14-day schedule
+   change, late start, open blocker, owner reply, captured escalation, and
+   PM assessment. Show the confirmed cause and confidence alongside the
+   forecast risk labeled as agent inference.
+5. **Freeze, approve, and distribute the report.** Choose **Save draft
+   snapshot** and compare the snapshot ID in the dashboard,
+   **Leadership email preview**, and **Download editable PowerPoint**.
+   Choose **Request final approval**. Sign back in as the project manager,
+   open **Final report approval**, and choose **Approve final report** and
+   **Distribute to Atlas Leadership**. Return as Leadership and open
+   **Distributed report** to check the receipt and download the approved deck.
 
-- Provides the API dependency
-- Dependency delivery has slipped
-- Its own Jira record shows an unresolved access approval
-- The dependent Atlas status has not yet acknowledged the slip
+For an audit walkthrough, sign in as the scoped PMO Administrator and open
+the Atlas project. In **Atlas comment audit**, search by approval ID to find
+the decision, attempt, and receipt. An **Unverified outcome** entry shows the
+attempt ID and the reason reconciliation could not confirm the result.
 
-## Demonstration flow
+## Rehearsal evidence
 
-### 1. Portfolio view
-
-Show:
-
-- Atlas reported Green
-- Update freshness overdue
-- Critical blocker open
-- Dependency signal
-- Calculated Amber or Red signal separate from reported Green
-
-### 2. Contextual request
-
-Open the prepared request:
-
-> ATLAS-248 remains blocked and integration testing is due to start. Your previous update said API access was expected on 4 September. Has access been received? If not, provide the current owner, expected access date and impact on testing.
-
-### 3. Human response
-
-Use:
-
-> Access is still pending from Infrastructure. They expect to provide it on Wednesday. I need two working days after access to complete the integration task.
-
-### 4. Structured interpretation
-
-Show:
-
-- Status: Blocked
-- Blocker: API access pending
-- External owner: Infrastructure
-- Expected access: Wednesday
-- Work duration after access: two working days
-- Forecast impact: proposed
-- Classification: Awaiting confirmation
-
-### 5. Confirmation and approval diff
-
-Confirm the interpretation and show the PM:
-
-- Existing Jira comment/state
-- Proposed comment
-- Optional allowlisted field change
-- Original response
-- Evidence
-- Notifications
-- Approval
-
-### 6. Safe write
-
-Approve the Jira comment. Show:
-
-- Preflight source revision
-- Successful action receipt
-- Jira deep link
-- Audit entry
-
-### 7. PM recommendation
-
-Show:
-
-> API access has been unresolved beyond the configured threshold and threatens integration testing. Escalate to the Infrastructure Manager today and reconfirm the 29 October forecast after access is granted.
-
-### 8. Leadership question
-
-Ask:
-
-> Why is Project Atlas delayed, and are we confident in the new date?
-
-Expected answer:
-
-- States baseline and forecast difference
-- Identifies API access as human-confirmed cause
-- Shows Jira blocker and owner response evidence
-- States action taken
-- States that the forecast remains medium confidence until access is received
-- Notes that the PM update was previously stale but has now been refreshed
-
-### 9. Publishing
-
-Show:
-
-- Refreshed live project
-- Leadership digest preview
-- Generated PowerPoint slide
-- Same snapshot ID/fact set
-
-## Demo duration
-
-Target 5 to 7 minutes.
-
-## Demo safety
-
-- Synthetic names and data
-- Dedicated Jira demo site
-- No customer credentials
-- Reset script
-- Shadow-mode fallback
-- Pre-generated report fallback if external systems are unavailable
+Allow five to seven minutes for the walkthrough after startup. The Jira
+comment and escalation use local fixtures. Report distribution uses the
+in-app inbox and the email view is a preview. The walkthrough covers the
+synthetic workflow. Customer release and pilot acceptance have separate
+criteria. [Atlas browser evidence](../05-quality/ATLAS_RELEASE_EVIDENCE.md) · [R1 release criteria](RELEASE-1-VERTICAL-SLICE.md)

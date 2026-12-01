@@ -7,6 +7,7 @@ const events = {
   "atlas_demo.approval.decided": "Approval decision",
   "atlas_demo.comment.attempt_started": "Attempt started",
   "atlas_demo.comment.shadow_suppressed": "Suppressed by shadow mode",
+  "atlas_demo.comment.reconciliation_unverified": "Unverified outcome",
   "atlas_demo.comment.recorded": "Simulated receipt",
 };
 const outcomes = {
@@ -14,7 +15,14 @@ const outcomes = {
   REJECTED: "Rejected",
   ATTEMPT_STARTED: "Attempt started",
   SHADOWED: "Suppressed by shadow mode",
+  UNVERIFIED: "Unverified outcome",
   SIMULATED: "Simulated receipt",
+};
+const errorLabels = {
+  DISPATCH_UNVERIFIED: "The write outcome could not be confirmed.",
+  MATCH_NOT_FOUND: "No matching comment was found.",
+  AMBIGUOUS_MATCH: "Multiple matching comments were found.",
+  EFFECT_MISMATCH: "The source result did not match the approved attempt.",
 };
 
 export function AtlasCommentAudit({ projectId, request, isCurrent }: {
@@ -92,6 +100,8 @@ export function AtlasCommentAudit({ projectId, request, isCurrent }: {
             <strong>{outcomes[entry.outcome]}</strong> by {entry.actor}{" · "}
             <time dateTime={entry.occurredAt}>{new Date(entry.occurredAt).toLocaleString()}</time>
             <p>Approval {entry.approvalId} · Request {entry.correlationId}</p>
+            {entry.attemptId && <p>Attempt {entry.attemptId}</p>}
+            {entry.errorClass && <p>{errorLabels[entry.errorClass]}</p>}
             {entry.sourceRevision !== null && <p>Source revision {entry.sourceRevision}</p>}
             {entry.fixtureRevision !== null && <p>Fixture revision {entry.fixtureRevision}</p>}
           </li>)}

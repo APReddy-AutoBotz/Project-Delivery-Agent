@@ -536,6 +536,7 @@ const projectUpdateRepository: ProjectUpdateRepository = {
   }] })),
   atlasCommentAudit: vi.fn(async () => ({ projectId: project.id, next: null, entries: [{
     id: project.id, approvalId: project.id, decisionId: project.id, correlationId: project.id,
+    attemptId: project.id, errorClass: null,
     actor: "pm-atlas", event: "atlas_demo.comment.recorded" as const, occurredAt: "2026-10-21T11:00:00.000Z",
     outcome: "SIMULATED" as const, sourceRevision: null, fixtureRevision: 3,
   }] })),

@@ -48,9 +48,14 @@ export const atlasCommentAuditEvents = {
   decision: "atlas_demo.approval.decided",
   attempt: "atlas_demo.comment.attempt_started",
   shadowed: "atlas_demo.comment.shadow_suppressed",
+  unverified: "atlas_demo.comment.reconciliation_unverified",
   receipt: "atlas_demo.comment.recorded",
 } as const;
 const atlasCommentAuditEvent = z.enum(atlasCommentAuditEvents);
+const atlasCommentAuditError = z.enum([
+  "DISPATCH_UNVERIFIED", "MATCH_NOT_FOUND", "AMBIGUOUS_MATCH", "EFFECT_MISMATCH",
+]);
+export type AtlasCommentAuditError = z.infer<typeof atlasCommentAuditError>;
 export const atlasCommentAuditSearchSchema = z.strictObject({
   actor: canonicalSubjectSchema.optional(), event: atlasCommentAuditEvent.optional(),
   approvalId: z.uuid().optional(), ...projectAuditFilters,
@@ -58,9 +63,10 @@ export const atlasCommentAuditSearchSchema = z.strictObject({
 export const atlasCommentAuditPageSchema = z.strictObject({
   projectId: z.uuid(), next: z.uuid().nullable(),
   entries: z.array(z.strictObject({
-    id: z.uuid(), approvalId: z.uuid(), decisionId: z.uuid(), correlationId: z.uuid(),
+    id: z.uuid(), approvalId: z.uuid(), decisionId: z.uuid(), correlationId: z.uuid(), attemptId: z.uuid().nullable(),
     actor: canonicalSubjectSchema, event: atlasCommentAuditEvent, occurredAt: z.iso.datetime({ precision: 3 }),
-    outcome: z.enum(["APPROVED", "REJECTED", "ATTEMPT_STARTED", "SHADOWED", "SIMULATED"]),
+    outcome: z.enum(["APPROVED", "REJECTED", "ATTEMPT_STARTED", "SHADOWED", "UNVERIFIED", "SIMULATED"]),
+    errorClass: z.union([atlasCommentAuditError, z.null()]),
     sourceRevision: z.int().nonnegative().nullable(), fixtureRevision: z.int().min(1).nullable(),
   })).max(projectReportAuditPageSize),
 });
