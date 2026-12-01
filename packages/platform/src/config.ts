@@ -5,6 +5,11 @@ import { z } from "zod";
 import { roleSchema, projectUpdateZoneConfigurationSchema, projectUpdateCaptureConfigurationSchema, type ProjectUpdateCaptureConfiguration, type ProjectUpdateZoneConfiguration, type Role } from "@pdaa/domain";
 import { projectReportScheduleSchema, type ProjectReportSchedule } from "@pdaa/domain";
 import { assertSyntheticDatabaseUrl } from "./database-target.js";
+import { outboundActions, outboundConnectors } from "./outbound.js";
+
+const shadowList = <const T extends readonly [string, ...string[]]>(values: T) =>
+  z.string().default("").transform((value) => value === "" ? [] : value.split(",").map((entry) => entry.trim()))
+    .pipe(z.array(z.enum(values)).max(values.length).refine((entries) => new Set(entries).size === entries.length));
 
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("production"),
@@ -47,6 +52,8 @@ const schema = z.object({
   JIRA_OAUTH_CLIENT_SECRET_FILE: z.string().min(1).optional(),
   SESSION_SECRET: z.string().min(43).optional(),
   SHADOW_MODE: z.enum(["true", "false"]).default("true"),
+  PDAA_SHADOW_CONNECTORS: shadowList(outboundConnectors),
+  PDAA_SHADOW_ACTIONS: shadowList(outboundActions),
   OIDC_ISSUER: z.url().optional(),
   OIDC_JWKS_URI: z.url().optional(),
   OIDC_AUDIENCE: z.string().min(1).optional(),

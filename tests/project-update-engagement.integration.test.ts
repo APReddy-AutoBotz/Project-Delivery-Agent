@@ -959,6 +959,19 @@ it("processes SHADOW under the API role, records a fenced suppression, and perfo
   } finally { network.mockRestore(); }
 });
 
+it.skipIf([0, 6].includes(new Date().getUTCDay()))("INT-APP-006: a scoped notification shadow suppresses a due capture", async () => {
+  const f = await captureFixture();
+  const active = (await f.capture.activateEngagement(f.admin, f.projectId, 1, randomUUID()))!;
+  const shadowed = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
+    () => ({ globalShadowMode: "false", configuration: f.configuration, notificationShadowed: true }));
+  expect(await shadowed.processEngagements(1)).toBe(1);
+  const request = (await stages(active.engagementId)).find(stage => stage.kind === "REQUEST")!;
+  expect(await db.projectUpdateOutbox.findFirst({ where: { stageId: request.id } }))
+    .toMatchObject({ state: "SUPPRESSED", reason: "SHADOW_MODE", handoffAt: null });
+  expect((await shadowed.latest(f.admin, f.projectId))?.obligation?.id).toBe(active.obligationId);
+  expect((await shadowed.captureHistory(f.owner, f.projectId)).entries).toEqual([]);
+});
+
 it("retains unresolved actions and creates a reasoned deferral after recipient or source revocation", async () => {
   const f = await fixture();
   const initial = (await f.activate())!;

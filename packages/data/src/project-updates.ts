@@ -93,6 +93,7 @@ const atlasConfirmedEvent = "atlas_demo.reply.confirmed";
 const atlasDecidedEvent = "atlas_demo.approval.decided";
 const atlasCommentEvent = "atlas_demo.comment.recorded";
 const atlasCommentAttemptEvent = "atlas_demo.comment.attempt_started";
+const atlasCommentShadowEvent = "atlas_demo.comment.shadow_suppressed";
 const atlasFixtureCommentPostedEvent = "atlas_demo.fixture.comment_posted";
 const atlasFixtureChangedEvent = "atlas_demo.fixture.changed";
 const atlasFixtureSourceSubject = "atlas-jira-fixture";
@@ -432,7 +433,9 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     private readonly db: Database,
     configuredServiceSubject?: string | null,
     zones?: ProjectUpdateZoneConfiguration | null,
-    private readonly captureReader?: () => { globalShadowMode: string; configuration: unknown },
+    private readonly captureReader?: () => {
+      globalShadowMode: string; configuration: unknown; notificationShadowed?: boolean; commentShadowed?: boolean;
+    },
     private readonly atlasDemoEnabled = false,
     private readonly replyInterpreter?: CapturedReplyInterpreter,
     private readonly reviewedCsv?: Pick<DatabaseIngestionRepository, "readReviewedCsvRow">,
@@ -1801,7 +1804,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
             });
             if (Date.parse(check.scheduledAt) > Date.parse(check.candidateAt))
               await this.deferStage(tx, current, projectId, stage, check.scheduledAt, check.deferralReasons[0]!, correlationId);
-            else if (stage.mode === "SHADOW" || this.captureReader?.().globalShadowMode !== "false")
+            else if (stage.mode === "SHADOW" || this.notificationShadowed())
               await this.suppressStage(tx, current, projectId, stage, "SHADOW_MODE", correlationId);
             else {
               const sequenceWait = await this.captureSequenceWait(tx, current, projectId, stage, prepared.policy);
@@ -1833,6 +1836,11 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
   }
 
 
+
+  private notificationShadowed() {
+    const boundary = this.captureReader?.();
+    return boundary?.globalShadowMode !== "false" || boundary.notificationShadowed === true;
+  }
 
   private captureConfiguration(customerId: string): ProjectUpdateCaptureConfiguration | null {
     const boundary = this.captureReader?.();
@@ -3989,6 +3997,14 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       if (view.receipt) return { receipt: view.receipt } as const;
       if (attemptId) return { attemptId, dispatch: false } as const;
       if (!await this.matchAtlasCommentBase(tx, current, projectId, correlationId, view, confirmationId)) return null;
+      // The server loads scoped shadow rules at startup. Apply the rule before claiming
+      // so a blocked comment remains eligible after the configuration changes.
+      if (this.captureReader?.().commentShadowed === true) {
+        await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentShadowEvent, {
+          projectId, approvalId: view.approvalId, decisionId, reason: "SHADOW_MODE",
+        });
+        return null;
+      }
       const id = await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentAttemptEvent, {
         projectId, approvalId: view.approvalId, responseId: view.responseId, decisionId,
         target: view.target, sourceRevision: view.sourceRevision, payloadDigest, marker: atlasActionMarker(view.approvalId),

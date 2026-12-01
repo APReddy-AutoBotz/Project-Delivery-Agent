@@ -6,7 +6,7 @@ import {
 } from "../packages/platform/src/index.js";
 
 const permitted = { shadow: false, permitted: true, humanApproved: true };
-const configuration = () =>
+const configuration = (overrides: NodeJS.ProcessEnv = {}) =>
   loadConfig({
     NODE_ENV: "test",
     DATA_MODE: "synthetic",
@@ -15,6 +15,7 @@ const configuration = () =>
     PDAA_DATABASE_URL: "postgresql://pdaa:fixture@127.0.0.1:55432/pdaa_test",
     ENCRYPTION_KEY: randomBytes(32).toString("base64"),
     SESSION_SECRET: randomBytes(48).toString("base64url"),
+    ...overrides,
   });
 
 it("SEC-OUTBOUND-003: default and malformed configuration deny without consulting the adapter", async () => {
@@ -27,6 +28,8 @@ it("SEC-OUTBOUND-003: default and malformed configuration deny without consultin
     {},
     { SHADOW_MODE: false },
     { SHADOW_MODE: "invalid" },
+    { SHADOW_MODE: "false", PDAA_SHADOW_CONNECTORS: null },
+    { SHADOW_MODE: "false", PDAA_SHADOW_ACTIONS: ["unknown"] },
   ]) {
     const execute = createOutboundDispatcher({
       readConfiguration: () => config as never,
@@ -54,7 +57,7 @@ it("SEC-OUTBOUND-003: trusted current policy is re-read and invocation arguments
     },
   });
   await expect(
-    (execute as Function)(permitted, () => records.push("replacement")),
+    Reflect.apply(execute, undefined, [permitted, () => records.push("replacement")]),
   ).rejects.toThrow("Outbound action blocked");
   expect(records).toEqual([]);
   policy = permitted;
@@ -85,6 +88,28 @@ it("SEC-OUTBOUND-003: shadow activation while policy lookup is pending prevents 
   resolvePolicy(permitted);
   await expect(pending).rejects.toThrow("Outbound action blocked");
   expect(records).toEqual([]);
+});
+
+it("INT-APP-006: connector and action scopes suppress only their bound dispatch", async () => {
+  let config = configuration({ SHADOW_MODE: "false", PDAA_SHADOW_CONNECTORS: "jira" });
+  const jira = vi.fn(async () => "comment");
+  const smtp = vi.fn(async () => "notification");
+  const dispatcher = (action: "jira-comment" | "update-notification", dispatch: typeof jira) =>
+    createOutboundDispatcher({ action, readConfiguration: () => config, readPolicy: () => permitted, dispatch });
+  const comment = dispatcher("jira-comment", jira);
+  const notification = dispatcher("update-notification", smtp);
+  await expect(comment()).rejects.toThrow("Outbound action blocked");
+  expect(await notification()).toBe("notification");
+  config = configuration({ SHADOW_MODE: "false", PDAA_SHADOW_ACTIONS: "update-notification" });
+  expect(await comment()).toBe("comment");
+  await expect(notification()).rejects.toThrow("Outbound action blocked");
+  config = configuration({ SHADOW_MODE: "true" });
+  await expect(comment()).rejects.toThrow("Outbound action blocked");
+  await expect(notification()).rejects.toThrow("Outbound action blocked");
+  expect(jira).toHaveBeenCalledOnce();
+  expect(smtp).toHaveBeenCalledOnce();
+  expect(() => configuration({ PDAA_SHADOW_CONNECTORS: "unknown" })).toThrow("PDAA_SHADOW_CONNECTORS");
+  expect(() => configuration({ PDAA_SHADOW_ACTIONS: "jira-comment,jira-comment" })).toThrow("PDAA_SHADOW_ACTIONS");
 });
 
 it("SEC-OUTBOUND-003: reader errors and extra policy fields fail closed with safe errors", async () => {

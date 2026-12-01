@@ -1,0 +1,30 @@
+# EXEC-073 Outbound shadow controls
+
+Issue #14 and STORY-035. FR-APP-010, FR-ADM-009, FR-CON-012, BR-011,
+PR-014 and AC-APP-006 apply.
+
+Reuse the global operator setting and dispatch guard. The customer Compose
+operator can set `PDAA_SHADOW_CONNECTORS` to `jira`, `smtp` or a comma-separated
+list. `PDAA_SHADOW_ACTIONS` accepts `jira-comment` and `update-notification`.
+Global shadow remains the default and applies to every operation. Connector
+and action settings only add restrictions. The API reads these settings at
+startup alongside the existing customer configuration.
+
+Apply the same decision to the update stage processor and the Atlas simulated
+comment. Suppressed update stages keep their existing audit and obligation.
+The Atlas proposal and approval remain available under their existing access
+checks. Apply the startup configuration and record suppression before claiming
+a dispatch attempt. A blocked comment can be submitted again after the
+operator changes the configuration and restarts the API. A request that
+already has an attempt can only reconcile its existing marker. Jira reads
+use the existing read-only path.
+
+Verify the operator settings and independent controls in the existing
+outbound unit suite. Prove that a due notification is suppressed in the
+native update case, and a shadowed comment keeps the PM approval available in
+the Atlas journey. The fixture then proves the normal approved comment can
+still be recorded. These are synthetic proofs. Customer deployment, email
+delivery and the parked Jira staging activation retain their release gates.
+
+Roll back by removing the scoped settings and reverting the change. Existing
+proposals, approvals, suppression receipts and outbox history remain saved.
