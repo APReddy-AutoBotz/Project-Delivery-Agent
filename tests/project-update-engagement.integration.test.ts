@@ -3,15 +3,18 @@ import { afterAll, expect, it, vi } from "vitest";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { mkdtemp, rmdir, unlink, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseConnectorRuntimeRepository, DatabaseProjectRepository } from "../packages/data/dist/index.js";
 import {
   createDatabase, DatabaseCanonicalProjectRepository, DatabaseProjectUpdateRepository,
   DatabaseProjectFactRepository, DatabaseAuthorityRepository, DatabaseReplyProviderSelection, DatabaseOutboundShadow,
 } from "../packages/data/dist/index.js";
-import { CredentialKeyRingVault, loadConfig } from "../packages/platform/dist/index.js";
-import { atlasApprovalProjectCode, atlasCommentAuditEvents, atlasCommentTemplate, type Actor } from "../packages/domain/src/index.js";
+import { CredentialKeyRingVault, loadConfig, loadReplyProviderCatalog } from "../packages/platform/dist/index.js";
+import { atlasApprovalProjectCode, atlasCommentAuditEvents, atlasCommentTemplate, type Actor, type CapturedReplyInterpreter } from "../packages/domain/src/index.js";
 import { createApp } from "../apps/api/dist/app.js";
 import { installConnectorRoutes } from "../apps/api/dist/connector-routes.js";
 import { canonicalFixture } from "../scripts/acceptance/canonical-projects.mjs";
@@ -253,7 +256,7 @@ it.each(["service-readable", "reviewer-private"] as const)("AC-EVD-006 / AC-UPD-
 });
 
 it.skipIf([0, 6].includes(new Date().getUTCDay()))(
-  "INT-UPD-006 / INT-ADM-004 / INT-AUD-008 / FAIL-027: confirms facts and preserves the audit trail after a failed Jira comment", async () => {
+  "INT-UPD-006 / INT-ADM-004 / INT-AUD-008 / FAIL-027 / AC-AI-002 / FAIL-007 / FAIL-008: reviews captured replies and preserves the audit trail after a failed Jira comment", async () => {
   const f = await captureFixture(true);
   const { projectId } = f, customerId = f.admin.customerId;
   const pm: Actor = { customerId, subject: f.change.escalationRecipientSubject, roles: ["project_manager"] };
@@ -269,7 +272,8 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   await f.capture.processEngagements(1);
   const ownerHistory = await f.capture.captureHistory(f.owner, projectId);
   const { requestId, recipientPath, expiresAt } = ownerHistory.entries[0]!;
-  const reply = "Status: Integration is progressing.\nForecast: 2026-12-08";
+  const privateNote = "Synthetic private note for the reviewer.";
+  const reply = `Status: Integration is progressing.\nForecast: 2026-12-08\n${privateNote}`;
   const locator = recipientPath!.split("/").at(-1)!;
   const response = await f.capture.submitResponse(f.owner, locator, {
     text: reply, idempotencyKey: randomUUID(),
@@ -285,10 +289,28 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   const forecast = { factType: "project.forecast", expectedRevision: 1, value: "2026-12-08" };
   const proposed = [{ factType: status.factType, value: status.value }, { factType: forecast.factType, value: forecast.value }];
   const interpret = vi.fn(async () => ({ suggestions: proposed }));
-  const approved = new Map([["fixture-a", {
-    metadata: { provider: "FIXTURE", model: "fixture-model", promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1" } as const,
+  const complete = (output: unknown) => Response.json({ choices: [{ finish_reason: "stop",
+    message: { content: JSON.stringify(output) } }] });
+  const transport = vi.fn<typeof fetch>(async () => complete({ suggestions: [proposed[1]] }));
+  const endpoint = "https://alternate-provider.example.test/v1/chat/completions";
+  const directory = await mkdtemp(join(tmpdir(), "pdaa-reply-contract-"));
+  const catalog = join(directory, "catalog.json"), profile = join(directory, "profile.json"), bearer = join(directory, "bearer");
+  const approved = new Map<string, CapturedReplyInterpreter>();
+  try {
+    await writeFile(bearer, "synthetic-alternate-provider-bearer\n", { mode: 0o600 });
+    await writeFile(profile, JSON.stringify({ dataClass: "CONFIDENTIAL", endpoint, model: "alternate-fixture",
+      bearerFile: bearer, allowForecastDates: true, allowedStatusValues: [] }));
+    await writeFile(catalog, JSON.stringify({ profiles: [{ id: "alternate", file: profile }] }));
+    approved.set("alternate", loadReplyProviderCatalog(catalog, { DATA_MODE: "customer", DEPLOYMENT_MODE: "customer",
+      NODE_ENV: "production", AUTH_MODE: "oidc" }, transport)!.get("alternate")!);
+  } finally {
+    await Promise.all([catalog, profile, bearer].map((file) => unlink(file).catch(() => {})));
+    await rmdir(directory);
+  }
+  approved.set("fixture-a", {
+    metadata: { provider: "FIXTURE", model: "fixture-model", promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1" },
     interpret,
-  }]]);
+  });
   const provider = new DatabaseReplyProviderSelection(apiDatabase as never, customerId, approved);
   const operator: Actor = { ...f.admin, roles: ["system_admin"] };
   const initial = await provider.read();
@@ -300,7 +322,7 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   expect(await provider.choose(operator, { ...selection, providerId: null }, randomUUID())).toEqual({ state: "STALE" });
   const reloadedProvider = new DatabaseReplyProviderSelection(apiDatabase as never, customerId, approved);
   expect(await reloadedProvider.read()).toEqual({
-    providerId: "fixture-a", revision: initial.revision + 1, approvedProviderIds: ["fixture-a"],
+    providerId: "fixture-a", revision: initial.revision + 1, approvedProviderIds: ["alternate", "fixture-a"],
   });
   expect(await db.auditEvent.findFirst({ where: { customerId, correlationId: selectionId } })).toMatchObject({
     actor: operator.subject, event: "ai.reply_provider.selected",
@@ -352,7 +374,39 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   try {
     await expect(reader.interpretCapturedReply(f.admin, projectId, command, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
   } finally { await db.accessGrant.create({ data: grant }); }
-  expect(await provider.choose(operator, { providerId: null, expectedRevision: initial.revision + 1 }, randomUUID()))
+  const content = () => db.projectUpdateResponseContent.findFirstOrThrow({ where: { ...scope, responseId } });
+  const original = await content();
+  expect(original.body).toBe(reply);
+  expect(transport).not.toHaveBeenCalled();
+  expect(await provider.choose(operator, { providerId: "alternate", expectedRevision: initial.revision + 1 }, randomUUID()))
+    .toMatchObject({ state: "SELECTED" });
+  const alternateRun = randomUUID();
+  const interpretation = { ...command, classification: "AGENT_INFERENCE", suggestions: [proposed[1]] };
+  expect(await reader.interpretCapturedReply(f.admin, projectId, command, alternateRun)).toEqual(interpretation);
+  expect(String(transport.mock.lastCall?.[0])).toBe(endpoint);
+  const payload = JSON.parse(String(transport.mock.lastCall?.[1]?.body));
+  expect(JSON.parse(payload.messages[1].content)).toEqual({
+    allowedFactTypes: ["project.forecast"], reply: "Forecast: 2026-12-08",
+  });
+  const outcome = (correlationId: string) => db.auditEvent.findFirstOrThrow({ where: {
+    customerId, correlationId, event: "project_update.response.interpreted",
+  } });
+  expect(await outcome(alternateRun)).toMatchObject({ detail: { ...command, provider: "OPENAI_COMPATIBLE", model: "alternate-fixture",
+    promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1", outcome: "PROPOSED" } });
+  transport.mockResolvedValueOnce(complete({ suggestions: "invalid shape" }))
+    .mockRejectedValueOnce(new DOMException("Synthetic provider timeout", "TimeoutError"));
+  for (const expected of ["MANUAL_REVIEW", "UNAVAILABLE"]) {
+    const failed = randomUUID();
+    expect(await reader.interpretCapturedReply(f.admin, projectId, command, failed))
+      .toEqual({ ...interpretation, suggestions: [] });
+    const recorded = await outcome(failed);
+    expect(recorded).toMatchObject({ detail: { ...command, outcome: expected } });
+    expect(JSON.stringify(recorded.detail)).not.toContain(privateNote);
+  }
+  expect(transport).toHaveBeenCalledTimes(3);
+  expect(await content()).toEqual(original);
+  expect((await reader.captureHistory(f.admin, projectId)).entries[0]?.forecastReview).toEqual(requested.forecastReview);
+  expect(await provider.choose(operator, { providerId: null, expectedRevision: initial.revision + 2 }, randomUUID()))
     .toMatchObject({ state: "SELECTED" });
   await expect(reader.interpretCapturedReply(f.admin, projectId, command, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
   expect((await reader.captureHistory(f.admin, projectId)).entries[0]?.interpretationAvailable).toBeUndefined();
