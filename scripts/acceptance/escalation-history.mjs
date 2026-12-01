@@ -12,7 +12,7 @@ import { atlasSpreadsheetDates, reviewAtlasSpreadsheet } from "./atlas-spreadshe
 const { Pool } = createRequire(new URL("../../packages/data/package.json", import.meta.url))("pg");
 
 export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = false, customerId: selectedCustomerId,
-  includeOlderCycle = false, atlasApproval = false } = {}) {
+  includeOlderCycle = false, atlasApproval = false, atlasIntake = true } = {}) {
   const target = new URL(databaseUrl);
   assert(process.env.NODE_ENV !== "production" && process.env.DATA_MODE === "synthetic");
   assert(["localhost", "127.0.0.1"].includes(target.hostname));
@@ -106,7 +106,7 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
     if (atlasApproval) await db.accessGrant.create({ data: {
       customerId, subject: "leader-atlas", scopeType: "project", scopeId: projectId, role: "leadership",
     } });
-    if (jiraIssue) {
+    if (jiraIssue && atlasIntake) {
       const { admissionSubject, admitSyntheticSourceInputs, ingestSyntheticJiraIssues } = await import("./golden-source-observations.mjs");
       const retentionAdmin = { customerId, subject: "atlas-demo-retention", roles: ["system_admin"] };
       await db.accessGrant.createMany({ data: [

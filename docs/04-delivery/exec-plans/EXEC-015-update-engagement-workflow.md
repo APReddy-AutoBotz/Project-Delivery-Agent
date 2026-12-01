@@ -83,6 +83,18 @@ Prefer existing Graphile Worker and platform dependencies. Any SMTP library or n
 
 Pure schedule tests cover recipient-zone preference, project/customer fallbacks, recipient-zone changes, quiet boundaries, weekends, DST gaps/overlaps, invalid IANA zones and reason records. Repository tests cover scope, policy changes, recipient revocation, atomic delegate cancel-and-replan, stage uniqueness, atomic claims, pre-handoff reclaim versus post-handoff UNKNOWN, source-driven freshness satisfaction, stale preview suppression, satisfaction races and partial responses. API/Playwright tests cover owner/PM/lead access, wrong user, expired/revoked locator, CSRF, no disclosure, capture/shadow and denial after role changes. Recovery tests crash before/after domain-plus-outbox commit, claim and adapter call, and restart Graphile Worker; unknown delivery stays quarantined. Run required lint, typecheck, unit/integration, build, documentation, browser, migration, upgrade and restore gates on the exact candidate.
 
+The `FAIL-012` engagement case runs the existing dispatch task in separate Graphile Worker
+processes against isolated PostgreSQL and the signed loopback API route. The first process
+dies before the API dispatches the pending request. The second processes that request and
+dies before it receives the API acknowledgement. The next wake job runs while both abandoned
+queue jobs are still locked. It leaves the obligation, outbox, attempt history and captured
+request or weekend deferral intact. The fixture advances only the per-project wake throttle
+before that last tick. Existing transaction fault cases cover the stage/outbox and claim
+rollback boundaries. The `FAIL-013` Atlas case kills the API process after it commits the
+PM's decision and before the client receives its response. A separately started API process
+recovers that exact approval. Two execution requests return the same simulated receipt,
+backed by one attempt and one recorded effect. Live delivery verification remains open.
+
 ## Rollback and recovery
 
 Keep migrations forward-only and old records readable. A rollback of application code leaves new tables intact and turns outbound dispatch off. Never drop attempt history or replay UNKNOWN attempts. An encrypted restore is quarantined, reconciles provider outcomes and owner/policy state, then explicitly resumes dispatch. A defective schedule or authorization path requires an outbound stop and forward fix.
