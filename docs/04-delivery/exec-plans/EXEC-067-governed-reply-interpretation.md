@@ -104,3 +104,12 @@ Select Off to disable interpretation or remove the optional overlay and
 restart the API. Removing a selected profile disables its use. The customer
 decides which private endpoint may receive the configured values and manages
 its credentials and provider agreement.
+
+The bundled database acceptance run uses the shipped provider overlay and
+checks that the API alone receives the read-only mount. In the existing OIDC
+operator session, select each of two configured HTTPS fixture profiles and
+verify that only the selected endpoint receives the fixed synthetic probe.
+Selecting Off again must send no request. The recorded evidence contains the
+profile identifiers and result. The external database profile continues to
+exercise deployment without the overlay. Customer endpoint interoperability
+and provider agreement evidence still require a customer.

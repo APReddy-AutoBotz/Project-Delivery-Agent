@@ -123,6 +123,7 @@ import { engagementStorageTables, verifyEngagementStoragePrivileges,
 const env = process.env;
 import { updateCaptureTables, verifyUpdateCapturePrivileges, assertUpdateCaptureRestoreProjection } from "./update-capture-storage.mjs";
 import { seedReassessmentRecovery, verifyRestoredReassessments } from "./ingestion-reassessment.mjs";
+import { checkCustomerReplyProviders } from "./customer-reply-provider.mjs";
 const projectUpdateTables = [
   "IngestionProjectReassessment",
   "ProjectUpdatePolicy",
@@ -421,6 +422,12 @@ async function browserCheck(afterUpgrade) {
     await operator.page
       .getByRole("button", { name: /Platform & access/ })
       .click();
+    if (profile === "bundled" && !afterUpgrade) {
+      const checkedProviders = await checkCustomerReplyProviders(operator.page, base);
+      save("reply-provider-selection", {
+        profile, runId: env.PDAA_ACCEPTANCE_RUN_ID, checkedProviders, off: true,
+      });
+    }
     await operator.page.getByLabel("Account subject").fill("pm-atlas");
     await operator.page
       .getByLabel("Role", { exact: true })

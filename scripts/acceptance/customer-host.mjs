@@ -61,6 +61,9 @@ export async function customerProfiles({
         OIDC_GROUP_ROLE_MAP:
           '{"project-managers":["project_manager"],"operators":["system_admin"],"pmo-admins":["pmo_admin"]}',
       };
+      if (profile === "bundled")
+        settings.PDAA_REPLY_PROVIDER_DIR =
+          join(fixture, "reply-providers").replaceAll("\\", "/");
       for (const target of ["api", "worker", "web", "operations"])
         settings[`PDAA_${target.toUpperCase()}_IMAGE`] = record.images[target];
       const envFile = join(evidence, "customer.env");
@@ -88,7 +91,8 @@ export async function customerProfiles({
         "deploy/customer/compose.yaml",
       ];
       if (profile === "bundled")
-        base.push("-f", "deploy/customer/bundled-database.yaml");
+        base.push("-f", "deploy/customer/bundled-database.yaml",
+          "-f", "deploy/customer/reply-provider.yaml");
       const compose = (...args) => [
         ...base,
         "-f",
@@ -102,11 +106,12 @@ export async function customerProfiles({
       ];
       const run = (args, step, mode = "log") =>
         docker(args, `customer-${profile}-${step}`, mode);
-      const service = (serviceName, command = [], patch = {}) =>
+      const service = (serviceName, command = [], patch = {}, runOptions = []) =>
         compose(
           "run",
           "--rm",
           "--no-deps",
+          ...runOptions,
           ...Object.entries(patch).flatMap(([key, value]) => [
             "-e",
             `${key}=${value}`,
@@ -115,8 +120,10 @@ export async function customerProfiles({
           ...command,
         );
       const check = (phase) => {
+        const runOptions = profile === "bundled" && phase === "before-upgrade"
+          ? ["--use-aliases"] : [];
         run(
-          service("verify", ["node", "scripts/acceptance/customer.mjs", phase]),
+          service("verify", ["node", "scripts/acceptance/customer.mjs", phase], {}, runOptions),
           phase,
           "inherit",
         );
@@ -158,6 +165,7 @@ export async function customerProfiles({
             "none",
             "-e",
             "PDAA_ACCEPTANCE=isolated",
+            ...(profile === "bundled" ? ["-e", "PDAA_ACCEPTANCE_REPLY_PROVIDERS=1"] : []),
             "--mount",
             `type=bind,src=${fixture},dst=/fixture`,
             record.images.acceptance,
@@ -270,6 +278,10 @@ export async function customerProfiles({
           const actual = container(target);
           assert.equal(actual.Image, record.images[target]);
           assert.equal(actual.HostConfig.RestartPolicy.Name, "unless-stopped");
+          assert.equal(
+            actual.Mounts.find((mount) => mount.Destination === "/run/pdaa/reply-providers")?.RW,
+            profile === "bundled" && target === "api" ? false : undefined,
+          );
           productIds[target] = actual.Id;
         }
         const acceptedDatabase = container(dbHost);
@@ -281,6 +293,13 @@ export async function customerProfiles({
         );
         check("installed");
         check("before-upgrade");
+        const replyProvider = profile === "bundled"
+          ? JSON.parse(readFileSync(join(evidence, "reply-provider-selection.json"), "utf8"))
+          : undefined;
+        if (replyProvider)
+          assert.deepEqual(replyProvider, {
+            profile, runId: project, checkedProviders: ["fixture-a", "fixture-b"], off: true,
+          });
         const identityConfiguration =
           profile === "bundled"
             ? await checkIdentityConfiguration({
@@ -514,6 +533,7 @@ export async function customerProfiles({
           csvImport,
           csvComparison,
           ...(identityConfiguration ? { identityConfiguration } : {}),
+          ...(replyProvider ? { replyProvider } : {}),
           disclosure: {
             runtime: runtimeDisclosure,
             browser: browserDisclosure,
