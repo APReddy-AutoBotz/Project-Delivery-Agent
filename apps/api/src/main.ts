@@ -10,6 +10,7 @@ import {
   DatabaseIngestionRepository,
   DatabaseHealthAssessmentRepository,
   DatabaseProjectUpdateRepository,
+  DatabaseReplyProviderSelection,
   DatabasePmActionQueueRepository,
   DatabaseBlockerAgeAdviceRepository,
   DatabaseMilestoneConflictObservationRepository,
@@ -23,6 +24,7 @@ import {
   CredentialKeyRingVault,
   CredentialVault,
   loadCapturedReplyInterpreter,
+  loadReplyProviderCatalog,
   loadLeadershipDraft,
   outboundShadowed,
 } from "@pdaa/platform";
@@ -47,7 +49,14 @@ try {
     xlsxDecoder,
   );
   const healthAssessment = new DatabaseHealthAssessmentRepository(db);
-  const replyInterpreter = loadCapturedReplyInterpreter(process.env.PDAA_REPLY_INTERPRETATION_FILE, config);
+  const providerFile = process.env.PDAA_REPLY_INTERPRETATION_FILE;
+  const catalogFile = process.env.PDAA_REPLY_PROVIDER_CATALOG_FILE;
+  if (providerFile && catalogFile) throw new Error("REPLY_PROVIDER_CONFIGURATION");
+  const replyInterpreter = loadCapturedReplyInterpreter(providerFile, config);
+  const approvedProviders = loadReplyProviderCatalog(catalogFile, config);
+  const providerSelection = approvedProviders
+    ? new DatabaseReplyProviderSelection(db, config.CUSTOMER_ID, approvedProviders)
+    : null;
   const projectUpdates = new DatabaseProjectUpdateRepository(
     db,
     config.projectUpdateServiceSubject,
@@ -60,7 +69,7 @@ try {
     }),
     config.AUTH_MODE === "development" && config.DATA_MODE === "synthetic" &&
       config.NODE_ENV !== "production" && config.DEPLOYMENT_MODE === "local",
-    replyInterpreter,
+    providerSelection ? async (customerId) => (await providerSelection.resolve(customerId))?.interpreter : replyInterpreter,
     ingestion,
     config.projectReportSchedule,
   );
@@ -91,6 +100,7 @@ try {
     xlsxImportMode === "enabled" ? ingestion : null,
     loadLeadershipDraft(process.env.PDAA_LEADERSHIP_DRAFT_FILE, config) ?? null,
     replyInterpreter ?? null,
+    providerSelection,
   );
   app.enableShutdownHooks();
   await app.listen(config.API_PORT, config.API_HOST);

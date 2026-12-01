@@ -7,6 +7,9 @@ import type {
 import { z } from "zod";
 import { xlsxContractPath } from "./xlsx-ingestion-routes.js";
 import {
+  replyProviderSelectionCommandSchema,
+  replyProviderSelectionSchema,
+  replyProviderSelectionViewSchema,
   roleSchema,
   canonicalSetupSchema,
   canonicalProgrammeSchema,
@@ -169,7 +172,9 @@ const project = z.strictObject({
   reportedStatus: z.string(),
 });
 const modes = z.enum(["oidc", "development"]);
-export const replyProviderCheckRequest = z.strictObject({});
+export const replyProviderCheckRequest = z.strictObject({
+  expectedRevision: replyProviderSelectionSchema.shape.revision.optional(),
+});
 const dataModes = z.enum(["synthetic", "customer"]);
 // OpenAPI describes the same bounded wire shapes as the runtime domain
 // schemas. The domain's pre-parse array guards use z.custom so oversized input
@@ -897,13 +902,20 @@ export const contracts: Record<string, RouteContract> = {
       shadowMode: z.boolean(),
       identityMode: modes,
       dataMode: dataModes,
+      replyProvider: replyProviderSelectionViewSchema.optional(),
     }),
+  },
+  "post /api/platform/reply-provider/selection": {
+    status: 200,
+    request: replyProviderSelectionCommandSchema,
+    response: replyProviderSelectionViewSchema,
+    errors: [400, 404, 409, 503],
   },
   "post /api/platform/reply-provider/check": {
     status: 200,
     request: replyProviderCheckRequest,
     response: z.strictObject({ state: z.enum(["AVAILABLE", "UNAVAILABLE", "NOT_CONFIGURED"]) }),
-    errors: [400],
+    errors: [400, 409],
   },
   "get /api/audit": {
     status: 200,

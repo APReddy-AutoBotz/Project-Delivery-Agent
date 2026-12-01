@@ -3,7 +3,7 @@ import { afterAll, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import {
   createDatabase, DatabaseCanonicalProjectRepository, DatabaseProjectUpdateRepository,
-  DatabaseProjectFactRepository, DatabaseAuthorityRepository,
+  DatabaseProjectFactRepository, DatabaseAuthorityRepository, DatabaseReplyProviderSelection,
 } from "../packages/data/dist/index.js";
 import type { Actor } from "../packages/domain/src/index.js";
 import { canonicalFixture } from "../scripts/acceptance/canonical-projects.mjs";
@@ -43,6 +43,8 @@ const apiDatabase = {
       await tx.$executeRawUnsafe("SET LOCAL ROLE pdaa_api");
       return operation(tx);
     }, options as never),
+  $queryRaw: (...args: Parameters<typeof db.$queryRaw>) => apiDatabase.$transaction(
+    (tx) => (tx as typeof db).$queryRaw(...args), undefined),
 };
 async function fixture(options: { service?: string; recentProject?: boolean } = {}) {
   const now = (await db.$queryRawUnsafe<{ now: Date }[]>(
@@ -238,7 +240,7 @@ it.each(["service-readable", "reviewer-private"] as const)("AC-EVD-006 / AC-UPD-
 });
 
 it.skipIf([0, 6].includes(new Date().getUTCDay()))(
-  "AC-EVD-006 / AC-AI-002 / INT-UPD-006: confirms scoped reply facts and suppresses reminders atomically", async () => {
+  "AC-EVD-006 / AC-AI-002 / INT-UPD-006 / INT-ADM-004: interprets with the saved provider and confirms scoped reply facts atomically", async () => {
   const f = await captureFixture();
   const { projectId } = f, customerId = f.admin.customerId;
   const prior = new Date(f.now.getTime() - 7200000);
@@ -268,11 +270,30 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   const forecast = { factType: "project.forecast", expectedRevision: 1, value: "2026-12-08" };
   const proposed = [{ factType: status.factType, value: status.value }, { factType: forecast.factType, value: forecast.value }];
   const interpret = vi.fn(async () => ({ suggestions: proposed }));
+  const approved = new Map([["fixture-a", {
+    metadata: { provider: "FIXTURE", model: "fixture-model", promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1" } as const,
+    interpret,
+  }]]);
+  const provider = new DatabaseReplyProviderSelection(apiDatabase as never, customerId, approved);
+  const operator: Actor = { ...f.admin, roles: ["system_admin"] };
+  const initial = await provider.read();
+  expect(initial.providerId).toBeNull();
+  const selection = { providerId: "fixture-a", expectedRevision: initial.revision };
+  expect(await provider.choose(f.admin, selection, randomUUID())).toEqual({ state: "DENIED" });
+  const selectionId = randomUUID();
+  expect(await provider.choose(operator, selection, selectionId)).toMatchObject({ state: "SELECTED" });
+  expect(await provider.choose(operator, { ...selection, providerId: null }, randomUUID())).toEqual({ state: "STALE" });
+  const reloadedProvider = new DatabaseReplyProviderSelection(apiDatabase as never, customerId, approved);
+  expect(await reloadedProvider.read()).toEqual({
+    providerId: "fixture-a", revision: initial.revision + 1, approvedProviderIds: ["fixture-a"],
+  });
+  expect(await db.auditEvent.findFirst({ where: { customerId, correlationId: selectionId } })).toMatchObject({
+    actor: operator.subject, event: "ai.reply_provider.selected",
+    detail: { providerId: "fixture-a", revision: initial.revision + 1 },
+  });
   const reader = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
-    () => ({ globalShadowMode: "false", configuration: f.configuration }), false, {
-      metadata: { provider: "FIXTURE", model: "fixture-model", promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1" },
-      interpret,
-    });
+    () => ({ globalShadowMode: "false", configuration: f.configuration }), false,
+    async (id) => (await reloadedProvider.resolve(id))?.interpreter);
   const command = { requestId, responseId };
   await expect(reader.interpretCapturedReply(f.owner, projectId, command, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
   expect(interpret).not.toHaveBeenCalled();
@@ -315,6 +336,10 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   try {
     await expect(reader.interpretCapturedReply(f.admin, projectId, command, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
   } finally { await db.accessGrant.create({ data: grant }); }
+  expect(await provider.choose(operator, { providerId: null, expectedRevision: initial.revision + 1 }, randomUUID()))
+    .toMatchObject({ state: "SELECTED" });
+  await expect(reader.interpretCapturedReply(f.admin, projectId, command, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
+  expect((await reader.captureHistory(f.admin, projectId)).entries[0]?.interpretationAvailable).toBeUndefined();
   expect(await db.projectFactVersion.count({ where: scope })).toBe(2);
   const confirm = (facts: unknown[]) => f.capture.confirmCapturedFacts(f.admin, projectId, { requestId, responseId, facts }, randomUUID());
   await expect(confirm([status, { ...forecast, value: "2026-02-30" }])).rejects.toMatchObject({ code: "INVALID_REQUEST" });

@@ -437,7 +437,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       globalShadowMode: string; configuration: unknown; notificationShadowed?: boolean; commentShadowed?: boolean;
     },
     private readonly atlasDemoEnabled = false,
-    private readonly replyInterpreter?: CapturedReplyInterpreter,
+    private readonly replyInterpreter?: CapturedReplyInterpreter |
+      ((customerId: string) => Promise<CapturedReplyInterpreter | undefined>),
     private readonly reviewedCsv?: Pick<DatabaseIngestionRepository, "readReviewedCsvRow">,
     private readonly reportSchedule: ProjectReportSchedule | null = null,
   ) {
@@ -446,6 +447,11 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     this.serviceSubject = configuredServiceSubject
       ? canonicalSubjectSchema.parse(configuredServiceSubject)
       : null;
+  }
+
+  private resolveReplyInterpreter(customerId: string) {
+    const interpreter = this.replyInterpreter;
+    return typeof interpreter === "function" ? interpreter(customerId).catch(() => undefined) : interpreter;
   }
 
   private async transaction<T>(operation: (tx: Tx) => Promise<T>, isolationLevel: "RepeatableRead" | "ReadCommitted" = "RepeatableRead"): Promise<T> {
@@ -2234,13 +2240,13 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
 
   async interpretCapturedReply(actorValue: Actor, projectValue: string, requestValue: unknown,
     correlationValue: string): Promise<CapturedReplyInterpretation> {
-    const interpreter = this.replyInterpreter;
-    if (!interpreter) throw new ProjectUpdateError("DENIED");
     const current = parseActor(actorValue);
     const projectId = parseProjectId(projectValue);
     const correlationId = parseCorrelation(correlationValue);
     const parsed = capturedReplyInterpretationRequestSchema.safeParse(requestValue);
     if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
+    const interpreter = await this.resolveReplyInterpreter(current.customerId);
+    if (!interpreter) throw new ProjectUpdateError("DENIED");
     const { requestId, responseId } = parsed.data;
     const readReply = (tx: Tx) => this.replyInterpretationInput(tx, current, projectId, requestId, responseId);
     const metadata = capturedReplyInterpreterMetadataSchema.parse(interpreter.metadata);
@@ -4061,6 +4067,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const projectId = parseProjectId(projectValue);
     if (cursorValue && !projectUpdateInvitationLocatorSchema.safeParse(cursorValue).success)
       throw new ProjectUpdateError("INVALID_REQUEST");
+    const interpretationAvailable = Boolean(await this.resolveReplyInterpreter(current.customerId));
     return this.transaction(async (tx) => {
       const projects = await tx.$queryRawUnsafe<{ id: string }[]>(
         'SELECT id FROM public."Project" WHERE "customerId"=$1::uuid AND id=$2::uuid FOR UPDATE',
@@ -4152,7 +4159,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           body: disclose ? row.body : null,
           recipientPath: disclose && namedRecipient && status === "ACTIVE" ? "/update-requests/" + row.locator : null,
           responses, statusReview, forecastReview,
-          ...(this.replyInterpreter && (statusReview?.state === "PENDING" || forecastReview?.state === "PENDING") &&
+          ...(interpretationAvailable && (statusReview?.state === "PENDING" || forecastReview?.state === "PENDING") &&
             { interpretationAvailable: true as const }),
         });
       }

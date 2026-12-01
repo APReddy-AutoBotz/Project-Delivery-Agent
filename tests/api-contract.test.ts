@@ -36,6 +36,7 @@ import type {
   Project,
   ProjectRepository,
   ProjectUpdateRepository,
+  ReplyProviderSelectionCommand,
 } from "../packages/domain/src/index.js";
 import {
   compileContract,
@@ -639,6 +640,27 @@ const replyProvider = {
     suggestions: [{ factType: "project.status", value: "Synthetic integration checks are on track." }],
   })),
 };
+const secondReplyProvider = {
+  ...replyProvider,
+  interpret: vi.fn(async (): Promise<unknown> => ({ suggestions: [] })),
+};
+const approvedProviderIds = ["fixture-a", "fixture-b"];
+let selectedReplyProvider = { providerId: "fixture-a" as string | null, revision: 1 };
+const replyProviderSelection = {
+  read: async () => ({ approvedProviderIds, ...selectedReplyProvider }),
+  resolve: async () => ({
+    revision: selectedReplyProvider.revision,
+    interpreter: selectedReplyProvider.providerId === null ? undefined :
+      selectedReplyProvider.providerId === "fixture-a" ? replyProvider : secondReplyProvider,
+  }),
+  async choose(_actor: unknown, { providerId, expectedRevision }: ReplyProviderSelectionCommand) {
+    if (providerId !== null && !approvedProviderIds.includes(providerId)) return { state: "UNAPPROVED" } as const;
+    if (expectedRevision !== selectedReplyProvider.revision) return { state: "STALE" } as const;
+    if (providerId !== selectedReplyProvider.providerId)
+      selectedReplyProvider = { providerId, revision: expectedRevision + 1 };
+    return { state: "SELECTED", selection: await this.read() } as const;
+  },
+};
 
 beforeAll(async () => {
   ({ app, spec } = await createApp(
@@ -678,7 +700,8 @@ beforeAll(async () => {
       asOf: "2026-10-21T11:00:00.000Z", ruleRevision: "milestone-required-state/v1" as const, outcome: "NOT_DETECTED" as const }, requestStatus: null })) },
     xlsxRepository,
     leadershipDraft,
-    replyProvider,
+    null,
+    replyProviderSelection,
   ));
   check = compileContract(spec);
   await app.listen(0, "127.0.0.1");
@@ -907,21 +930,45 @@ it("fails access operation history closed on invalid data and repository errors"
   const legacy = await request("/api/audit", 503, operator);
   expect(JSON.stringify(legacy)).not.toContain("health.assessed");
 });
-it("SEC-ADM-004: an administrator checks only the configured provider with a fixed sample", async () => {
+it("SEC-ADM-004: administrators check fixed samples and only system administrators can change the approved selection", async () => {
   const path = "/api/platform/reply-provider/check";
+  const selection = "/api/platform/reply-provider/selection";
+  const choose = { providerId: "fixture-b", expectedRevision: 1 };
+  const revisionOne = { expectedRevision: 1 };
   replyProvider.interpret.mockClear();
   await request(path, 401, undefined, "POST", {});
   await request(path, 403, manager, "POST", {});
   await request(path, 400, operator, "POST", { endpoint: "https://private.example.test/alternate" });
+  await request(path, 400, operator, "POST", {});
   expect(replyProvider.interpret).not.toHaveBeenCalled();
-  expect(await request(path, 200, operator, "POST", {})).toEqual({ state: "AVAILABLE" });
+  expect(await request(path, 200, operator, "POST", revisionOne)).toEqual({ state: "AVAILABLE" });
   expect(replyProvider.interpret).toHaveBeenCalledWith("Status: Synthetic integration checks are on track.", ["project.status"]);
   replyProvider.interpret.mockResolvedValueOnce({
     suggestions: [{ factType: "project.status", value: "Unsupported provider text" }],
   });
-  expect(await request(path, 200, operator, "POST", {})).toEqual({ state: "UNAVAILABLE" });
+  expect(await request(path, 200, operator, "POST", revisionOne)).toEqual({ state: "UNAVAILABLE" });
   replyProvider.interpret.mockRejectedValueOnce(new Error("Private provider diagnostic and credential"));
-  expect(await request(path, 200, operator, "POST", {})).toEqual({ state: "UNAVAILABLE" });
+  expect(await request(path, 200, pmoPortfolio, "POST", {})).toEqual({ state: "UNAVAILABLE" });
+  expect(await request("/api/platform", 200, pmoPortfolio)).not.toHaveProperty("replyProvider");
+  expect(await request("/api/platform", 200, operator)).toHaveProperty("replyProvider", {
+    approvedProviderIds, providerId: "fixture-a", revision: 1,
+  });
+  await request(selection, 403, pmoPortfolio, "POST", choose);
+  await request(selection, 400, operator, "POST", { ...choose, providerId: "unapproved" });
+  await request(selection, 400, operator, "POST", { ...choose, endpoint: "https://private.example.test/alternate" });
+  try {
+    expect(await request(selection, 200, operator, "POST", choose)).toEqual({
+      approvedProviderIds, providerId: "fixture-b", revision: 2,
+    });
+    await request(selection, 409, operator, "POST", choose);
+    secondReplyProvider.interpret.mockClear();
+    await request(path, 409, operator, "POST", revisionOne);
+    expect(secondReplyProvider.interpret).not.toHaveBeenCalled();
+    expect(await request(path, 200, operator, "POST", { expectedRevision: 2 })).toEqual({ state: "UNAVAILABLE" });
+    expect(secondReplyProvider.interpret).toHaveBeenCalledWith("Status: Synthetic integration checks are on track.", ["project.status"]);
+    await request(selection, 200, operator, "POST", { providerId: null, expectedRevision: 2 });
+    expect(await request(path, 200, operator, "POST", { expectedRevision: 3 })).toEqual({ state: "NOT_CONFIGURED" });
+  } finally { selectedReplyProvider = { providerId: "fixture-a", revision: 1 }; }
 
   const unconfigured = await createApp(config, repository);
   await unconfigured.app.listen(0, "127.0.0.1");
@@ -935,7 +982,9 @@ it("SEC-ADM-004: an administrator checks only the configured provider with a fix
 });
 
 it("CI-FND-001: every actual serialized success matches its published schema and status", async () => {
-  expect(await request("/api/platform/reply-provider/check", 200, operator, "POST", {}))
+  await request("/api/platform/reply-provider/selection", 200, operator, "POST",
+    { providerId: "fixture-a", expectedRevision: 1 });
+  expect(await request("/api/platform/reply-provider/check", 200, operator, "POST", { expectedRevision: 1 }))
     .toEqual({ state: "AVAILABLE" });
   await request(`/api/project-update-invitations/${project.id}`, 200, manager);
   await request(`/api/project-update-invitations/${project.id}/atlas-confirmation`, 200, manager, "POST",
@@ -1273,7 +1322,7 @@ it("CI-FND-001: every actual serialized success matches its published schema and
       .map((method) => method + " " + path),
   );
   expect([...covered].sort()).toEqual(declared.sort());
-  expect(covered.size).toBe(110);
+  expect(covered.size).toBe(111);
   assertContractSnapshot(
     spec,
     JSON.parse(
@@ -1798,9 +1847,15 @@ it("SEC-SECRET-001: real HTTP headers, configuration and both output streams exc
       "database",
       "heartbeat",
       "identityMode",
+      "replyProvider",
       "shadowMode",
       "worker",
     ]);
+    expect(platform.replyProvider).toEqual({
+      approvedProviderIds: ["fixture-a", "fixture-b"],
+      providerId: "fixture-a",
+      revision: 1,
+    });
     await observe("/api/me", 401, canary);
     await observe("/api/platform", 403, manager);
     await observe("/api/projects/" + canary, 404, manager);

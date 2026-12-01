@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { extractExplicitCapturedFacts, type CapturedReplyInterpreter } from "@pdaa/domain";
+import { extractExplicitCapturedFacts, replyProviderIdSchema, type CapturedReplyInterpreter } from "@pdaa/domain";
 import { readSecretFile, type Config } from "./config.js";
 
 const providerConfig = z.strictObject({
@@ -112,6 +112,34 @@ export function loadCapturedReplyInterpreter(
       return reply ? client.complete(prompt, { allowedFactTypes: allowed, reply }) : { suggestions: [] };
     },
   };
+}
+
+export function loadReplyProviderCatalog(
+  path: string | undefined,
+  config: Pick<Config, "DATA_MODE" | "DEPLOYMENT_MODE" | "NODE_ENV">,
+): ReadonlyMap<string, CapturedReplyInterpreter> | undefined {
+  if (!path) return undefined;
+  const catalog = z.strictObject({
+    profiles: z.array(z.strictObject({
+      id: replyProviderIdSchema,
+      file: z.string().min(1).max(2048),
+    })).min(1).max(8),
+  });
+  try {
+    const contents = readFileSync(path);
+    if (contents.length > 8192) throw new Error();
+    const { profiles } = catalog.parse(JSON.parse(contents.toString("utf8")));
+    const approved = new Map<string, CapturedReplyInterpreter>();
+    for (const { id, file } of profiles) {
+      if (approved.has(id)) throw new Error();
+      const interpreter = loadCapturedReplyInterpreter(file, config);
+      if (!interpreter) throw new Error();
+      approved.set(id, interpreter);
+    }
+    return approved;
+  } catch {
+    throw new Error("Reply provider catalog unavailable");
+  }
 }
 
 export function loadLeadershipDraft(

@@ -7,6 +7,8 @@ for (const nextActor of ["actor-a", "actor-b"] as const) {
     if (upstream.protocol !== "http:" || !["localhost", "127.0.0.1"].includes(upstream.hostname)) throw new Error("Local upstream required");
     const customerId = "10000000-0000-4000-8000-000000000001", scopeId = "30000000-0000-4000-8000-000000000001";
     let phase = 0, identity: ServerResponse | undefined, writes = 0, providerChecks = 0;
+    let providerId: string | null = null, providerRevision = 0;
+    const platformProvider = () => ({ approvedProviderIds: ["private-a", "private-b"], providerId, revision: providerRevision });
     const commands: Array<{ method: string | undefined; bearer: string | undefined; body: unknown }> = [];
     const reads: Array<{ path: string; identityFinished: string | undefined }> = [];
     const server = createServer((req, res) => {
@@ -21,10 +23,31 @@ for (const nextActor of ["actor-a", "actor-b"] as const) {
       if (path === "/api/projects") return json(200, []);
       if (path === "/api/project-setup") return json(200, { truncated: false, portfolios: [] });
       if (path === "/api/platform") { reads.push({ path, identityFinished: req.headers["x-test-identity-finished"] as string | undefined });
-        return json(200, { database: phase < 2 ? "actor-a database" : `${nextActor} database`, worker: "running", heartbeat: null, shadowMode: true, identityMode: "development", dataMode: "synthetic" }); }
+        return json(200, { database: phase < 2 ? "actor-a database" : `${nextActor} database`, worker: "running", heartbeat: null, shadowMode: true, identityMode: "development", dataMode: "synthetic", replyProvider: platformProvider() }); }
+      if (path === "/api/platform/reply-provider/selection") {
+        if (req.method !== "POST" || req.headers.authorization !== "Bearer platform-synthetic-token") return json(403, {});
+        const chunks: Buffer[] = [];
+        req.on("data", (chunk: Buffer) => chunks.push(chunk));
+        req.on("end", () => {
+          const command = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          if (command.expectedRevision !== providerRevision || command.providerId !== "private-b") return json(409, {});
+          providerId = command.providerId;
+          providerRevision++;
+          json(200, platformProvider());
+        });
+        return;
+      }
       if (path === "/api/platform/reply-provider/check") {
         if (req.method !== "POST" || req.headers.authorization !== "Bearer platform-synthetic-token") return json(403, {});
-        providerChecks++; return json(200, { state: "AVAILABLE" });
+        const chunks: Buffer[] = [];
+        req.on("data", (chunk: Buffer) => chunks.push(chunk));
+        req.on("end", () => {
+          const { expectedRevision } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          if (expectedRevision !== providerRevision) return json(409, {});
+          providerChecks++;
+          json(200, { state: providerId ? "AVAILABLE" : "NOT_CONFIGURED" });
+        });
+        return;
       }
       if (path === "/api/access-operations") { reads.push({ path, identityFinished: req.headers["x-test-identity-finished"] as string | undefined }); return json(200, []); }
       if (path === "/api/access-grants") { writes++; const chunks: Buffer[] = []; req.on("data", (chunk: Buffer) => chunks.push(chunk)); req.on("end", () => {
@@ -65,9 +88,23 @@ for (const nextActor of ["actor-a", "actor-b"] as const) {
       await page.getByRole("button", { name: "Platform operator" }).click();
       await page.getByRole("button", { name: /Platform & access/ }).click();
       await expect(page.getByText("actor-a database")).toBeVisible();
+      await expect(page.getByLabel("Reply provider", { exact: true })).toHaveValue("");
+      await page.getByLabel("Reply provider", { exact: true }).selectOption("private-b");
+      await page.getByRole("button", { name: "Save reply provider" }).click();
+      await expect(page.getByText("Reply provider selection saved.")).toBeVisible();
+      await expect(page.getByLabel("Reply provider", { exact: true })).toHaveValue("private-b");
       await page.getByRole("button", { name: "Check reply provider" }).click();
       await expect(page.getByText("Reply provider is available.")).toBeVisible();
       expect(providerChecks).toBe(1);
+      providerId = "private-a";
+      providerRevision++;
+      await page.getByRole("button", { name: "Check reply provider" }).click();
+      await expect(page.getByLabel("Reply provider", { exact: true })).toHaveValue("private-a");
+      await expect(page.getByText("Reply provider is available.")).not.toBeVisible();
+      expect(providerChecks).toBe(1);
+      await page.getByRole("button", { name: "Check reply provider" }).click();
+      await expect(page.getByText("Reply provider is available.")).toBeVisible();
+      expect(providerChecks).toBe(2);
       await page.getByLabel("Account subject").fill("temporary-subject"); await page.getByLabel("Scope identifier").fill(scopeId);
       await page.getByLabel("Account subject").evaluate((input) => {
         if (!(input instanceof HTMLInputElement) || !input.form) throw new Error("Access form unavailable");

@@ -40,3 +40,25 @@ data. The server sends one fixed synthetic status through the same adapter and
 validates the returned suggestion against that status. The response contains
 only the result. The operational log records the result category and request
 correlation ID. The local synthetic routing restriction still applies.
+
+For AC-ADM-004, an operator can instead set
+`PDAA_REPLY_PROVIDER_CATALOG_FILE` to a JSON file with a `profiles` array
+of up to eight entries such as `{"id":"private-a","file":"/run/config/reply-private-a.json"}`.
+Each file uses the existing private-endpoint format. Use unique lower-case
+profile identifiers suitable for display. Do not set both environment variables.
+
+A System Administrator selects an approved profile or Off in Platform, then
+checks the active provider with the fixed sample. The API exposes only the
+identifiers and the saved selection revision. Selection starts Off, is customer
+scoped, and persists as a revisioned audit event with the actor and request
+correlation. The same selection applies to subsequent capture interpretation
+requests. A concurrent stale save requires reloading the current selection.
+The system administrator's probe carries its displayed revision. The API
+checks that revision before invoking the adapter, and the page reloads the
+selection if it changed.
+An unavailable catalog selection leaves manual review available.
+
+To disable the managed integration, select Off or remove the catalog setting
+and restart the API without a legacy provider file. Removing the active profile
+from the catalog also disables its use. A request that has already resolved its
+approved adapter can finish under the existing reply review controls.
