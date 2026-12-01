@@ -5,8 +5,8 @@ const locator = "20000000-0000-4000-8000-000000000001";
 const customerId = "10000000-0000-4000-8000-000000000001";
 const responseId = "30000000-0000-4000-8000-000000000001";
 const correctedResponseId = "30000000-0000-4000-8000-000000000002";
-async function fixture(page: Page, { expireSoon = false, history = false, responseChoices }:
-  { expireSoon?: boolean; history?: boolean; responseChoices?: string[] } = {}) {
+async function fixture(page: Page, { expireSoon = false, history = false, responseChoices, role = "contributor" }:
+  { expireSoon?: boolean; history?: boolean; responseChoices?: string[]; role?: "contributor" | "team_lead" } = {}) {
   const submissions: ProjectUpdateResponseSubmission[] = [];
   const saved = new Map<string, ProjectUpdateResponseSubmission>();
   let choices = responseChoices;
@@ -22,7 +22,7 @@ async function fixture(page: Page, { expireSoon = false, history = false, respon
     const response = (json: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(json) });
     if (pathname === "/api/auth/config") return response({ mode: "development", dataMode: "synthetic", scope: "openid profile" });
     if (pathname === "/api/auth/development") return response({ token: "synthetic-browser-token" });
-    if (pathname === "/api/me") return response({ customerId, subject: "recipient", roles: ["contributor"] });
+    if (pathname === "/api/me") return response({ customerId, subject: "recipient", roles: [role] });
     if (pathname === "/api/projects") return response([]);
     if (pathname === "/api/project-setup") return response({ truncated: false, portfolios: [] });
     if (pathname === `/api/project-update-invitations/${locator}`) {
@@ -83,7 +83,7 @@ async function fixture(page: Page, { expireSoon = false, history = false, respon
 test("GOLDEN-006: the owner sees the clarification on their invitation and can answer it", async ({ page }) => {
   const updated = "Casey owns the fix and expects it on 6 December 2026. Work remains blocked.";
   const withdrawn = "Status: Work has resumed.";
-  const f = await fixture(page, { responseChoices: [withdrawn, updated] });
+  const f = await fixture(page, { responseChoices: [withdrawn, updated], role: "team_lead" });
   const input = page.getByRole("textbox", { name: "Your update (unconfirmed)" });
   const record = page.getByRole("button", { name: "Record response" });
   await input.fill("It should be fine next week once they sort it.");

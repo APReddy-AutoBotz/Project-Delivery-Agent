@@ -222,7 +222,7 @@ it("SEC-UPD-003: authenticates real invitation GET/POST and withholds unauthoriz
   } finally { await Promise.all([app.close(), other.close()]); }
 }, 60000);
 
-it("SEC-UPD-003: a persisted expired invitation is denied over real HTTP while a current peer succeeds", async () => {
+it("SEC-UPD-003 / AC-UPD-009: expired links are denied and current configured owners can reply", async () => {
   const f = await seedExpiredUpdateInvitation(url), origin = "http://localhost:5173", secret = "synthetic-expiry-secret-".repeat(4);
   const config = loadConfig({ ...process.env, NODE_ENV: "test", DATA_MODE: "synthetic", AUTH_MODE: "development", CUSTOMER_ID: f.customerId,
     APP_ORIGIN: origin, PDAA_DATABASE_URL: url, SESSION_SECRET: secret, ENCRYPTION_KEY: Buffer.alloc(32, 4).toString("base64"), SHADOW_MODE: "false" });
@@ -231,19 +231,22 @@ it("SEC-UPD-003: a persisted expired invitation is denied over real HTTP while a
     expect((await tx.$queryRawUnsafe<{ current_user: string }[]>("SELECT current_user"))[0]!.current_user).toBe("pdaa_api");
     return operation(tx);
   }, options as never) };
+  const choice = "Status: Integration verification is in progress.";
+  const configuration = { ...f.configuration, responseChoices: [choice] };
   const updates = new DatabaseProjectUpdateRepository(roleDb as never, f.service, f.zones,
-    () => ({ globalShadowMode: "false", configuration: f.configuration }));
+    () => ({ globalShadowMode: "false", configuration }));
   const { app } = await createApp(config, new DatabaseProjectRepository(db), undefined, undefined, undefined,
     undefined, undefined, undefined, undefined, undefined, undefined, updates);
   await app.listen(0, "127.0.0.1");
-  const token = await new SignJWT({ roles: f.owner.roles }).setProtectedHeader({ alg: "HS256" }).setSubject(f.owner.subject)
+  const signActor = (actor: Actor) => new SignJWT({ roles: actor.roles }).setProtectedHeader({ alg: "HS256" }).setSubject(actor.subject)
     .setIssuer("pdaa:local").setAudience("pdaa:api").setIssuedAt().setExpirationTime("5m").sign(new TextEncoder().encode(secret));
+  const token = await signActor(f.owner), administrator = await signActor(f.admin);
   const canary = "EXPIRED_RESPONSE_CANARY_" + randomUUID();
-  async function call(locator: string, post: boolean) {
+  async function call(locator: string, post: boolean, bearer = token, payload: unknown = { text: canary, idempotencyKey: randomUUID() }) {
     const response = await fetch(`${await app.getUrl()}/api/project-update-invitations/${locator}${post ? "/responses" : ""}`,
-      { method: post ? "POST" : "GET", headers: { Authorization: `Bearer ${token}`,
+      { method: post ? "POST" : "GET", headers: { Authorization: `Bearer ${bearer}`,
         ...(post ? { "Content-Type": "application/json", Origin: origin } : {}) },
-      ...(post ? { body: JSON.stringify({ text: canary, idempotencyKey: randomUUID() }) } : {}) });
+      ...(post ? { body: JSON.stringify(payload) } : {}) });
     expect(response.headers.get("cache-control")).toBe("no-store");
     return { status: response.status, body: await response.text() };
   }
@@ -287,5 +290,38 @@ it("SEC-UPD-003: a persisted expired invitation is denied over real HTTP while a
       expect(get.body).not.toContain(value); expect(post.body).not.toContain(value);
     }
     expect(await snapshot()).toEqual(baseline);
+    const scope = { customerId: f.customerId, projectId: f.projectId };
+    for (const role of ["project_manager", "team_lead"] as const) {
+      const grant = await fetch(`${await app.getUrl()}/api/access-grants`, {
+        method: "POST", headers: { Authorization: `Bearer ${administrator}`, "Content-Type": "application/json", Origin: origin },
+        body: JSON.stringify({ subject: f.owner.subject, scopeType: "project", scopeId: f.projectId, role }),
+      });
+      expect(grant.status).toBe(204);
+      const current = await signActor({ ...f.owner, roles: [role] });
+      expect(await call(f.live.locator, false)).toEqual(get);
+      const invitation = await call(f.live.locator, false, current);
+      expect(invitation.status).toBe(200);
+      expect(JSON.parse(invitation.body)).toMatchObject({ requestId: f.live.requestId, responseChoices: [choice] });
+      const submission = await call(f.live.locator, true, current, {
+        text: "Synthetic unconfirmed owner response.", idempotencyKey: randomUUID(),
+      });
+      expect(submission.status).toBe(201);
+      const reply = JSON.parse(submission.body);
+      expect(reply).toMatchObject({ requestId: f.live.requestId, state: "UNCONFIRMED" });
+      const corrected = await call(f.live.locator, true, current, {
+        text: choice, responseType: "CONFIGURED_CHOICE", correctsResponseId: reply.responseId, idempotencyKey: randomUUID(),
+      });
+      expect(corrected.status).toBe(201);
+      const correction = JSON.parse(corrected.body);
+      expect(correction).toMatchObject({ requestId: f.live.requestId, state: "UNCONFIRMED" });
+      const history = await call(f.live.locator, false, current);
+      expect(JSON.parse(history.body).responses).toContainEqual(expect.objectContaining({
+        id: correction.responseId, text: choice, correctsResponseId: reply.responseId, state: "UNCONFIRMED",
+      }));
+    }
+    const afterReplies = await snapshot();
+    expect(afterReplies.slice(0, 6)).toEqual(baseline.slice(0, 6));
+    expect(afterReplies.slice(8, 12)).toEqual(baseline.slice(8, 12));
+    expect(await db.projectUpdateResponse.count({ where: { ...scope, requestId: f.live.requestId } })).toBe(4);
   } finally { await app.close(); }
 }, 60000);

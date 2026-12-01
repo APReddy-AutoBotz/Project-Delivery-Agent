@@ -1685,6 +1685,7 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
                   "contributor",
                   "project_manager",
                   "scrum_master",
+                  "team_lead",
                   "portfolio_manager",
                   "leadership",
                   "pmo_admin",

@@ -40,9 +40,18 @@ reply yields a proposed interpretation inside the authorized project. A
 separate human review governs fact confirmation and Jira action.
 [Main database and browser job](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/46072007594/job/140750960137).
 
-STORY-018 still requires AC-UPD-009 coverage for all configured recipients and
-approved email notification. Customer SMTP delivery remains gated by the
-foundation and customer configuration.
+The native secure-invitation case also exercises the configured owner's scoped
+grant as a PM or team lead. Each can submit free text and correct it with an
+allowed choice. An older role claim is denied after the grant changes, and the
+responses stay unconfirmed without changing workflow state or canonical facts.
+The contributor route is covered by the existing invitation HTTP case.
+AC-UPD-009 and STORY-018 still require approved email notification and recovery
+evidence. Customer SMTP delivery depends on foundation and customer configuration.
+
+The team lead role uses the existing identity mapping and scoped access grant.
+The additive grant-constraint migration retains all existing role values. Before
+rolling back application code, remove active team lead mappings and grants
+through the current administrator interface to preserve identity decoding.
 
 ## Versioned report software acceptance
 
