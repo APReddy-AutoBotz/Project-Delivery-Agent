@@ -28,6 +28,7 @@ import {
   atlasDelayAssessmentSchema, atlasDelayCommandSchema, atlasDelayClarificationCommandSchema,
   atlasDelayClarificationSchema, type AtlasApprovalView, type AtlasSchedule,
   isCurrentProjectScheduleQuestion, isProjectSnapshotComparisonQuestion, projectLeadershipAnswerSchema, projectLeadershipQuestionSchema,
+  leadershipDraftAuditInputSchema, leadershipDraftAuditOutcomeSchema, type LeadershipDraftAuditInput, type LeadershipDraftAuditOutcome,
   composeLeadershipDelayClarificationClaim, composeLeadershipUpdateClaim, composeProjectComparisonClaims, composeProjectLeadershipClaims,
   projectDelayClarificationCommandSchema, projectDelayClarificationSchema,
   projectDelayCauseFactType, projectDelayCauseEvidenceSchema, projectDelayCauseCommandSchema,
@@ -94,6 +95,9 @@ type Tx = Prisma.TransactionClient;
 
 const atlasConfirmedEvent = "atlas_demo.reply.confirmed";
 const atlasDecisionReasonEvent = "atlas_demo.approval.reason_recorded";
+const leadershipDraftStartedEvent = "leadership.draft.started";
+const leadershipDraftFinishedEvent = "leadership.draft.finished";
+const storedLeadershipDraftInput = leadershipDraftAuditInputSchema.safeExtend({ projectId: z.uuid() });
 const { decision: atlasDecidedEvent, receipt: atlasCommentEvent, attempt: atlasCommentAttemptEvent,
   shadowed: atlasCommentShadowEvent, unverified: atlasCommentUnverifiedEvent } = atlasCommentAuditEvents;
 const atlasAttemptNotShadowed = Prisma.sql`
@@ -2974,6 +2978,44 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       obligationId: observed?.freshness.openObligation ? observed.obligationId ?? undefined : undefined,
       updatePolicyRevisionId: observed?.policyRevisionId,
     };
+  }
+
+  async startLeadershipDraft(actorValue: Actor, projectValue: string, input: LeadershipDraftAuditInput, correlationValue: string) {
+    const current = parseActor(actorValue);
+    const projectId = parseProjectId(projectValue), correlationId = parseCorrelation(correlationValue);
+    const parsed = leadershipDraftAuditInputSchema.safeParse(input);
+    if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
+    return this.transaction(async (tx) => {
+      await this.authorize(tx, current, projectId, false);
+      const { id } = await this.recordProjectAuditEvent(tx, current, leadershipDraftStartedEvent, correlationId,
+        { projectId, ...parsed.data }, await this.now(tx));
+      return id;
+    }, "ReadCommitted");
+  }
+
+  async finishLeadershipDraft(actorValue: Actor, projectValue: string, runValue: string, result: LeadershipDraftAuditOutcome, correlationValue: string) {
+    const current = parseActor(actorValue);
+    const projectId = parseProjectId(projectValue), correlationId = parseCorrelation(correlationValue);
+    const runId = parseProjectId(runValue);
+    const parsed = leadershipDraftAuditOutcomeSchema.safeParse(result);
+    if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
+    await this.transaction(async (tx) => {
+      // A linked finish can be retained after access changes. The controller
+      // reauthorizes the answer independently before emitting any claim.
+      const started = await tx.auditEvent.findFirst({ where: { id: runId, customerId: current.customerId,
+        actor: current.subject, event: leadershipDraftStartedEvent, correlationId,
+        detail: { path: ["projectId"], equals: projectId } }, select: { detail: true } });
+      if (!started) throw new ProjectUpdateError("DENIED");
+      const { inputs } = storedLeadershipDraftInput.parse(started.detail);
+      if (parsed.data.outcome === "ORDERED") {
+        const slots = new Set(inputs.map(({ slot }) => slot));
+        const order = parsed.data.order;
+        if (order.length !== slots.size || new Set(order).size !== slots.size || !order.every((slot) => slots.has(slot)))
+          throw new ProjectUpdateError("INVALID_REQUEST");
+      }
+      await this.recordProjectAuditEvent(tx, current, leadershipDraftFinishedEvent, correlationId,
+        { projectId, runId, ...parsed.data }, await this.now(tx));
+    }, "ReadCommitted");
   }
 
   async projectLeadershipAnswer(actorValue: Actor, projectValue: string, question: unknown) {

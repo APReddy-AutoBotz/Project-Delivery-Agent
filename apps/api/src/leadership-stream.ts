@@ -1,7 +1,6 @@
 import type { AtlasLeadershipAnswer, ProjectLeadershipAnswer } from "@pdaa/domain";
 import { z } from "zod";
 
-export type LeadershipDraft = (available: readonly string[]) => Promise<unknown>;
 export type LeadershipView = "project" | "atlas";
 export type LeadershipAnswer = ProjectLeadershipAnswer | AtlasLeadershipAnswer;
 

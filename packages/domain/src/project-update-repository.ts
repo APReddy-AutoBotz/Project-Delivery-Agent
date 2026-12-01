@@ -9,7 +9,7 @@ import type { ProjectUpdateCaptureHistory, ProjectUpdateRecipientRequestView, Pr
   CapturedReplyInterpretation, ProjectUpdateClarificationReceipt, ProjectUpdateFactConfirmationReceipt, ProjectUpdateStatusConfirmationReceipt } from "./project-update-capture.js";
 import type { PortfolioUpdateFreshnessPage, ProjectUpdatePolicyView, ProjectUpdatePolicyChange, ProjectUpdateAssessmentView } from "./project-updates.js";
 import type { ProjectUpdateSchedulePreview } from "./project-update-schedule.js";
-import type { ProjectDelayCauseConfirmation, ProjectDelayClarification, ProjectDelayClarificationReview,
+import type { LeadershipDraftAuditInput, LeadershipDraftAuditOutcome, ProjectDelayCauseConfirmation, ProjectDelayClarification, ProjectDelayClarificationReview,
   ProjectLeadershipAnswer } from "./project-leadership-answer.js";
 import type { ProjectManagementDraft, ProjectManagementSnapshot, ProjectReportAuditPage, ProjectReportAuditSearch,
   ProjectReportDecision, ProjectReportVersion } from "./project-management-draft.js";
@@ -44,6 +44,8 @@ export interface ProjectUpdateRepository {
   requestAtlasDelayClarification(actor: Actor, projectId: string, command: unknown, correlationId: string): Promise<AtlasDelayClarification>;
   atlasLeadershipAnswer(actor: Actor, projectId: string, priorSnapshotId?: string): Promise<AtlasLeadershipAnswer>;
   projectLeadershipAnswer(actor: Actor, projectId: string, question: unknown): Promise<ProjectLeadershipAnswer>;
+  startLeadershipDraft(actor: Actor, projectId: string, input: LeadershipDraftAuditInput, correlationId: string): Promise<string>;
+  finishLeadershipDraft(actor: Actor, projectId: string, runId: string, result: LeadershipDraftAuditOutcome, correlationId: string): Promise<void>;
   projectDelayClarification(actor: Actor, projectId: string): Promise<ProjectDelayClarificationReview | null>;
   requestProjectDelayClarification(actor: Actor, projectId: string, command: unknown, correlationId: string): Promise<ProjectDelayClarification>;
   confirmProjectDelayCause(actor: Actor, projectId: string, command: unknown, correlationId: string): Promise<ProjectDelayCauseConfirmation>;
