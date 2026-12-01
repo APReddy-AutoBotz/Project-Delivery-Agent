@@ -1,14 +1,14 @@
 # Implementation Status
 
-Updated: 2026-11-28
+Updated: 2026-12-01
 
 ## Accepted implementation completion
 
 | Release | Accepted merged stories | Total approved stories | Completion |
 | ------- | ----------------------: | ---------------------: | ---------: |
 | R0      |                       3 |                      5 |        60% |
-| R1      |                      17 |                     33 |      51.5% |
-| Total   |                      20 |                     38 |      52.6% |
+| R1      |                      18 |                     33 |      54.5% |
+| Total   |                      21 |                     38 |      55.3% |
 
 These counts reflect the accepted-story registry, including the
 [STORY-030 project and portfolio views record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#project-and-portfolio-views-acceptance),
@@ -18,7 +18,8 @@ the [STORY-033 email digest record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#sele
 the [STORY-025 recommendation record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#pm-queue-ordering-and-recommendation-framework-acceptance),
 the [STORY-026 role-specific action queue record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#role-specific-action-queue-acceptance),
 the [STORY-021 clarification record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#reply-clarification-and-confirmation-acceptance),
-the [STORY-027 leadership scope record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#leadership-project-and-time-scope-acceptance)
+the [STORY-027 leadership scope record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#leadership-project-and-time-scope-acceptance),
+the [STORY-028 leadership claim and citation record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#leadership-claim-and-citation-acceptance)
 and the [STORY-029 delay explanation record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#leadership-delay-explanation-acceptance).
 Several open stories already have working components. Track the first usable
 workflow by its observable steps alongside the accepted-story count.

@@ -659,9 +659,18 @@ stories:
   acceptance_criteria:
   - AC-QA-002
   - AC-QA-009
-  status: planned
+  status: accepted
   release: R1
   github_issue: https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/12
+  pull_requests:
+  - https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/254
+  - https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/277
+  - https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/280
+  - https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/281
+  - https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/282
+  - https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/283
+  implementation_evidence:
+  - docs/05-quality/ATLAS_RELEASE_EVIDENCE.md
 - id: STORY-029
   epic: EPIC-08
   title: Implement delay explanation

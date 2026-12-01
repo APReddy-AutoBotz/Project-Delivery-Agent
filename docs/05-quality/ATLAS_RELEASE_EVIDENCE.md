@@ -293,8 +293,36 @@ Acceptance takes effect after independent review, required checks and merge.
 
 The Atlas Jira blocker and the selected project's PM-confirmed cause are
 rendered from claim records with the authorized fact version, evidence,
-applicable policy and assessment time. Other statements and wording validation
-remain under STORY-028. [Main claim checks](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/46059776087/job/140710976793)
+applicable policy and assessment time. The
+[claim and citation record](#leadership-claim-and-citation-acceptance) covers
+the remaining statements. [Main claim checks](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/46059776087/job/140710976793)
+
+## Leadership claim and citation acceptance
+
+STORY-028 covers the selected-project and Atlas leadership answers. The API
+prepares typed claims from scoped facts, saved assessments and immutable
+receipts. It checks their wording, provenance, freshness, conflict status and
+supporting references at the answer's as-of time. The browser validates the
+same facts and opens each citation from the answer.
+
+| Criterion | Executed evidence |
+| --- | --- |
+| AC-QA-002 | The Atlas and selected-project browser paths exercise grounded schedule, reply, action, obligation and comparison evidence. The answer labels inference and withholds claims when supporting evidence is unavailable. [Main live claims](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/46121421503) · [Main dates and inference](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/46124216739) · [Main comparison citations](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/46127216429/job/140924399457) |
+| AC-QA-002 | The HTTP test sends a valid synthetic draft and rejects extra prose, unknown slots, omitted slots and duplicate slots before the stream begins. Revoking access while drafting returns a denial before any claim event is emitted. [Reviewed candidate code checks](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/46666794713/job/142711210258) |
+| AC-QA-002 | The browser verifies the saved request ID and the matching Atlas PM confirmation ID in the streamed claims. The citation in each answer opens the corresponding record details. [Main browser checks](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/46671961336/job/142752154684) |
+| AC-QA-009 | The answer resolves one authorized project and the current or explicitly selected saved snapshot. Structured scope and dates govern the answer. [Leadership project and time scope evidence](#leadership-project-and-time-scope-acceptance) |
+
+The draft provider can order the server's claim slots. The server renders
+the claim text and validates the complete answer after rechecking access.
+The optional provider remains scoped to local synthetic mode.
+
+The implementation merged as `66a4135d10a644c1638034e9ed3e71ae52914520`.
+The merged tree matches the independently reviewed candidate. Foundation and
+Documentation passed on the actual merge. This software acceptance record
+takes effect after its own independent review, required hosted checks and
+verified merge. [Implementation PR](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/283) ·
+[Main Foundation](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/46671961336) ·
+[Main Documentation](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/46671961918)
 
 ## Leadership delay explanation acceptance
 
