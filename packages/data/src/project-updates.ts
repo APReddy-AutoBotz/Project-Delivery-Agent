@@ -3987,15 +3987,6 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     return false;
   }
 
-  private async suppressAtlasComment(tx: Tx, current: Actor, projectId: string, correlationId: string,
-    approvalId: string, decisionId: string) {
-    if (this.captureReader?.().commentShadowed !== true) return false;
-    await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentShadowEvent, {
-      projectId, approvalId, decisionId, reason: "SHADOW_MODE",
-    });
-    return true;
-  }
-
   async recordAtlasComment(actorValue: Actor, projectValue: string, value: unknown, correlationValue: string): Promise<AtlasCommentReceipt> {
     const current = parseActor(actorValue);
     const projectId = parseProjectId(projectValue);
@@ -4006,7 +3997,14 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       if (view.receipt) return { receipt: view.receipt } as const;
       if (attemptId) return { attemptId, dispatch: false } as const;
       if (!await this.matchAtlasCommentBase(tx, current, projectId, correlationId, view, confirmationId)) return null;
-      if (await this.suppressAtlasComment(tx, current, projectId, correlationId, view.approvalId, decisionId)) return null;
+      // The server loads scoped shadow rules at startup. Apply the rule before claiming
+      // so a blocked comment remains eligible after the configuration changes.
+      if (this.captureReader?.().commentShadowed === true) {
+        await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentShadowEvent, {
+          projectId, approvalId: view.approvalId, decisionId, reason: "SHADOW_MODE",
+        });
+        return null;
+      }
       const id = await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentAttemptEvent, {
         projectId, approvalId: view.approvalId, responseId: view.responseId, decisionId,
         target: view.target, sourceRevision: view.sourceRevision, payloadDigest, marker: atlasActionMarker(view.approvalId),
@@ -4023,7 +4021,6 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         const { view, attemptId, confirmationId, decisionId, payloadDigest } = await this.atlasApprovalForComment(tx, current, projectId, value);
         if (attemptId !== claimed.attemptId) throw new ProjectUpdateError("CONFLICT");
         if (!await this.matchAtlasCommentBase(tx, current, projectId, correlationId, view, confirmationId)) return false;
-        if (await this.suppressAtlasComment(tx, current, projectId, correlationId, view.approvalId, decisionId)) return false;
         await this.engagementAudit(tx, current, projectId, correlationId, atlasFixtureCommentPostedEvent, {
           projectId, approvalId: view.approvalId, responseId: view.responseId, decisionId,
           fixtureRevision: view.sourceRevision + 1, accessStatus: view.accessStatus,

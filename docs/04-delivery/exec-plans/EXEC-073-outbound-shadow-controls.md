@@ -13,10 +13,11 @@ startup alongside the existing customer configuration.
 Apply the same decision to the update stage processor and the Atlas simulated
 comment. Suppressed update stages keep their existing audit and obligation.
 The Atlas proposal and approval remain available under their existing access
-checks. Record a scope-bound suppression audit, and check again before the
-simulated comment is written. A suppressed request does not create a new
-dispatch attempt. A request that already has an attempt can only reconcile its
-existing marker. Jira reads use the existing read-only path.
+checks. Apply the startup configuration and record suppression before claiming
+a dispatch attempt. A blocked comment can be submitted again after the
+operator changes the configuration and restarts the API. A request that
+already has an attempt can only reconcile its existing marker. Jira reads
+use the existing read-only path.
 
 Verify the operator settings and independent controls in the existing
 outbound unit suite. Prove that a due notification is suppressed in the
