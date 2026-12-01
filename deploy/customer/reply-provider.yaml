@@ -1,0 +1,12 @@
+# EXEC-067. Opt in only with a customer-approved provider and routing policy.
+services:
+  api:
+    environment:
+      PDAA_REPLY_PROVIDER_CATALOG_FILE: /run/pdaa/reply-providers/catalog.json
+    volumes:
+      - type: bind
+        source: ${PDAA_REPLY_PROVIDER_DIR:?}
+        target: /run/pdaa/reply-providers
+        read_only: true
+        bind:
+          create_host_path: false

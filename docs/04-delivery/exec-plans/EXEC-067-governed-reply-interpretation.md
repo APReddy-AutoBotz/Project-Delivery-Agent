@@ -62,3 +62,45 @@ To disable the managed integration, select Off or remove the catalog setting
 and restart the API without a legacy provider file. Removing the active profile
 from the catalog also disables its use. A request that has already resolved its
 approved adapter can finish under the existing reply review controls.
+
+## Customer deployment
+
+For FR-ADM-007, FR-ADM-008 and AC-PRV-001, an operator can add the
+`deploy/customer/reply-provider.yaml` overlay to the reference composition.
+Set `PDAA_REPLY_PROVIDER_DIR` to an operator-controlled directory readable by
+the API process. The overlay mounts it read-only into the API at
+`/run/pdaa/reply-providers`. Place `catalog.json` there with the profile
+IDs and file paths described above. Use container paths in the catalog and
+provider files.
+
+A customer profile uses this policy shape.
+
+```json
+{
+  "dataClass": "CONFIDENTIAL",
+  "endpoint": "https://provider.customer.example/v1/chat/completions",
+  "model": "customer-model",
+  "bearerFile": "/run/pdaa/reply-providers/provider-token",
+  "allowForecastDates": true,
+  "allowedStatusValues": ["Integration testing blocked."]
+}
+```
+
+This catalog is available in customer production deployments using OIDC.
+The system administrator selects an approved profile in **Platform** or
+leaves the selection Off. The check sends a fixed synthetic forecast and
+returns the result category. The endpoint and bearer are read from the
+operator's files.
+
+The routing policy sends only an explicit forecast date when enabled and
+only exact status values listed in the profile. Set `allowForecastDates`
+to false or use an empty status list to omit those fields. The request
+carries the permitted values under their fixed labels. The original reply
+stays in capture storage. Returned suggestions must match what the adapter
+sent and still require human confirmation. Reviewers can structure any
+retained reply manually.
+
+Select Off to disable interpretation or remove the optional overlay and
+restart the API. Removing a selected profile disables its use. The customer
+decides which private endpoint may receive the configured values and manages
+its credentials and provider agreement.

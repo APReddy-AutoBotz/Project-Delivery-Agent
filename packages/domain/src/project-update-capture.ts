@@ -356,6 +356,7 @@ export const capturedReplyInterpreterMetadataSchema = z.strictObject({
 export interface CapturedReplyInterpreter {
   readonly metadata: z.infer<typeof capturedReplyInterpreterMetadataSchema>;
   interpret(text: string, allowed: readonly CapturedUpdateFactType[]): Promise<unknown>;
+  check?(): Promise<boolean>;
 }
 
 export const replyProviderIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/u);
