@@ -41,10 +41,11 @@ export class DatabaseReplyProviderSelection {
     return this.view(await this.readSelection(this.db));
   }
 
-  async interpreter(customerId: string): Promise<CapturedReplyInterpreter | undefined> {
+  async resolve(customerId: string) {
     if (customerId.toLowerCase() !== this.customerId) return undefined;
-    const { providerId } = await this.readSelection(this.db);
-    return providerId === null ? undefined : this.approved.get(providerId);
+    const { providerId, revision } = await this.readSelection(this.db);
+    const interpreter = providerId === null ? undefined : this.approved.get(providerId);
+    return { interpreter, revision };
   }
 
   async choose(actor: Actor, command: ReplyProviderSelectionCommand, correlationId: string) {

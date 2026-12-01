@@ -128,7 +128,9 @@ const REPLY_INTERPRETER = "REPLY_INTERPRETER";
 const REPLY_PROVIDER_SELECTION = "REPLY_PROVIDER_SELECTION";
 type ReplyProviderSelection = {
   read(): Promise<ReplyProviderSelectionView>;
-  interpreter(customerId: string): Promise<CapturedReplyInterpreter | undefined>;
+  resolve(customerId: string): Promise<
+    { revision: number; interpreter: CapturedReplyInterpreter | undefined } | undefined
+  >;
   choose(actor: Actor, command: ReplyProviderSelectionCommand, correlationId: string): Promise<
     { state: "SELECTED"; selection: ReplyProviderSelectionView } |
     { state: "DENIED" | "UNAPPROVED" | "STALE" }
@@ -282,17 +284,27 @@ class FoundationController {
   @HttpCode(200)
   async checkReplyProvider(@Req() req: Request, @Body() body: unknown) {
     const actor = await this.admin(req);
-    if (!replyProviderCheckRequest.safeParse(body).success) throw new BadRequestException("Invalid request");
+    const parsed = replyProviderCheckRequest.safeParse(body);
+    if (!parsed.success) throw new BadRequestException("Invalid request");
     if (!this.localSyntheticProvider()) return { state: "NOT_CONFIGURED" } as const;
+    const managed = this.replyProviderSelection;
+    const { expectedRevision } = parsed.data;
+    const requiresRevision = managed !== null && actor.roles.includes("system_admin");
+    if (requiresRevision !== (expectedRevision !== undefined))
+      throw new BadRequestException("Invalid request");
+    const binding = managed ? await managed.resolve(actor.customerId).catch(() => null) : undefined;
+    if (binding !== null && expectedRevision !== undefined && binding?.revision !== expectedRevision)
+      throw new ConflictException("Reply provider selection changed");
+    const interpreter = managed ? binding?.interpreter : this.replyInterpreter;
+    if (binding !== null && !interpreter) return { state: "NOT_CONFIGURED" } as const;
     const sample = "Status: Synthetic integration checks are on track.";
     const allowed = ["project.status"] as const;
     let state: "AVAILABLE" | "UNAVAILABLE" = "UNAVAILABLE";
     try {
-      const interpreter = this.replyProviderSelection
-        ? await this.replyProviderSelection.interpreter(actor.customerId) : this.replyInterpreter;
-      if (!interpreter) return { state: "NOT_CONFIGURED" } as const;
-      const output = await interpreter.interpret(sample, allowed);
-      if (readGroundedReplySuggestions(sample, allowed, output).length === 1) state = "AVAILABLE";
+      if (interpreter) {
+        const output = await interpreter.interpret(sample, allowed);
+        if (readGroundedReplySuggestions(sample, allowed, output).length === 1) state = "AVAILABLE";
+      }
     } catch { /* Provider failures stay inside the configured boundary. */ }
     operationalLog(state === "AVAILABLE" ? "ai.reply_provider_check.available" : "ai.reply_provider_check.unavailable",
       { correlationId: req.correlationId });

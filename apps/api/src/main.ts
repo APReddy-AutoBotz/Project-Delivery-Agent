@@ -69,7 +69,7 @@ try {
     }),
     config.AUTH_MODE === "development" && config.DATA_MODE === "synthetic" &&
       config.NODE_ENV !== "production" && config.DEPLOYMENT_MODE === "local",
-    providerSelection ? (customerId) => providerSelection.interpreter(customerId) : replyInterpreter,
+    providerSelection ? async (customerId) => (await providerSelection.resolve(customerId))?.interpreter : replyInterpreter,
     ingestion,
     config.projectReportSchedule,
   );

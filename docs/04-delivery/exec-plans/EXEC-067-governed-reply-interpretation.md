@@ -53,6 +53,9 @@ identifiers and the saved selection revision. Selection starts Off, is customer
 scoped, and persists as a revisioned audit event with the actor and request
 correlation. The same selection applies to subsequent capture interpretation
 requests. A concurrent stale save requires reloading the current selection.
+The system administrator's probe carries its displayed revision. The API
+checks that revision before invoking the adapter, and the page reloads the
+selection if it changed.
 An unavailable catalog selection leaves manual review available.
 
 To disable the managed integration, select Off or remove the catalog setting

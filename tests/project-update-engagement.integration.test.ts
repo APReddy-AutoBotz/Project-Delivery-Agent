@@ -293,7 +293,7 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   });
   const reader = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
     () => ({ globalShadowMode: "false", configuration: f.configuration }), false,
-    (id) => reloadedProvider.interpreter(id));
+    async (id) => (await reloadedProvider.resolve(id))?.interpreter);
   const command = { requestId, responseId };
   await expect(reader.interpretCapturedReply(f.owner, projectId, command, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
   expect(interpret).not.toHaveBeenCalled();

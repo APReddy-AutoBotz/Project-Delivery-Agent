@@ -8,7 +8,7 @@ import {
   type UseQueryOptions,
 } from "@tanstack/react-query";
 import { UserManager, WebStorageStateStore } from "oidc-client-ts";
-import { replyProviderSelectionViewSchema, type ReplyProviderSelectionCommand, type ReplyProviderSelectionView } from "@pdaa/domain";
+import type { ReplyProviderSelectionCommand, ReplyProviderSelectionView } from "@pdaa/domain";
 import { Button, TextField, SelectField, Message } from "./components.js";
 import {
   CreateProject,
@@ -102,6 +102,15 @@ type Platform = {
   dataMode: string;
   replyProvider?: ReplyProviderSelectionView;
 };
+function decodeReplyProvider(value: unknown): ReplyProviderSelectionView | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { approvedProviderIds, providerId, revision } = value as Partial<ReplyProviderSelectionView>;
+  if (!Array.isArray(approvedProviderIds) || approvedProviderIds.length < 1 || approvedProviderIds.length > 8 ||
+      !approvedProviderIds.every((id) => typeof id === "string") || typeof revision !== "number" ||
+      !Number.isSafeInteger(revision) || revision < 0 ||
+      (providerId !== null && (typeof providerId !== "string" || !approvedProviderIds.includes(providerId)))) return undefined;
+  return { approvedProviderIds, providerId, revision };
+}
 type AccessOperation = { id: string; event: "access.granted" | "access.revoked"; actor: string; occurredAt: string };
 const operationUuid = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/i;
 function decodeAccessOperations(value: unknown): AccessOperation[] {
@@ -1411,13 +1420,17 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
       }
     },
   });
-  const checkProvider = useMutation<"AVAILABLE" | "UNAVAILABLE" | "NOT_CONFIGURED", Error, string>({
-    mutationFn: async () => {
+  const checkProvider = useMutation<"AVAILABLE" | "UNAVAILABLE" | "NOT_CONFIGURED", Error,
+    { scope: string; expectedRevision?: number }>({
+    mutationFn: async ({ expectedRevision }) => {
       const owner = lifecycle.current;
       const current = () => active.current && isCurrentScope() && lifecycle.current === owner;
       const response = await request<{ state?: unknown }>("/platform/reply-provider/check", {
-        method: "POST", body: "{}", redirect: "error",
-      }, 4096, undefined, undefined, current, 200);
+        method: "POST", body: JSON.stringify({ expectedRevision }), redirect: "error",
+      }, 4096, undefined, undefined, current, 200).catch(async (error: unknown) => {
+        if (expectedRevision !== undefined && current()) await client.invalidateQueries({ queryKey: statusKey, exact: true });
+        throw error;
+      });
       if (response?.state !== "AVAILABLE" && response?.state !== "UNAVAILABLE" && response?.state !== "NOT_CONFIGURED")
         throw new Error("Reply provider check unavailable");
       return response.state;
@@ -1437,8 +1450,7 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
           if (denied && live()) { statusDeniedRef.current = true; setStatusDenied(true); client.removeQueries({ queryKey: ["platform-owned", ownerScope] }); }
         }, { current: live, completion }, live, 200));
       if (!value || typeof value.database !== "string" || typeof value.worker !== "string" || typeof value.shadowMode !== "boolean") throw new Error("Platform status is unavailable.");
-      const replyProvider = replyProviderSelectionViewSchema.safeParse(value.replyProvider);
-      return { value: { ...value, replyProvider: replyProvider.data }, issuance: read, lifecycle: owner };
+      return { value: { ...value, replyProvider: decodeReplyProvider(value.replyProvider) }, issuance: read, lifecycle: owner };
     },
     enabled: isCurrentScope() && !statusDenied,
     refetchInterval: 15000,
@@ -1475,7 +1487,7 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
     statusState.status === "success" && statusState.fetchStatus === "idle" && status.data.issuance === statusIssuance.current && status.data.lifecycle === lifecycle.current ? status.data.value : undefined;
   const providerSelection = actor.roles.includes("system_admin") ? currentStatus?.replyProvider : undefined;
   const providerCheckScope = JSON.stringify([admissionScope, providerSelection?.revision]);
-  const providerStatus = isCurrentScope() && checkProvider.variables === providerCheckScope ? checkProvider : null;
+  const providerStatus = isCurrentScope() && checkProvider.variables?.scope === providerCheckScope ? checkProvider : null;
   const currentAudit = isCurrentScope() && !auditDeniedRef.current && audit.data && auditState?.data === audit.data &&
     auditState.status === "success" && auditState.fetchStatus === "idle" && audit.data.issuance === auditIssuance.current && audit.data.lifecycle === lifecycle.current ? audit.data.value : undefined;
   const renderedStatusIssuance = statusIssuance.current, renderedAuditIssuance = auditIssuance.current, renderedLifecycle = lifecycle.current;
@@ -1593,7 +1605,10 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
             </form>
           )}
           <Button type="button" className="secondary" disabled={checkProvider.isPending || saveProvider.isPending}
-            onClick={() => { if (active.current && isCurrentScope()) checkProvider.mutate(providerCheckScope); }}>Check reply provider</Button>
+            onClick={() => {
+              if (active.current && isCurrentScope())
+                checkProvider.mutate({ scope: providerCheckScope, expectedRevision: providerSelection?.revision });
+            }}>Check reply provider</Button>
           {providerStatus?.isPending && <p role="status">Checking reply provider…</p>}
           {providerStatus?.data === "AVAILABLE" && <p role="status">Reply provider is available.</p>}
           {providerStatus?.data === "NOT_CONFIGURED" && <p role="status">No reply provider is configured.</p>}
