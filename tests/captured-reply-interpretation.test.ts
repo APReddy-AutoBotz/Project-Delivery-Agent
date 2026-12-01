@@ -79,3 +79,52 @@ it("binds the compatible provider to the operator-configured synthetic endpoint 
     await rmdir(directory);
   }
 });
+
+it("SEC-PRV-001: customer reply routing sends and accepts only approved fields", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pdaa-customer-reply-"));
+  const bearerFile = join(directory, "bearer"), configFile = join(directory, "provider.json"),
+    catalogFile = join(directory, "catalog.json");
+  const endpoint = "https://private-provider.example.test/v1/chat/completions";
+  const runtime = { DATA_MODE: "customer", DEPLOYMENT_MODE: "customer", NODE_ENV: "production", AUTH_MODE: "oidc" } as const;
+  const status = "Integration testing blocked.";
+  const profile = { endpoint, model: "customer-fixture", bearerFile, allowForecastDates: true, allowedStatusValues: [status] };
+  const complete = (output: unknown) => Response.json({ choices: [{ finish_reason: "stop",
+    message: { content: JSON.stringify(output) } }] });
+  const request = vi.fn<typeof fetch>(async () => complete({ suggestions }));
+  const fields = ["project.status", "project.forecast"] as const;
+  try {
+    await writeFile(bearerFile, "synthetic-customer-bearer\n");
+    await writeFile(catalogFile, JSON.stringify({ profiles: [{ id: "private", file: configFile }] }));
+    await writeFile(configFile, JSON.stringify({ ...profile, dataClass: "RESTRICTED" }));
+    expect(() => loadReplyProviderCatalog(catalogFile, runtime, request)).toThrow("Reply provider catalog unavailable");
+    await writeFile(configFile, JSON.stringify({ ...profile, dataClass: "CONFIDENTIAL" }));
+    expect(() => loadReplyProviderCatalog(catalogFile, { ...runtime, AUTH_MODE: "development" }, request))
+      .toThrow("Reply provider catalog unavailable");
+    expect(request).not.toHaveBeenCalled();
+    const provider = loadReplyProviderCatalog(catalogFile, runtime, request)!.get("private")!;
+    const restricted = "Contact synthetic-canary@example.test.";
+    const retained = `Status: ${restricted}\nForecast: 2026-12-08\nUnrelated internal note`;
+    expect(await provider.interpret(retained, fields)).toEqual({ suggestions });
+    const [target, init] = request.mock.lastCall!;
+    expect(String(target)).toBe(endpoint);
+    const payload = JSON.parse(String(init?.body));
+    expect(JSON.parse(payload.messages[1].content)).toEqual({ allowedFactTypes: ["project.forecast"], reply: "Forecast: 2026-12-08" });
+    expect(JSON.stringify(payload)).not.toContain(restricted);
+    expect(await provider.interpret(`Status: ${restricted}`, fields)).toEqual({ suggestions: [] });
+    expect(request).toHaveBeenCalledTimes(1);
+    request.mockResolvedValueOnce(complete({ suggestions: [{ factType: "project.status", value: restricted }] }));
+    expect(await provider.interpret(retained, fields)).toEqual({ suggestions: [] });
+    await writeFile(configFile, JSON.stringify({ ...profile, dataClass: "CONFIDENTIAL", allowForecastDates: false }));
+    const statusOnly = loadReplyProviderCatalog(catalogFile, runtime, request)!.get("private")!;
+    const approvedStatus = { suggestions: [{ factType: "project.status", value: status }] };
+    request.mockResolvedValueOnce(complete(approvedStatus));
+    expect(await statusOnly.interpret(`Status: ${status}\nForecast: 2026-12-08`, fields)).toEqual(approvedStatus);
+    expect(JSON.parse(JSON.parse(String(request.mock.lastCall![1]?.body)).messages[1].content)).toEqual({
+      allowedFactTypes: ["project.status"], reply: `Status: ${status}`,
+    });
+    expect(await statusOnly.check?.()).toBe(true);
+  } finally {
+    await Promise.all([bearerFile, configFile, catalogFile].map((file) => unlink(file).catch(() => {})));
+    await rmdir(directory);
+  }
+});

@@ -114,7 +114,7 @@ import {
   type BlockerAgeAdviceRepository,
   type MilestoneConflictObservationRepository,
 } from "@pdaa/domain";
-import { IdentityService, operationalLog, type Config } from "@pdaa/platform";
+import { customerReplyRuntime, IdentityService, operationalLog, syntheticReplyRuntime, type Config } from "@pdaa/platform";
 
 type Request = {
   headers: Record<string, string | undefined>;
@@ -243,9 +243,10 @@ class FoundationController {
   @Get("platform") async platform(@Req() req: Request) {
     const actor = await this.admin(req);
     const heartbeat = await this.repository.heartbeat();
-    const replyProvider = this.replyProviderSelection && this.localSyntheticProvider() && actor.roles.includes("system_admin") &&
+    const selection = this.managedReplyProvider();
+    const replyProvider = selection && actor.roles.includes("system_admin") &&
       actor.customerId.toLowerCase() === this.config.CUSTOMER_ID.toLowerCase() &&
-      await this.replyProviderSelection.read().catch(() => undefined);
+      await selection.read().catch(() => undefined);
     return {
       database: (await this.repository.ready()) ? "connected" : "unavailable",
       worker:
@@ -259,9 +260,8 @@ class FoundationController {
       ...(replyProvider ? { replyProvider } : {}),
     };
   }
-  private localSyntheticProvider() {
-    return this.config.DATA_MODE === "synthetic" && this.config.DEPLOYMENT_MODE === "local" &&
-      this.config.NODE_ENV !== "production";
+  private managedReplyProvider() {
+    return syntheticReplyRuntime(this.config) || customerReplyRuntime(this.config) ? this.replyProviderSelection : null;
   }
   @Post("platform/reply-provider/selection")
   @HttpCode(200)
@@ -270,9 +270,10 @@ class FoundationController {
     if (!actor.roles.includes("system_admin")) throw new ForbiddenException("Administrator access required");
     const parsed = replyProviderSelectionCommandSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException("Invalid request");
-    if (!this.replyProviderSelection || !this.localSyntheticProvider())
+    const selection = this.managedReplyProvider();
+    if (!selection)
       throw new NotFoundException("Reply provider selection unavailable");
-    const result = await this.replyProviderSelection.choose(actor, parsed.data, req.correlationId).catch(() => {
+    const result = await selection.choose(actor, parsed.data, req.correlationId).catch(() => {
       throw new ServiceUnavailableException("Reply provider selection unavailable");
     });
     if (result.state === "SELECTED") return result.selection;
@@ -286,8 +287,10 @@ class FoundationController {
     const actor = await this.admin(req);
     const parsed = replyProviderCheckRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException("Invalid request");
-    if (!this.localSyntheticProvider()) return { state: "NOT_CONFIGURED" } as const;
-    const managed = this.replyProviderSelection;
+    const managed = this.managedReplyProvider();
+    const synthetic = syntheticReplyRuntime(this.config);
+    if (!synthetic && (!managed || !actor.roles.includes("system_admin")))
+      return { state: "NOT_CONFIGURED" } as const;
     const { expectedRevision } = parsed.data;
     const requiresRevision = managed !== null && actor.roles.includes("system_admin");
     if (requiresRevision !== (expectedRevision !== undefined))
@@ -301,7 +304,9 @@ class FoundationController {
     const allowed = ["project.status"] as const;
     let state: "AVAILABLE" | "UNAVAILABLE" = "UNAVAILABLE";
     try {
-      if (interpreter) {
+      if (interpreter?.check) {
+        if (await interpreter.check()) state = "AVAILABLE";
+      } else if (interpreter && synthetic) {
         const output = await interpreter.interpret(sample, allowed);
         if (readGroundedReplySuggestions(sample, allowed, output).length === 1) state = "AVAILABLE";
       }

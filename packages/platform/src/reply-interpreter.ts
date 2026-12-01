@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { extractExplicitCapturedFacts, replyProviderIdSchema, type CapturedReplyInterpreter } from "@pdaa/domain";
+import { extractExplicitCapturedFacts, projectUpdateStatusConfirmationSchema, readGroundedReplySuggestions,
+  replyProviderIdSchema, type CapturedReplyInterpreter } from "@pdaa/domain";
 import { readSecretFile, type Config } from "./config.js";
 
 const providerConfig = z.strictObject({
@@ -9,6 +10,22 @@ const providerConfig = z.strictObject({
   model: z.string().min(1).max(96).regex(/^[A-Za-z0-9._:/-]+$/u),
   bearerFile: z.string().min(1).max(2048),
 });
+const customerProviderConfig = providerConfig.extend({
+  dataClass: z.literal("CONFIDENTIAL"),
+  allowForecastDates: z.boolean(),
+  allowedStatusValues: z.array(projectUpdateStatusConfirmationSchema.shape.status).max(32),
+});
+type ReplyRuntime = Pick<Config, "DATA_MODE" | "DEPLOYMENT_MODE" | "NODE_ENV"> &
+  Partial<Pick<Config, "AUTH_MODE">>;
+
+export function syntheticReplyRuntime(config: ReplyRuntime) {
+  return config.DATA_MODE === "synthetic" && config.DEPLOYMENT_MODE === "local" && config.NODE_ENV !== "production";
+}
+
+export function customerReplyRuntime(config: ReplyRuntime) {
+  return config.DATA_MODE === "customer" && config.DEPLOYMENT_MODE === "customer" &&
+    config.NODE_ENV === "production" && config.AUTH_MODE === "oidc";
+}
 const completion = z.object({
   choices: z.array(z.object({ finish_reason: z.literal("stop"), message: z.object({
     content: z.string().min(1).max(8192), refusal: z.null().optional(),
@@ -46,18 +63,19 @@ async function completionContent(response: Response) {
   return completion.parse(body).choices[0]!.message.content;
 }
 
-function loadSyntheticCompletion(
+function loadCompletion(
   path: string | undefined,
-  config: Pick<Config, "DATA_MODE" | "DEPLOYMENT_MODE" | "NODE_ENV">,
+  routing: "synthetic" | "customer" | null,
   request: typeof fetch,
   purpose: "Reply interpretation" | "Leadership drafting",
 ) {
   if (!path) return undefined;
   try {
-    if (config.DATA_MODE !== "synthetic" || config.DEPLOYMENT_MODE !== "local" || config.NODE_ENV === "production") throw new Error();
+    if (!routing) throw new Error();
     const contents = readFileSync(path);
     if (contents.length > 8192) throw new Error();
-    const parsed = providerConfig.parse(JSON.parse(contents.toString("utf8")));
+    const raw: unknown = JSON.parse(contents.toString("utf8"));
+    const parsed = routing === "customer" ? customerProviderConfig.parse(raw) : providerConfig.parse(raw);
     const endpoint = new URL(parsed.endpoint);
     if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.search ||
         endpoint.hash || !endpoint.pathname.endsWith("/chat/completions")) throw new Error();
@@ -67,6 +85,8 @@ function loadSyntheticCompletion(
     let active = false;
     return {
       model: parsed.model,
+      allowForecastDates: parsed.dataClass === "SYNTHETIC_INTERNAL" || parsed.allowForecastDates,
+      allowedStatusValues: parsed.dataClass === "CONFIDENTIAL" ? new Set(parsed.allowedStatusValues) : null,
       async complete(instructions: string, input: unknown): Promise<unknown> {
         if (active) throw new Error(purpose + " unavailable");
         active = true;
@@ -95,28 +115,50 @@ function loadSyntheticCompletion(
 
 export function loadCapturedReplyInterpreter(
   path: string | undefined,
-  config: Pick<Config, "DATA_MODE" | "DEPLOYMENT_MODE" | "NODE_ENV">,
+  config: ReplyRuntime,
   request: typeof fetch = fetch,
 ): CapturedReplyInterpreter | undefined {
-  const client = loadSyntheticCompletion(path, config, request, "Reply interpretation");
+  return loadReplyInterpreter(path, syntheticReplyRuntime(config) ? "synthetic" : null, request);
+}
+
+function loadReplyInterpreter(
+  path: string | undefined,
+  routing: "synthetic" | "customer" | null,
+  request: typeof fetch,
+): CapturedReplyInterpreter | undefined {
+  const client = loadCompletion(path, routing, request, "Reply interpretation");
   if (!client) return undefined;
   return {
     metadata: { provider: "OPENAI_COMPATIBLE", model: client.model,
       promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1" },
     async interpret(text, allowed) {
       const explicit = extractExplicitCapturedFacts(text, true);
-      const reply = allowed.flatMap((factType) => {
+      const sent = allowed.filter((factType) => {
         const value = explicit[factType];
-        return value === undefined ? [] : [`${factType === "project.status" ? "Status" : "Forecast"}: ${value}`];
-      }).join("\n");
-      return reply ? client.complete(prompt, { allowedFactTypes: allowed, reply }) : { suggestions: [] };
+        return value !== undefined && (factType === "project.forecast"
+          ? client.allowForecastDates : (!client.allowedStatusValues || client.allowedStatusValues.has(value)));
+      });
+      if (!sent.length) return { suggestions: [] };
+      const reply = sent.map((factType) =>
+        `${factType === "project.status" ? "Status" : "Forecast"}: ${explicit[factType]}`).join("\n");
+      const output = await client.complete(prompt, { allowedFactTypes: routing === "customer" ? sent : allowed, reply });
+      return routing === "customer" ? { suggestions: readGroundedReplySuggestions(reply, sent, output) } : output;
     },
+    ...(routing === "customer" && {
+      async check() {
+        const reply = "Forecast: 2026-12-08";
+        const allowed = ["project.forecast"] as const;
+        const output = await client.complete(prompt, { allowedFactTypes: allowed, reply });
+        return readGroundedReplySuggestions(reply, allowed, output).length === 1;
+      },
+    }),
   };
 }
 
 export function loadReplyProviderCatalog(
   path: string | undefined,
-  config: Pick<Config, "DATA_MODE" | "DEPLOYMENT_MODE" | "NODE_ENV">,
+  config: ReplyRuntime,
+  request: typeof fetch = fetch,
 ): ReadonlyMap<string, CapturedReplyInterpreter> | undefined {
   if (!path) return undefined;
   const catalog = z.strictObject({
@@ -129,10 +171,11 @@ export function loadReplyProviderCatalog(
     const contents = readFileSync(path);
     if (contents.length > 8192) throw new Error();
     const { profiles } = catalog.parse(JSON.parse(contents.toString("utf8")));
+    const routing = customerReplyRuntime(config) ? "customer" : syntheticReplyRuntime(config) ? "synthetic" : null;
     const approved = new Map<string, CapturedReplyInterpreter>();
     for (const { id, file } of profiles) {
       if (approved.has(id)) throw new Error();
-      const interpreter = loadCapturedReplyInterpreter(file, config);
+      const interpreter = loadReplyInterpreter(file, routing, request);
       if (!interpreter) throw new Error();
       approved.set(id, interpreter);
     }
@@ -147,7 +190,7 @@ export function loadLeadershipDraft(
   config: Pick<Config, "DATA_MODE" | "DEPLOYMENT_MODE" | "NODE_ENV">,
   request: typeof fetch = fetch,
 ) {
-  const client = loadSyntheticCompletion(path, config, request, "Leadership drafting");
+  const client = loadCompletion(path, syntheticReplyRuntime(config) ? "synthetic" : null, request, "Leadership drafting");
   if (!client) return undefined;
   return (available: readonly string[]) => client.complete(
     "Arrange the provided leadership evidence slots in a useful briefing order. Return a JSON object with only an order array. Use each exact slot once.",

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { Console } from "node:console";
 import { gzipSync } from "node:zlib";
+import { generateKeyPair, SignJWT } from "jose";
 import { createDisclosureCheck } from "../scripts/acceptance/disclosure.mjs";
 import { createApp } from "../apps/api/dist/app.js";
 import { unavailableIngestionRepository } from "../apps/api/dist/ingestion-controller.js";
@@ -985,6 +986,54 @@ it("SEC-ADM-004: administrators check fixed samples and only system administrato
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ state: "NOT_CONFIGURED" });
   } finally { await unconfigured.app.close(); }
+});
+
+it("SEC-ADM-004: customer OIDC system administrators can select and check an approved provider", async () => {
+  const oidc = { ...config, NODE_ENV: "production", DEPLOYMENT_MODE: "customer", DATA_MODE: "customer",
+    AUTH_MODE: "oidc", APP_ORIGIN: "https://delivery.example.test", OIDC_ISSUER: "https://identity.example.test",
+    OIDC_AUDIENCE: "delivery-api", groupRoles: { operators: ["system_admin"], pmo: ["pmo_admin"] } } satisfies typeof config;
+  const key = await generateKeyPair("ES256");
+  const token = (group: "operators" | "pmo") => new SignJWT({ groups: [group] })
+    .setProtectedHeader({ alg: "ES256" }).setSubject(group).setIssuer(oidc.OIDC_ISSUER)
+    .setAudience(oidc.OIDC_AUDIENCE).setIssuedAt().setExpirationTime("5m").sign(key.privateKey);
+  const identity = new IdentityService(oidc, async () => key.publicKey);
+  const customerProvider = { ...replyProvider, check: vi.fn(async () => true) };
+  const customerSelection = { ...replyProviderSelection, async resolve() {
+    const current = await replyProviderSelection.resolve();
+    return { ...current, interpreter: current.interpreter && customerProvider };
+  } };
+  const customer = await createApp(oidc, repository, identity, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, null, null, null, customerSelection);
+  await customer.app.listen(0, "127.0.0.1");
+  const address = await customer.app.getUrl();
+  const [operatorToken, pmoToken] = await Promise.all([token("operators"), token("pmo")]);
+  const send = async (path: string, auth: string, body?: unknown) => {
+    const response = await fetch(address + "/api/platform" + path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { Authorization: "Bearer " + auth, "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: response.status, body: await response.json() };
+  };
+  try {
+    expect(await send("", pmoToken)).not.toHaveProperty("body.replyProvider");
+    expect(await send("/reply-provider/check", pmoToken, {})).toEqual({ status: 200, body: { state: "NOT_CONFIGURED" } });
+    expect((await send("/reply-provider/check", operatorToken, { expectedRevision: 0 })).status).toBe(409);
+    expect(customerProvider.check).not.toHaveBeenCalled();
+    expect(await send("", operatorToken)).toHaveProperty("body.replyProvider.providerId", "fixture-a");
+    expect(await send("/reply-provider/check", operatorToken, { expectedRevision: 1 })).toEqual({
+      status: 200, body: { state: "AVAILABLE" },
+    });
+    expect(customerProvider.check).toHaveBeenCalledTimes(1);
+    expect((await send("/reply-provider/selection", operatorToken, { providerId: null, expectedRevision: 1 })).status).toBe(200);
+    expect(await send("/reply-provider/check", operatorToken, { expectedRevision: 2 })).toEqual({
+      status: 200, body: { state: "NOT_CONFIGURED" },
+    });
+    expect(customerProvider.check).toHaveBeenCalledTimes(1);
+  } finally {
+    selectedReplyProvider = { providerId: "fixture-a", revision: 1 };
+    await customer.app.close();
+  }
 });
 
 it("CI-FND-001: every actual serialized success matches its published schema and status", async () => {
