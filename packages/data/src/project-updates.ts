@@ -40,6 +40,7 @@ import {
   projectReportVersionSchema, projectReportDeliverySchema, projectReportEvents,
   projectReportAuditSearchSchema, projectReportAuditPageSchema, projectReportAuditPageSize, type ProjectReportAuditSearch,
   projectDispatchAuditEvents, projectWorkflowAuditEvents, projectWorkflowAuditPageSchema, projectWorkflowAuditSearchSchema,
+  scheduledReassessmentAuditEvents,
   type ProjectWorkflowAuditSearch,
   type ProjectManagementDraft, type ProjectManagementSnapshot, type ProjectReportApproval, type ProjectReportDecision, type ProjectReportVersion,
   atlasReportApprovalRequestSchema, atlasReportDecisionSchema,
@@ -3625,7 +3626,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         { occurredAt: Date; workerJobId: string | null };
       const page = await this.readProjectAuditPage<AuditRow>(tx, current.customerId, projectId,
         parsed.data, [...projectWorkflowAuditEvents], { filter, projectScope, projection: Prisma.sql`
-          CASE WHEN event IN ('project_update.assessed', ${Prisma.join([...projectDispatchAuditEvents])})
+          CASE WHEN event IN ('project_update.assessed', ${Prisma.join([...projectDispatchAuditEvents, ...scheduledReassessmentAuditEvents])})
             AND detail->>'actorKind'='worker' AND jsonb_typeof(detail->'jobId')='string'
             AND detail->>'jobId' ~ '^[1-9][0-9]{0,18}$'
           THEN detail->>'jobId' END AS "workerJobId"
@@ -4718,8 +4719,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       return await new ProjectUpdateScanCoordinator(
         this.db, this.serviceSubject,
         (tx, actor, projectId, correlationId) =>
-          this.assessInTransaction(tx, { ...actor, workerJobId }, projectId, correlationId, true),
-      ).scan(correlationId);
+          this.assessInTransaction(tx, actor, projectId, correlationId, true),
+      ).scan(correlationId, workerJobId);
     } catch (error) { mapError(error); }
   }
 }
