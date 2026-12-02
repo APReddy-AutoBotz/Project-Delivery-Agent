@@ -15,6 +15,7 @@ import {
   DatabaseProjectRepository, DatabaseProjectUpdateRepository,
 } from "../packages/data/dist/index.js";
 import { portfolioUpdatePageSize } from "../packages/domain/src/project-updates.js";
+import { scheduledReportAuditEvents } from "../packages/domain/src/project-workflow-audit.js";
 import type { Actor, ProjectReportSchedule } from "../packages/domain/src/index.js";
 import { assertSyntheticDatabaseUrl, CredentialKeyRingVault, loadConfig, signConnectorTaskRequest } from "../packages/platform/dist/index.js";
 import { canonicalFixture } from "../scripts/acceptance/canonical-projects.mjs";
@@ -25,7 +26,6 @@ const workItemsPerProject = 100;
 const userCount = 200;
 const concurrentUsers = 20;
 const dashboardDeadlineMs = 3000;
-const renderedReportEvent = "project_report.scheduled_draft.rendered";
 
 async function until(ready: () => Promise<boolean>, label: string, timeout = 30_000) {
   const deadline = Date.now() + timeout;
@@ -153,7 +153,7 @@ it("loads core portfolio data during scheduled Jira synchronization and report g
     }
     await until(async () => synchronization.waitForRead(), "a scheduled connector read");
     await db.$queryRaw`SELECT (graphile_worker.add_job('schedule_project_reports', '{}'::json)).id::text AS id`;
-    const reportScope = { customerId, actor: reportSchedule.serviceSubject, event: renderedReportEvent };
+    const reportScope = { customerId, actor: reportSchedule.serviceSubject, event: scheduledReportAuditEvents.rendered };
     // Start reads and release the synthetic Jira barrier before waiting for
     // receipts. A scheduled connector invocation can occupy the other worker
     // slot while the Jira response is deliberately held.
@@ -262,6 +262,26 @@ it("loads core portfolio data during scheduled Jira synchronization and report g
       await response.body?.cancel();
     }
     expect(await db.auditEvent.count({ where: { ...reportScope, detail: { path: ["snapshotId"], equals: receipt.snapshotId } } })).toBe(1);
+
+    const legacyCorrelation = randomUUID();
+    const legacy = await db.auditEvent.create({ data: { ...reportScope, correlationId: legacyCorrelation,
+      detail: { ...receipt, actorKind: "service" } } });
+    const auditUrl = `${origin}/api/projects/${receipt.projectId}/workflow-audit`;
+    const byJob = await fetch(`${auditUrl}?workerJobId=${jobId}`, { headers: headers[0] });
+    expect(byJob.status).toBe(200);
+    const { entries } = await byJob.json();
+    expect(entries).toHaveLength(2);
+    expect(entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ actor: reportScope.actor, event: scheduledReportAuditEvents.frozen,
+        correlationId: frozen.correlationId, workerJobId: jobId }),
+      expect.objectContaining({ actor: reportScope.actor, event: scheduledReportAuditEvents.rendered,
+        correlationId: rendered.correlationId, workerJobId: jobId }),
+    ]));
+    for (const query of [`correlationId=${legacyCorrelation}`, `after=${legacy.id}`]) {
+      const legacyLookup = await fetch(`${auditUrl}?${query}`, { headers: headers[0] });
+      expect(legacyLookup.status).toBe(200);
+      expect(await legacyLookup.json()).toMatchObject({ entries: [], next: null });
+    }
   } finally {
     resumeSynchronization();
     try {

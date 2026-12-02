@@ -18,6 +18,11 @@ export const scheduledReassessmentAuditEvents = [
   "ingestion.reassessment.contention",
 ] as const;
 
+export const scheduledReportAuditEvents = {
+  frozen: "project_report.scheduled_draft.frozen",
+  rendered: "project_report.scheduled_draft.rendered",
+} as const;
+
 export const projectWorkflowAuditEvents = [
   "project_update.policy.changed",
   "project_update.assessed",
@@ -35,6 +40,7 @@ export const projectWorkflowAuditEvents = [
   ...scheduledReassessmentAuditEvents,
   "ingestion.reassessment.retried",
   ...projectDispatchAuditEvents,
+  ...Object.values(scheduledReportAuditEvents),
 ] as const;
 
 const workflowEvent = z.enum(projectWorkflowAuditEvents);
@@ -47,6 +53,7 @@ export const projectWorkflowAuditSearchSchema = z.strictObject({
   actor: canonicalSubjectSchema.optional(),
   event: workflowEvent.optional(),
   correlationId: z.uuid().optional(),
+  workerJobId: workflowJobIdSchema.optional(),
 }).refine(validProjectAuditWindow);
 export type ProjectWorkflowAuditSearch = z.infer<typeof projectWorkflowAuditSearchSchema>;
 

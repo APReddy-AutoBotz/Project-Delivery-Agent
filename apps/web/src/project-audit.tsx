@@ -44,6 +44,8 @@ const workflowEvents = {
   "project_update.stage.deferred": "Update stage deferred",
   "project_update.stage.suppressed": "Update stage suppressed",
   "project_update.stage.captured": "Update stage captured",
+  "project_report.scheduled_draft.frozen": "Scheduled report draft frozen",
+  "project_report.scheduled_draft.rendered": "Scheduled report rendered",
 } satisfies Record<ProjectWorkflowAuditPage["entries"][number]["event"], string>;
 const auditViews = {
   comment: { title: "Atlas comment audit", label: "Comment audit", endpoint: "atlas-comment-audit", events: commentEvents },
@@ -65,6 +67,7 @@ const errorLabels = {
   EFFECT_MISMATCH: "The source result did not match the approved attempt.",
 };
 const identifier = (value: unknown) => typeof value === "string" && uuid.test(value);
+const workerJobIdPattern = /^[1-9][0-9]{0,18}$/;
 const revision = (value: unknown) => value === null || Number.isSafeInteger(value);
 
 function validAuditPage(page: AuditPage, projectId: string, kind: AuditKind) {
@@ -84,7 +87,7 @@ function validAuditPage(page: AuditPage, projectId: string, kind: AuditKind) {
       return kind === "report" && Object.hasOwn(reportEvents, entry.event) && identifier(entry.snapshotId) &&
         (entry.decision === null || entry.decision === "APPROVED" || entry.decision === "REJECTED");
     return kind === "workflow" && Object.hasOwn(workflowEvents, entry.event) &&
-      (entry.workerJobId === undefined || (typeof entry.workerJobId === "string" && /^[1-9][0-9]{0,18}$/.test(entry.workerJobId)));
+      (entry.workerJobId === undefined || (typeof entry.workerJobId === "string" && workerJobIdPattern.test(entry.workerJobId)));
   });
 }
 
@@ -139,7 +142,7 @@ function ProjectAuditSearch({ kind, projectId, request, isCurrent }: AuditScope 
     inFlight.current?.abort();
     setResult(null);
     const form = new FormData(event.currentTarget), params = new URLSearchParams();
-    for (const name of ["actor", "event", "approvalId", "correlationId"] as const) {
+    for (const name of ["actor", "event", "approvalId", "correlationId", "workerJobId"] as const) {
       const value = String(form.get(name) ?? "").trim();
       if (value) params.set(name, value);
     }
@@ -166,7 +169,10 @@ function ProjectAuditSearch({ kind, projectId, request, isCurrent }: AuditScope 
           {Object.entries(events).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </SelectField>
         {kind === "comment" && <TextField label="Approval ID" name="approvalId" maxLength={36} />}
-        {kind === "workflow" && <TextField label="Request ID" name="correlationId" maxLength={36} />}
+        {kind === "workflow" && <>
+          <TextField label="Request ID" name="correlationId" maxLength={36} />
+          <TextField label="Worker job ID" name="workerJobId" inputMode="numeric" pattern={workerJobIdPattern.source} maxLength={19} />
+        </>}
         <TextField label="From (local time)" name="from" type="datetime-local" />
         <TextField label="Before (local time)" name="until" type="datetime-local" />
         <Button className="secondary" type="submit">Search {kind} audit</Button>

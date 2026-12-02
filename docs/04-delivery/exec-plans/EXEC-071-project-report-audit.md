@@ -123,3 +123,12 @@ continues to use the same project, reporting period, snapshot and receipt.
 Earlier command bodies and stored service receipts remain supported.
 Deploy or roll back the bundled worker and API together. The existing
 reference workload checks the stored job and request IDs during report rendering.
+
+The project Workflow Audit lists the scheduled draft and render events for PMO
+admins with current project access. It shows the request ID and worker job ID
+and supports an exact worker job ID search alongside the existing filters.
+Scheduled report rows without valid worker metadata stay in the ledger and
+out of this view, including pagination. Older service rows may have used the
+replay nonce as the correlation ID. The reference workload covers both events
+and verifies that a service row cannot be read or used as a search cursor.
+Reverting the search change preserves all recorded events.
