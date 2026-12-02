@@ -45,7 +45,7 @@ it("binds the compatible provider to the operator-configured synthetic endpoint 
     await writeFile(catalogFile, JSON.stringify({ profiles: [profile, profile] }));
     expect(() => loadReplyProviderCatalog(catalogFile, config)).toThrow("Reply provider catalog unavailable");
     const request = vi.fn<typeof fetch>(async () => Response.json({ choices: [{ finish_reason: "stop",
-      message: { content: JSON.stringify({ suggestions }) } }] }));
+      message: { role: "assistant", content: JSON.stringify({ suggestions }), tool_calls: [], function_call: null } }] }));
     expect(loadCapturedReplyInterpreter(undefined, config, request)).toBeUndefined();
     expect(() => loadCapturedReplyInterpreter(configFile, { ...config, DATA_MODE: "customer" }, request))
       .toThrow("Reply interpretation configuration unavailable");
@@ -66,17 +66,25 @@ it("binds the compatible provider to the operator-configured synthetic endpoint 
     expect(request).toHaveBeenCalledTimes(1);
     request.mockRejectedValueOnce(new DOMException("Synthetic timeout", "TimeoutError"));
     await expect(provider.interpret(reply, allowed)).rejects.toThrow(/^Reply interpretation unavailable$/u);
+    for (const extra of [{ tool_calls: [{}] }, { function_call: {} }, { role: "tool" }]) {
+      request.mockResolvedValueOnce(Response.json({ choices: [{ finish_reason: "stop",
+        message: { content: JSON.stringify({ suggestions }), ...extra } }] }));
+      await expect(provider.interpret(reply, allowed)).rejects.toThrow(/^Reply interpretation unavailable$/u);
+    }
     const slots = ["schedule", "update-freshness"];
     const order = [...slots].reverse();
     expect(() => loadLeadershipDraft(configFile, { ...config, DATA_MODE: "customer" }, request))
       .toThrow("Leadership drafting configuration unavailable");
     request.mockResolvedValueOnce(Response.json({ choices: [{ finish_reason: "stop",
-      message: { content: JSON.stringify({ order }) } }] }));
+      message: { content: JSON.stringify({ order }), tool_calls: null } }] }));
     const draft = loadLeadershipDraft(configFile, config, request)!;
     expect(draft.metadata).toMatchObject({ provider: "OPENAI_COMPATIBLE", model: "fixture-model",
       promptRevision: "leadership-claim-order-v1", schemaRevision: "leadership-claim-order-v1" });
     expect(await draft(slots)).toEqual({ order });
     expect(JSON.parse(JSON.parse(String(request.mock.lastCall![1]?.body)).messages[1].content)).toEqual({ slots });
+    request.mockResolvedValueOnce(Response.json({ choices: [{ finish_reason: "stop",
+      message: { content: JSON.stringify({ order }), tool_calls: [{}] } }] }));
+    await expect(draft(slots)).rejects.toThrow(/^Leadership drafting unavailable$/u);
   } finally {
     await Promise.all([bearerFile, configFile, catalogFile].map((file) => unlink(file).catch(() => {})));
     await rmdir(directory);

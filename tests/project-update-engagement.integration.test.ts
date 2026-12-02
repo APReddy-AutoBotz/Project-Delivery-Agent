@@ -394,8 +394,10 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   expect(await outcome(alternateRun)).toMatchObject({ detail: { ...command, provider: "OPENAI_COMPATIBLE", model: "alternate-fixture",
     promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1", outcome: "PROPOSED" } });
   transport.mockResolvedValueOnce(complete({ suggestions: "invalid shape" }))
-    .mockRejectedValueOnce(new DOMException("Synthetic provider timeout", "TimeoutError"));
-  for (const expected of ["MANUAL_REVIEW", "UNAVAILABLE"]) {
+    .mockRejectedValueOnce(new DOMException("Synthetic provider timeout", "TimeoutError"))
+    .mockResolvedValueOnce(Response.json({ choices: [{ finish_reason: "stop",
+      message: { content: JSON.stringify({ suggestions: [proposed[1]] }), tool_calls: [{}] } }] }));
+  for (const expected of ["MANUAL_REVIEW", "UNAVAILABLE", "UNAVAILABLE"]) {
     const failed = randomUUID();
     expect(await reader.interpretCapturedReply(f.admin, projectId, command, failed))
       .toEqual({ ...interpretation, suggestions: [] });
@@ -403,7 +405,7 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
     expect(recorded).toMatchObject({ detail: { ...command, outcome: expected } });
     expect(JSON.stringify(recorded.detail)).not.toContain(privateNote);
   }
-  expect(transport).toHaveBeenCalledTimes(3);
+  expect(transport).toHaveBeenCalledTimes(4);
   expect(await content()).toEqual(original);
   expect((await reader.captureHistory(f.admin, projectId)).entries[0]?.forecastReview).toEqual(requested.forecastReview);
   expect(await provider.choose(operator, { providerId: null, expectedRevision: initial.revision + 2 }, randomUUID()))
@@ -411,6 +413,8 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   await expect(reader.interpretCapturedReply(f.admin, projectId, command, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
   expect((await reader.captureHistory(f.admin, projectId)).entries[0]?.interpretationAvailable).toBeUndefined();
   expect(await db.projectFactVersion.count({ where: scope })).toBe(2);
+  expect(await db.auditEvent.count({ where: { customerId, event: { in: Object.values(atlasCommentAuditEvents) },
+    detail: { path: ["projectId"], equals: projectId } } })).toBe(0);
   const accessStatus = "ACCESS_PENDING";
   const { approvalId } = await f.capture.confirmAtlasReply(f.owner, locator, { responseId, accessStatus }, randomUUID());
   await f.capture.decideAtlasApproval(pm, projectId, { approvalId, decision: "APPROVED" }, randomUUID());
