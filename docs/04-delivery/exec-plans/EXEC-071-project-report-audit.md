@@ -132,3 +132,20 @@ out of this view, including pagination. Older service rows may have used the
 replay nonce as the correlation ID. The reference workload covers both events
 and verifies that a service row cannot be read or used as a search cursor.
 Reverting the search change preserves all recorded events.
+
+## Provider run audit summaries
+
+For FR-AUD-003, FR-AUD-004, NFR-AI-005 and AC-AUD-001, record the human
+initiator and classify the reply interpretation and leadership draft actions
+as AI-assisted. Reply interpretation starts record the permitted fact types,
+and completed runs record only the types for validated suggestions. The
+reply ID, provider, model, prompt and schema revisions, request ID and linked
+run ID remain available for review. Leadership drafts retain their existing
+evidence IDs, input slots and bounded outcome. The extra audit metadata
+contains no reply text, suggested values, questions or provider response text.
+
+The existing authorization, capture expiry and stale response checks still
+apply before displaying results. Existing leadership start records can still
+be read when recording a linked finish. Reverting the application change
+stops writing the extra fields and retains the append-only history. Reuse the
+native reply provider and leadership audit cases to check the stored details.
