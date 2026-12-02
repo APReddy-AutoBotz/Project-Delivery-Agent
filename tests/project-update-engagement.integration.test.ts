@@ -361,8 +361,14 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   expect(interpret).toHaveBeenLastCalledWith(reply, ["project.status", "project.forecast"]);
   const audit = await db.auditEvent.findMany({ where: { customerId, correlationId } });
   expect(audit).toHaveLength(2);
-  expect(audit).toEqual(expect.arrayContaining([expect.objectContaining({ event: "project_update.response.interpreted",
-    detail: expect.objectContaining({ requestId, responseId, provider: "FIXTURE", outcome: "PROPOSED" }) })]));
+  const started = audit.find(({ event }) => event === "project_update.response.interpretation_started");
+  const kind = { actorKind: "human", actionKind: "ai_assisted" };
+  expect(started).toMatchObject({ actor: f.admin.subject,
+    detail: { ...kind, allowedFactTypes: ["project.status", "project.forecast"] } });
+  expect(audit.find(({ event }) => event === "project_update.response.interpreted")).toMatchObject({ actor: f.admin.subject,
+    detail: { ...kind, requestId, responseId, provider: "FIXTURE", outcome: "PROPOSED", runId: started!.id,
+      proposedFactTypes: proposed.map(({ factType }) => factType) } });
+  expect(JSON.stringify(audit)).not.toContain(privateNote);
   expect(JSON.stringify(audit)).not.toContain(status.value);
   interpret.mockRejectedValueOnce(new Error("Synthetic provider unavailable"));
   expect((await reader.interpretCapturedReply(f.admin, projectId, command, randomUUID())).suggestions).toEqual([]);
@@ -392,7 +398,7 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
     customerId, correlationId, event: "project_update.response.interpreted",
   } });
   expect(await outcome(alternateRun)).toMatchObject({ detail: { ...command, provider: "OPENAI_COMPATIBLE", model: "alternate-fixture",
-    promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1", outcome: "PROPOSED" } });
+    promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1", outcome: "PROPOSED", proposedFactTypes: ["project.forecast"] } });
   transport.mockResolvedValueOnce(complete({ suggestions: "invalid shape" }))
     .mockRejectedValueOnce(new DOMException("Synthetic provider timeout", "TimeoutError"))
     .mockResolvedValueOnce(Response.json({ choices: [{ finish_reason: "stop",
@@ -402,7 +408,7 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
     expect(await reader.interpretCapturedReply(f.admin, projectId, command, failed))
       .toEqual({ ...interpretation, suggestions: [] });
     const recorded = await outcome(failed);
-    expect(recorded).toMatchObject({ detail: { ...command, outcome: expected } });
+    expect(recorded).toMatchObject({ detail: { ...command, outcome: expected, proposedFactTypes: [] } });
     expect(JSON.stringify(recorded.detail)).not.toContain(privateNote);
   }
   expect(transport).toHaveBeenCalledTimes(4);

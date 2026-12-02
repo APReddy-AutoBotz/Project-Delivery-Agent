@@ -136,9 +136,10 @@ it("FR-AUD-004: leadership draft audit completion is bound to the authorized run
   await expect(updates.startLeadershipDraft(viewer, project.id, draft, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
   await updates.finishLeadershipDraft(viewer, project.id, runId, good, correlationId);
   const events = await db.auditEvent.findMany({ where: { customerId, actor: viewer.subject, correlationId }, orderBy: { event: "desc" } });
+  const auditKind = { actorKind: "human", actionKind: "ai_assisted" };
   expect(events.map(({ event, detail }) => ({ event, detail }))).toEqual([
-    { event: "leadership.draft.started", detail: { projectId: project.id, ...draft } },
-    { event: "leadership.draft.finished", detail: { projectId: project.id, runId, ...good } },
+    { event: "leadership.draft.started", detail: { projectId: project.id, ...auditKind, ...draft } },
+    { event: "leadership.draft.finished", detail: { projectId: project.id, runId, ...auditKind, ...good } },
   ]);
   expect(events[0]?.id).toBe(runId);
 });

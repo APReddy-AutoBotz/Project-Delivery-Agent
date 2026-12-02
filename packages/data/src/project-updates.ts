@@ -99,9 +99,14 @@ type WorkflowAuditActor = Actor & { workerJobId?: string };
 
 const atlasConfirmedEvent = "atlas_demo.reply.confirmed";
 const atlasDecisionReasonEvent = "atlas_demo.approval.reason_recorded";
+const aiAssistedAudit = { actorKind: "human", actionKind: "ai_assisted" } as const;
 const leadershipDraftStartedEvent = "leadership.draft.started";
 const leadershipDraftFinishedEvent = "leadership.draft.finished";
-const storedLeadershipDraftInput = leadershipDraftAuditInputSchema.safeExtend({ projectId: z.uuid() });
+const storedLeadershipDraftInput = leadershipDraftAuditInputSchema.safeExtend({
+  projectId: z.uuid(),
+  actorKind: z.literal(aiAssistedAudit.actorKind).optional(),
+  actionKind: z.literal(aiAssistedAudit.actionKind).optional(),
+});
 const { decision: atlasDecidedEvent, receipt: atlasCommentEvent, attempt: atlasCommentAttemptEvent,
   shadowed: atlasCommentShadowEvent, unverified: atlasCommentUnverifiedEvent } = atlasCommentAuditEvents;
 const atlasAttemptNotShadowed = Prisma.sql`
@@ -2301,7 +2306,9 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const previous = await this.transaction(async (tx) => {
       const input = await readReply(tx);
       const runId = await this.engagementAudit(tx, current, projectId, correlationId,
-        "project_update.response.interpretation_started", { projectId, requestId, responseId, ...metadata }, input.captureFence);
+        "project_update.response.interpretation_started", {
+          projectId, requestId, responseId, ...aiAssistedAudit, ...metadata, allowedFactTypes: input.allowed,
+        }, input.captureFence);
       return { ...input, runId };
     }, "ReadCommitted");
     if (Date.now() >= +previous.captureFence.expiresAt) throw new ProjectUpdateError("CONFLICT");
@@ -2318,7 +2325,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       if (latest.captureFence.generation !== previous.captureFence.generation || latest.text !== previous.text ||
           JSON.stringify(latest.allowed) !== JSON.stringify(previous.allowed)) throw new ProjectUpdateError("CONFLICT");
       await this.engagementAudit(tx, current, projectId, correlationId, "project_update.response.interpreted", {
-        projectId, requestId, responseId, ...metadata, outcome, runId: previous.runId,
+        projectId, requestId, responseId, ...aiAssistedAudit, ...metadata, outcome, runId: previous.runId,
+        proposedFactTypes: suggestions.map(({ factType }) => factType),
       }, latest.captureFence);
       return capturedReplyInterpretationSchema.parse({ requestId, responseId, classification: "AGENT_INFERENCE", suggestions });
     }, "ReadCommitted");
@@ -2998,7 +3006,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     return this.transaction(async (tx) => {
       await this.authorize(tx, current, projectId, false);
       const { id } = await this.recordProjectAuditEvent(tx, current, leadershipDraftStartedEvent, correlationId,
-        { projectId, ...parsed.data }, await this.now(tx));
+        { projectId, ...aiAssistedAudit, ...parsed.data }, await this.now(tx));
       return id;
     }, "ReadCommitted");
   }
@@ -3024,7 +3032,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           throw new ProjectUpdateError("INVALID_REQUEST");
       }
       await this.recordProjectAuditEvent(tx, current, leadershipDraftFinishedEvent, correlationId,
-        { projectId, runId, ...parsed.data }, await this.now(tx));
+        { projectId, runId, ...aiAssistedAudit, ...parsed.data }, await this.now(tx));
     }, "ReadCommitted");
   }
 
