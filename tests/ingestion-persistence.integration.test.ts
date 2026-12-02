@@ -430,10 +430,11 @@ describe.sequential("durable ingestion persistence", () => {
       fileName:"legacy.csv",csv:`Issue ID,Project,Forecast\nCASE-CSV,${projectId},2026-12-01`},"ingestion-test-legacy-unavailable"))
       .rejects.toMatchObject({code:"INVALID_PREVIEW"});
     const connectorConfiguration = configuration;
+    const csvSourceId = randomUUID();
     {
     // The positive path uses a genuinely empty source, not an unordered
     // populated connector cohort relabeled as a new spreadsheet baseline.
-    const sourceId = randomUUID();
+    const sourceId = csvSourceId;
     const configuration = {...connectorConfiguration,binding:{...connectorConfiguration.binding,sourceId}};
     const csvConfig = await repository.configure(
       pmo,
@@ -1000,6 +1001,45 @@ describe.sequential("durable ingestion persistence", () => {
     const afterExpiryRead = (await lockDelayedRead) as { outcomes: { contentAvailable: boolean; proposals: unknown }[] };
     expect(afterExpiryRead.outcomes[0]).toMatchObject({ contentAvailable: false, proposals: null });
 
+    const jobId = Date.now().toString();
+    const routine = "public.purge_expired_ingestion_proposal_content(uuid,text)";
+    const [privileges] = await db.$queryRaw<{ worker: boolean; api: boolean; backup: boolean; direct: boolean }[]>`
+      SELECT has_function_privilege('pdaa_worker',${routine},'EXECUTE') AS worker,
+        has_function_privilege('pdaa_api',${routine},'EXECUTE') AS api,
+        has_function_privilege('pdaa_backup',${routine},'EXECUTE') AS backup,
+        has_column_privilege('pdaa_worker','public."IngestionProposalContent"','proposals','UPDATE') AS direct`;
+    expect(privileges).toEqual({ worker: true, api: false, backup: false, direct: false });
+    const purgeScheduled = (scope: string) => db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL SESSION AUTHORIZATION "pdaa_worker"');
+      const [batch] = await tx.$queryRaw<{ count: number }[]>`
+        SELECT public.purge_expired_ingestion_proposal_content(${scope}::uuid,${jobId}::text) AS count`;
+      return batch!.count;
+    });
+    const contentForRevision = () => db.$queryRaw<{ redacted: boolean; auditId: string | null }[]>`
+      SELECT c.proposals IS NULL AS redacted,c."redactionAuditEventId" AS "auditId"
+      FROM public."IngestionProposalContent" c
+      JOIN public."IngestionProposalProjection" p ON p.id=c."projectionId" AND p."customerId"=c."customerId"
+      WHERE p."sourceRevisionId"=${sourceRevision[0]!.id}::uuid ORDER BY c."projectionId"`;
+    const beforePurge = await contentForRevision();
+    expect(beforePurge.length).toBeGreaterThan(0);
+    expect(beforePurge.every(({ redacted, auditId }) => !redacted && auditId === null)).toBe(true);
+    expect(await purgeScheduled(randomUUID())).toBe(0);
+    expect(await contentForRevision()).toEqual(beforePurge);
+    const redactedCount = await purgeScheduled(customerId);
+    expect(redactedCount).toBeGreaterThanOrEqual(beforePurge.length);
+    expect(await purgeScheduled(customerId)).toBe(0);
+    const audit = await db.auditEvent.findMany({ where: { customerId, correlationId: "ingestion-retention:" + jobId } });
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({
+      actor: "system:ingestion-content-retention", event: "ingestion.content.purged",
+      detail: { actorKind: "worker", jobId, redactedCount },
+    });
+    expect(await contentForRevision()).toEqual(beforePurge.map(() => ({ redacted: true, auditId: audit[0]!.id })));
+    const [retained] = await db.$queryRaw<{ exists: boolean }[]>`
+      SELECT EXISTS (SELECT 1 FROM public."IngestionProposalContent"
+        WHERE "customerId"=${customerId}::uuid AND "sourceId"=${csvSourceId}::uuid AND proposals IS NOT NULL) AS exists`;
+    expect(retained!.exists).toBe(true);
+
     await db.accessGrant.deleteMany({
       where: { customerId, subject: manager.subject, scopeType: "project", scopeId: projectId },
     });
@@ -1016,7 +1056,7 @@ describe.sequential("durable ingestion persistence", () => {
     "rejects expired and stale CSV review commitments",
     "enforces direct COMMIT completeness, identity and project scope",
     "redacts revoked readers and rejects expired revision remapping",
-    "rechecks expiry after the real six-second lock and denies revoked grants",
+    "rechecks expiry after the real six-second lock, audits scheduled redaction and denies revoked grants",
   ];
   const steps = scenario();
   let completed = 0;
