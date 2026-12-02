@@ -261,7 +261,7 @@ function collectImageReports(target, scope, inspection) {
     pins: toolPins,
   });
   validateRuntimeTooling(target, sbom, runtimePolicy);
-  validateGosuNoticeSubject(target, sbom, gosuNotices.binary);
+  validateGosuNoticeSubject(target, sbom, gosuNotices.binary, runtimePolicy);
   if (target === "web")
     image.goNotices = validateGoModuleNotices(sbom, goInventoryBytes);
   if (npmTargets.includes(target)) {

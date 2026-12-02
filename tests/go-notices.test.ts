@@ -378,6 +378,7 @@ describe("compiled Go source notice evidence", () => {
       "web.syft.json",
       "web.layers.syft.json",
       gosuOriginalNoticeFile,
+      "runtime-policy.json",
       "database.syft.json",
       "database.layers.syft.json",
       "operations.syft.json",
@@ -393,11 +394,13 @@ describe("compiled Go source notice evidence", () => {
       const { bytes, binary } = readGosuOriginalNotices();
       const gosuFile = join(directory, gosuOriginalNoticeFile);
       writeFileSync(gosuFile, bytes.toString("utf8").replace(/\r?\n/g, "\r\n"));
+      const runtimePolicy = JSON.stringify({ operationsGosuRemoved: true });
+      writeFileSync(join(directory, "runtime-policy.json"), runtimePolicy);
       const gosuSbom = { files: [{ location: { path: binary.path },
         metadata: { type: "RegularFile", size: binary.size },
         digests: [{ algorithm: "sha256", value: binary.sha256 }],
-      }] };
-      for (const name of files.slice(4)) writeFileSync(join(directory, name), JSON.stringify(gosuSbom));
+      }], artifacts: [] };
+      for (const name of files.slice(5)) writeFileSync(join(directory, name), JSON.stringify(gosuSbom));
       const report = {
         files: {},
         images: {
@@ -415,6 +418,21 @@ describe("compiled Go source notice evidence", () => {
       writeFileSync(gosuFile, bytes.toString("utf8").replace("Apache License", "Altered notice"));
       expect(() => verifyGoNoticeReports(directory, report)).toThrow(/reviewed source/);
       writeFileSync(gosuFile, bytes);
+      const noGosu = JSON.stringify({ files: [], artifacts: [] });
+      writeFileSync(join(directory, "operations.syft.json"), noGosu);
+      expect(() => verifyGoNoticeReports(directory, report)).toThrow(/one installed binary/);
+      Object.assign(report.files, { "runtime-policy.json": hash(runtimePolicy) });
+      expect(() => verifyGoNoticeReports(directory, report)).toThrow(/gosu payload remains/);
+      writeFileSync(join(directory, "operations.layers.syft.json"), noGosu);
+      expect(() => verifyGoNoticeReports(directory, report)).not.toThrow();
+      writeFileSync(join(directory, "operations.layers.syft.json"), JSON.stringify({
+        files: [], artifacts: [{ name: binary.mainModule }],
+      }));
+      expect(() => verifyGoNoticeReports(directory, report)).toThrow(/gosu payload remains/);
+      writeFileSync(join(directory, "operations.layers.syft.json"), noGosu);
+      writeFileSync(join(directory, "database.layers.syft.json"), noGosu);
+      expect(() => verifyGoNoticeReports(directory, report)).toThrow(/one installed binary/);
+      writeFileSync(join(directory, "database.layers.syft.json"), JSON.stringify(gosuSbom));
       report.images.web.allLayers.goNotices.noticeFiles = 0;
       expect(() => verifyGoNoticeReports(directory, report)).toThrow(
         /reconciliation differs/,

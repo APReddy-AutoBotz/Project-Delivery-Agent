@@ -75,3 +75,11 @@ layer scopes. The separate bundled database uses the vendor's published image
 directly and still carries these findings at its current digest. Keep its
 findings open in the distribution review. Revert this change to recover the
 previous image definitions and record the package exposures that would return.
+
+The operations image runs its Node entrypoint as UID 1000 and invokes
+PostgreSQL clients directly. Remove the inherited `gosu` executable before
+copying the operations filesystem. The two image scans must both confirm
+its absence. The bundled database still needs `gosu` to start PostgreSQL
+under its service account. Continue to verify the database copy against the
+archived original notices and preserve verification of earlier operations
+archives that shipped the binary.

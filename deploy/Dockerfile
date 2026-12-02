@@ -91,14 +91,16 @@ CMD ["node", "dist/main.js"]
 
 # Reuse pinned Node and PostgreSQL clients without Prisma CLI/Studio or new npm tools.
 FROM pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd AS operations-files
+# The non-root operations entrypoint runs PostgreSQL clients without gosu.
 RUN --network=none --mount=type=bind,from=bookworm-security-packages,source=/packages,target=/security-packages \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --no-remove /security-packages/*.deb
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --no-remove /security-packages/*.deb && \
+    rm /usr/local/bin/gosu
 
-# Preserve the PostgreSQL base configuration while excluding the replaced package layers.
+# Preserve the PostgreSQL client settings and copy only the patched filesystem.
 FROM scratch AS operations
 COPY --from=operations-files / /
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/17/bin
-ENV GOSU_VERSION=1.19 LANG=en_US.utf8 PG_MAJOR=17 PG_VERSION=17.12-1.pgdg12+1 PGDATA=/var/lib/postgresql/data
+ENV LANG=en_US.utf8 PG_MAJOR=17 PG_VERSION=17.12-1.pgdg12+1 PGDATA=/var/lib/postgresql/data
 EXPOSE 5432
 VOLUME ["/var/lib/postgresql/data"]
 STOPSIGNAL SIGINT
