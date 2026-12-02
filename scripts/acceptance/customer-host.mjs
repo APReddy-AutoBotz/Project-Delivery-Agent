@@ -64,7 +64,7 @@ export async function customerProfiles({
       if (profile === "bundled")
         settings.PDAA_REPLY_PROVIDER_DIR =
           join(fixture, "reply-providers").replaceAll("\\", "/");
-      for (const target of ["api", "worker", "web", "operations"])
+      for (const target of ["api", "worker", "web", "operations", "database"])
         settings[`PDAA_${target.toUpperCase()}_IMAGE`] = record.images[target];
       const envFile = join(evidence, "customer.env");
       // Explicit file uses only generated nonsecret settings. Avoid shell interpolation.

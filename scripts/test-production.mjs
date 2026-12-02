@@ -163,7 +163,7 @@ const env = Object.fromEntries(
 env.PDAA_ACCEPTANCE_DIR = fixture;
 env.PDAA_ACCEPTANCE_RUN_ID = project;
 env.PDAA_ARTIFACT_DIR = "/workspace/artifacts/" + project;
-const targets = ["acceptance", "api", "worker", "web", "operations"];
+const targets = ["acceptance", "api", "worker", "web", "operations", "database"];
 for (const target of targets)
   env[`PDAA_${target.toUpperCase()}_IMAGE`] = `pdaa-${target}:${project}`;
 const endpoint =
@@ -327,6 +327,7 @@ try {
     /^sha256:[a-f0-9]{64}$/.test(record.databaseImage),
     "Accepted database image identity missing",
   );
+  assert.equal(record.databaseImage, record.images.database, "Acceptance must run the built database image");
   save();
   docker(
     compose("run", "--rm", "--no-deps", "verify"),

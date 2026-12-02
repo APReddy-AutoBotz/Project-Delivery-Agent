@@ -3,8 +3,8 @@
 Requirement IDs: TR-DEP-001, TR-DEP-003, TR-AUTH-001/002/003, NFR-SEC-003/005/010.
 
 Run `pnpm test:production` from the repository after installing Node 24/pnpm and
-starting local Docker. The runner builds API, worker, web and development acceptance
-and operations targets, generates random synthetic credentials and a two-day certificate authority,
+starting local Docker. The runner builds API, worker, web, database, operations and
+development acceptance targets, generates random synthetic credentials and a two-day certificate authority,
 then starts a unique Compose project. It publishes no host ports, changes no host
 certificate trust, uses run-owned disposable database storage and stops only that generated
 project. The original `pdaa-foundation` database and preview remain available.

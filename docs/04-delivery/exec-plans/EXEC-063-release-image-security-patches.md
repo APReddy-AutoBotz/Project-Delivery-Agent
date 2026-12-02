@@ -71,9 +71,8 @@ operations entrypoint.
 [Debian zlib advisory](https://security-tracker.debian.org/tracker/CVE-2026-85091)
 
 Verify the installed versions, packaged operations behavior, and both scanned
-layer scopes. The separate bundled database uses the vendor's published image
-directly and still carries these findings at its current digest. Keep its
-findings open in the distribution review. Revert this change to recover the
+layer scopes. At this checkpoint the bundled database still used the vendor's
+published image and carried both findings. Revert this change to recover the
 previous image definitions and record the package exposures that would return.
 
 The operations image runs its Node entrypoint as UID 1000 and invokes
@@ -83,3 +82,19 @@ its absence. The bundled database still needs `gosu` to start PostgreSQL
 under its service account. Continue to verify the database copy against the
 archived original notices and preserve verification of earlier operations
 archives that shipped the binary.
+
+### Bundled database follow-up
+
+The three PostgreSQL 17 Bookworm tags still resolve to the registered vendor
+manifest. Apply the same five pinned Debian packages to the database base and
+copy the patched filesystem into the bundled image. Preserve the original
+PostgreSQL 17.12 startup metadata, pgvector version, data directory and `gosu`
+startup dependency. The operations image continues to remove `gosu`.
+
+The bundled customer overlay selects the reviewed image via
+`PDAA_DATABASE_IMAGE`. Existing isolated acceptance and XLSX rehearsal use
+the same resulting image in both fixture profiles. Check exact installed
+versions, startup, TLS, backup and restore, original notices and both image
+scan scopes. Recovery restores the prior image configuration and retains the
+existing database volume. The external customer profile continues to use its
+separately configured PostgreSQL host.
