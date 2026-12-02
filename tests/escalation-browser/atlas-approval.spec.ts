@@ -1350,6 +1350,25 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   expect(await after.json()).toEqual({ projectId: allowedProjectId, next: null, entries: [] });
   expect((await request.get(reportAudit, { headers: managerHeaders })).status()).toBe(404);
   expect((await request.get(`/api/projects/${randomUUID()}/management-report-audit`, { headers: reviewerHeaders })).status()).toBe(404);
+  await expect(page.getByRole("region", { name: "Management report audit" })).toHaveCount(0);
+  const reportAuditTab = await page.context().newPage();
+  try {
+    await reportAuditTab.goto("/");
+    await reportAuditTab.getByRole("button", { name: /PMO administrator/ }).click();
+    await reportAuditTab.getByRole("button", { name: /Second synthetic project/ }).click();
+    const panel = reportAuditTab.getByRole("region", { name: "Management report audit" });
+    await panel.getByLabel("Actor").fill("pm-atlas");
+    await panel.getByLabel("Action").selectOption("project_report.delivered");
+    await panel.getByRole("button", { name: "Search report audit" }).click();
+    await expect(panel.getByRole("listitem")).toHaveCount(1);
+    await expect(panel.getByRole("listitem")).toContainText("Report delivered by pm-atlas");
+    await expect(panel.getByRole("listitem")).toContainText(savedReport.snapshotId);
+    await panel.getByLabel("Actor").fill("unrelated-actor");
+    await panel.getByRole("button", { name: "Search report audit" }).click();
+    await expect(panel.getByText("No report actions match.")).toBeVisible();
+  } finally {
+    await reportAuditTab.close();
+  }
 
   const latestDraft = await request.get(`${draftPath}?snapshotId=latest`, { headers: leaderHeaders });
   expect(latestDraft.status()).toBe(200);

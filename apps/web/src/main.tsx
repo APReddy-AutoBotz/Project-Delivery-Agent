@@ -34,7 +34,7 @@ import { ProjectUpdates } from "./project-updates.js";
 import { PortfolioUpdateFreshness } from "./portfolio-update-freshness.js";
 import { ProjectUpdateResponse } from "./project-update-response.js";
 import { AtlasPmApproval, atlasReviewProjectCode } from "./atlas-update-approval.js";
-import { AtlasCommentAudit } from "./atlas-comment-audit.js";
+import { ProjectAudit } from "./project-audit.js";
 import { AtlasLeadershipAnswer } from "./atlas-leadership-answer.js";
 import { ProjectLeadershipAnswer } from "./project-leadership-answer.js";
 import { ProjectDelayClarificationReview } from "./project-delay-clarification.js";
@@ -560,6 +560,8 @@ function App() {
   if (retentionKey && project.data && isCurrentProjectAdmission()) retainedProjectOwner.current = { key: retentionKey, value: project.data };
   const retainedProject = retainedProjectOwner.current?.key === retentionKey ? retainedProjectOwner.current.value : undefined;
   const projectVisible = Boolean(me.data && project.data && !me.isFetching && !me.isError && !project.isFetching && !project.isError && isCurrentProjectAdmission());
+  const useAtlasCommentAudit = project.data?.code === atlasReviewProjectCode &&
+    auth.data?.mode === "development" && auth.data.dataMode === "synthetic";
   const evidenceAdmission = React.useMemo(() => projectVisible ? Object.freeze({}) : null,
     [projectVisible, renderedSessionGeneration, selectionEpoch, projectAttempt, renderedIdentityIssuance, renderedProjectIssuance]);
   const setup = useProtectedQuery({
@@ -1111,10 +1113,10 @@ function App() {
                       scope={JSON.stringify([renderedSessionGeneration, selectionEpoch, projectAttempt,
                         renderedIdentityIssuance, renderedProjectIssuance, me.data.customerId, me.data.subject])}
                       request={projectRequest} isCurrent={isCurrentProjectAdmission} />}
-                  {projectVisible && project.data?.code === atlasReviewProjectCode &&
-                    auth.data?.mode === "development" && auth.data.dataMode === "synthetic" &&
-                    me.data?.roles.includes("pmo_admin") &&
-                    <AtlasCommentAudit key={JSON.stringify([renderedSessionGeneration, selectionEpoch, me.data.subject, project.data.id])}
+                  {projectVisible && project.data && me.data?.roles.includes("pmo_admin") &&
+                    <ProjectAudit key={JSON.stringify([renderedSessionGeneration, selectionEpoch, renderedIdentityIssuance,
+                      renderedProjectIssuance, me.data.subject, project.data.id, useAtlasCommentAudit])}
+                      kind={useAtlasCommentAudit ? "comment" : "report"}
                       projectId={project.data.id} request={projectRequest} isCurrent={isCurrentProjectAdmission} />}
                   {projectVisible && project.data?.code === atlasReviewProjectCode &&
                     auth.data?.mode === "development" && auth.data.dataMode === "synthetic" &&
