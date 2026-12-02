@@ -32,7 +32,7 @@ const inherited = Object.fromEntries(
     ([key]) => !/^(DOCKER_|COMPOSE_|PDAA_)/u.test(key),
   ),
 );
-const targetNames = ["api-xlsx", "operations", "web", "xlsx-proof", "acceptance", "xlsx-decoder"];
+const targetNames = ["api-xlsx", "operations", "web", "database", "xlsx-proof", "acceptance", "xlsx-decoder"];
 const names = Object.fromEntries(
   targetNames.map((name) => [name, "pdaa-" + name + ":" + run]),
 );
@@ -147,6 +147,7 @@ function exercise(profile) {
     PDAA_WORKER_IMAGE: "unused-worker:base",
     PDAA_WEB_IMAGE: images.web,
     PDAA_OPERATIONS_IMAGE: images.operations,
+    PDAA_DATABASE_IMAGE: images.database,
     PDAA_ACCEPTANCE_IMAGE: images["xlsx-proof"],
     PDAA_XLSX_API_IMAGE: images["api-xlsx"],
     PDAA_XLSX_DECODER_IMAGE: images["xlsx-decoder"],
@@ -342,6 +343,7 @@ function exercise(profile) {
     return info;
   };
   const db = container(database);
+  assert.equal(db.Image, images.database, "Rehearsal must run the built database image");
   assert.deepEqual(db.HostConfig.PortBindings ?? {}, {});
   const api = container("api");
   checkSocketBoundary(api, container("xlsx-decoder"), project);

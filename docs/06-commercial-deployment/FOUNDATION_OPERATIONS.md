@@ -10,7 +10,8 @@ image/license/signing gates and customer identity registration remain required.
 Use `deploy/customer/compose.yaml` with an external PostgreSQL 17 database that has
 pgvector available, or add `deploy/customer/bundled-database.yaml` for a persistent
 bundled database with no published database port. The bundled administrator is
-`postgres`; set `PDAA_ADMIN_USER=postgres`. Use one customer per dedicated cluster:
+`postgres`. Set `PDAA_ADMIN_USER=postgres` and set `PDAA_DATABASE_IMAGE` to the
+reviewed immutable bundled database image. Use one customer per dedicated cluster:
 the four `pdaa_*` role names are cluster-wide and must not already exist on first
 provisioning. Create the target from `template0`, with no application objects or
 extensions besides plpgsql. Provisioning installs vector and the worker schema.
