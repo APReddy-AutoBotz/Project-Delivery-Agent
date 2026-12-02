@@ -53,3 +53,8 @@ Reuse the existing API audit grants and table. The focused HTTP and database
 case verifies both sign-in modes, correlated rows, denied requests, read-only
 identity refresh and the response when recording fails. Revert the sign-in
 audit changes to roll back.
+
+The packaged identity remapping and expiry checks verify the one sign-in row
+against the browser response's request ID before continuing their permission
+and expiry checks. The invitation browser fixture holds the sign-in response
+and verifies that protected reads wait for it.

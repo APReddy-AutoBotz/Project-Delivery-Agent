@@ -935,8 +935,9 @@ async function request(
   token?: string,
   method = "GET",
   body?: unknown,
+  address = base,
 ) {
-  const response = await fetch(base + path, {
+  const response = await fetch(address + path, {
     method,
     headers: {
       ...(token ? { Authorization: "Bearer " + token } : {}),
@@ -1078,6 +1079,19 @@ it("SEC-ADM-004: customer OIDC system administrators can select and check an app
 });
 
 it("CI-FND-001: every actual serialized success matches its published schema and status", async () => {
+  const issuer = "https://identity.example.test";
+  const oidc = { ...config, AUTH_MODE: "oidc", OIDC_ISSUER: issuer, OIDC_AUDIENCE: "delivery-api" } as const;
+  const key = await generateKeyPair("ES256");
+  const token = await new SignJWT({}).setProtectedHeader({ alg: "ES256" })
+    .setSubject("verified-contract-user").setIssuer(issuer).setAudience("delivery-api")
+    .setIssuedAt().setExpirationTime("5m").sign(key.privateKey);
+  const { app: oidcApp } = await createApp(oidc, repository, new IdentityService(oidc, async () => key.publicKey));
+  try {
+    await oidcApp.listen(0, "127.0.0.1");
+    await request("/api/auth/session", 204, token, "POST", undefined, await oidcApp.getUrl());
+  } finally {
+    await oidcApp.close();
+  }
   expect(await request("/api/platform/outbound-shadow", 200, operator, "POST",
     { global: true, connectors: ["smtp"], actions: ["jira-comment"], expectedRevision: 0 }))
     .toMatchObject({ global: true, connectors: ["smtp"], actions: ["jira-comment"], revision: 1 });
@@ -1433,7 +1447,7 @@ it("CI-FND-001: every actual serialized success matches its published schema and
       .map((method) => method + " " + path),
   );
   expect([...covered].sort()).toEqual(declared.sort());
-  expect(covered.size).toBe(115);
+  expect(covered.size).toBe(116);
   assertContractSnapshot(
     spec,
     JSON.parse(

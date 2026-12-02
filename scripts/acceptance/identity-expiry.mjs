@@ -22,6 +22,7 @@ import {
   DatabaseScalarReconciliationRepository,
 } from "../../packages/data/dist/index.js";
 import { reserveScalarFixture } from "./scalar-reconciliation-fixture.mjs";
+import { verifySignInAudit } from "./sign-in-audit.mjs";
 
 export async function checkIdentityExpiry(browser) {
   guard();
@@ -129,7 +130,7 @@ export async function checkIdentityExpiry(browser) {
     const prefix = "/api/projects/" + fixture.projectId;
     const scalarPath =
       prefix + "/scalar-reconciliation-requests/" + created.request.id;
-    const baseline = await projection();
+    let baseline = await projection();
     await runtime.$disconnect();
     runtime = undefined;
     const grant = {
@@ -168,6 +169,8 @@ export async function checkIdentityExpiry(browser) {
       (request) =>
         request.url() === base + "/api/me" && request.method() === "GET",
     );
+    const signIn = page.waitForResponse((response) =>
+      response.url() === base + "/api/auth/session" && response.request().method() === "POST");
     await page.locator("#kc-login").click();
     const authorization = await (
       await authenticated
@@ -218,6 +221,7 @@ export async function checkIdentityExpiry(browser) {
     assert.equal(me.body.subject, claims.sub);
     assert.equal(me.body.customerId, process.env.CUSTOMER_ID);
     assert.deepEqual(me.body.roles, ["project_manager"]);
+    baseline = verifySignInAudit(baseline, await projection(), await signIn, me.body.customerId, claims.sub);
     const projects = await request("/api/projects");
     assert.equal(projects.status, 200);
     assert.deepEqual(

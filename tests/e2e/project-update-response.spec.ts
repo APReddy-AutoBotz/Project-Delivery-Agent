@@ -245,6 +245,9 @@ test("OIDC callback preserves the invitation locator and SDK expiry clears its d
   // native expiry timer outside Playwright's virtual clock on Linux.
   await page.clock.install();
   const issuer = "https://synthetic-identity.example";
+  let releaseSignIn!: () => void;
+  const signInReady = new Promise<void>((resolve) => { releaseSignIn = resolve; });
+  let identityReads = 0;
   const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type",
     "access-control-allow-methods": "GET,POST,OPTIONS" };
   await page.route(issuer + "/**", async (route) => {
@@ -274,7 +277,16 @@ test("OIDC callback preserves the invitation locator and SDK expiry clears its d
     const path = new URL(route.request().url()).pathname;
     const json = (value: unknown) => route.fulfill({ contentType: "application/json", body: JSON.stringify(value) });
     if (path === "/api/auth/config") return json({ mode: "oidc", dataMode: "synthetic", issuer, clientId: "synthetic-client", scope: "openid profile" });
-    if (path === "/api/me") return json({ customerId, subject: "recipient", roles: ["contributor"] });
+    if (path === "/api/auth/session") {
+      expect(route.request().method()).toBe("POST");
+      expect(route.request().headers().authorization).toBe("Bearer synthetic-oidc-token");
+      await signInReady;
+      return route.fulfill({ status: 204 });
+    }
+    if (path === "/api/me") {
+      identityReads++;
+      return json({ customerId, subject: "recipient", roles: ["contributor"] });
+    }
     if (path === "/api/projects") return json([]);
     if (path === "/api/project-setup") return json({ truncated: false, portfolios: [] });
     if (path === `/api/project-update-invitations/${locator}`) {
@@ -287,7 +299,15 @@ test("OIDC callback preserves the invitation locator and SDK expiry clears its d
     return route.fulfill({ status: 404, contentType: "application/json", body: "{}" });
   });
   await page.goto(`/update-requests/${locator}`);
-  await page.getByRole("button", { name: "Sign in with your organization" }).click();
+  const signIn = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/auth/session");
+  try {
+    await page.getByRole("button", { name: "Sign in with your organization" }).click();
+    await signIn;
+    expect(identityReads).toBe(0);
+    await expect(page.getByRole("region", { name: "Respond to update request" })).toHaveCount(0);
+  } finally {
+    releaseSignIn();
+  }
   await expect(page).toHaveURL(`http://localhost:5173/update-requests/${locator}`);
   await expect(page.getByRole("region", { name: "Respond to update request" })).toBeVisible();
   await page.getByRole("textbox", { name: "Your update (unconfirmed)" }).fill("Private OIDC draft");

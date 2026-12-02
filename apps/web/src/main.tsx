@@ -671,7 +671,7 @@ function App() {
           signal: verification.signal,
         });
         await discardResponse(result);
-        if (result.status !== 204) throw new Error("Sign-in unavailable");
+        if (result.status !== 204 || user.expired) throw new Error("Sign-in unavailable");
         if (active) {
           accessToken = user.access_token;
           advanceSession();
