@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { checkIdentityConfiguration } from "./customer-identity-host.mjs";
+import { includeSignInAuditInBackup } from "./sign-in-audit.mjs";
 import { assertEvidenceWorkflowReceipt } from "./evidence-workflow-receipt.mjs";
 import { assertCsvImportWorkflowReceipt } from "./csv-import-workflow-receipt.mjs";
 import {assertCsvComparisonWorkflowReceipt} from "./csv-comparison-workflow-receipt.mjs";
@@ -314,6 +315,13 @@ export async function customerProfiles({
                 disclosure,
               })
             : undefined;
+        if (identityConfiguration) {
+          // Remapping signs in after the original snapshot and before backup.
+          const backupStatePath = join(evidence, "backup-state.json");
+          const beforeRemapping = JSON.parse(readFileSync(backupStatePath, "utf8"));
+          const expectedBackup = includeSignInAuditInBackup(beforeRemapping, identityConfiguration.signInAudit);
+          writeFileSync(backupStatePath, JSON.stringify(expectedBackup, null, 2));
+        }
         const backupOutput = run(service("backup"), "backup", "capture");
         disclosure.add("execution-logs", backupOutput);
         const backupName = JSON.parse(

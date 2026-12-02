@@ -9,6 +9,7 @@ import {
   remainingRemappingTime,
   remappingTimeoutMs,
 } from "../scripts/acceptance/remapping-exchange.mjs";
+import { includeSignInAuditInBackup } from "../scripts/acceptance/sign-in-audit.mjs";
 import { waitForIdentityProvider } from "../scripts/acceptance/identity-readiness.mjs";
 
 it("INT-ADM-001: sign-in waits for real discovery and rejects invalid or unavailable metadata", async () => {
@@ -120,6 +121,10 @@ it("INT-ADM-001: canonical receipts require current identity, completed denials 
     databaseUnchanged: true,
     metadataMatched: true,
     deniedWrites: 2,
+    signInAudit: {
+      id: randomUUID(), correlationId: randomUUID(), customerId: randomUUID(), actor: "operator",
+      event: "auth.oidc.verified", detail: { actorKind: "human" }, occurredAt: new Date().toISOString(),
+    },
     channels: Object.fromEntries(
       [
         "browser-response-headers",
@@ -144,6 +149,7 @@ it("INT-ADM-001: canonical receipts require current identity, completed denials 
     { databaseUnchanged: false },
     { metadataMatched: false },
     { deniedWrites: 1 },
+    { signInAudit: { ...valid.signInAudit, detail: { actorKind: "human", bearer: "private" } } },
     { token: "private" },
     { channels: {} },
     {
@@ -163,4 +169,11 @@ it("INT-ADM-001: canonical receipts require current identity, completed denials 
     expect(() =>
       validateRemappingReceipt({ ...valid, ...patch }, current),
     ).toThrow(/^Identity configuration receipt invalid$/);
+  const prior = { ...valid.signInAudit, id: "00000000-0000-4000-8000-000000000001", correlationId: randomUUID() };
+  const baseline = { Customer: [{ id: valid.signInAudit.customerId }], AuditEvent: [prior], Project: [{ id: randomUUID() }] };
+  const expected = includeSignInAuditInBackup(baseline, valid.signInAudit);
+  expect(expected).toEqual({ ...baseline, AuditEvent: [prior, valid.signInAudit] });
+  expect(baseline.AuditEvent).toEqual([prior]);
+  expect(() => includeSignInAuditInBackup(expected, valid.signInAudit)).toThrow();
+  expect(() => includeSignInAuditInBackup(baseline, { ...valid.signInAudit, customerId: randomUUID() })).toThrow();
 });
