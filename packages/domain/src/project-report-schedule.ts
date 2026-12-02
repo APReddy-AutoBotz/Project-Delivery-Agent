@@ -36,6 +36,6 @@ export type ProjectReportRenderReceipt = z.infer<typeof projectReportRenderRecei
 
 export interface ScheduledProjectReportRepository {
   planScheduledProjectReports(schedule: ProjectReportSchedule): Promise<ProjectReportJob[]>;
-  prepareScheduledProjectReport(schedule: ProjectReportSchedule, job: ProjectReportJob, correlationId: string): Promise<PreparedProjectReport | null>;
-  recordScheduledProjectReport(schedule: ProjectReportSchedule, result: ProjectReportRenderReceipt, correlationId: string): Promise<void>;
+  prepareScheduledProjectReport(schedule: ProjectReportSchedule, job: ProjectReportJob, correlationId: string, jobId?: string): Promise<PreparedProjectReport | null>;
+  recordScheduledProjectReport(schedule: ProjectReportSchedule, result: ProjectReportRenderReceipt, correlationId: string, jobId?: string): Promise<void>;
 }

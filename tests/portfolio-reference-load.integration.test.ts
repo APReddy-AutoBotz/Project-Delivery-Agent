@@ -229,15 +229,21 @@ it("loads core portfolio data during scheduled Jira synchronization and report g
         AND (j.attempts<j.max_attempts OR j.locked_at IS NOT NULL)`;
     expect(reportCoverage.map(({ projectId }) => projectId).sort()).toEqual([...projectIds].sort());
 
-    const { detail } = await db.auditEvent.findFirstOrThrow({ where: reportScope, orderBy: { occurredAt: "asc" },
-      select: { detail: true } });
-    const { actorKind, ...receipt } = detail as {
+    const rendered = await db.auditEvent.findFirstOrThrow({ where: reportScope, orderBy: { occurredAt: "asc" },
+      select: { detail: true, correlationId: true } });
+    const { actorKind, jobId, ...receipt } = rendered.detail as {
       projectId: string; reportingPeriod: string; snapshotId: string; sha256: string; byteLength: number; actorKind: string;
+      jobId: string;
     };
-    expect(actorKind).toBe("service");
+    expect(actorKind).toBe("worker");
+    expect(jobId).toMatch(/^[1-9][0-9]{0,18}$/);
     expect(receipt.sha256).toMatch(/^[a-f0-9]{64}$/);
     expect(receipt.byteLength).toBeGreaterThan(0);
-    const frozen = await db.auditEvent.findUniqueOrThrow({ where: { id: receipt.snapshotId }, select: { detail: true } });
+    const frozen = await db.auditEvent.findUniqueOrThrow({ where: { id: receipt.snapshotId },
+      select: { detail: true, correlationId: true } });
+    expect(frozen.detail).toMatchObject({ actorKind: "worker", jobId });
+    expect(frozen.correlationId).not.toBe(rendered.correlationId);
+    expect(await db.connectorTaskReceipt.count({ where: { nonce: { in: [frozen.correlationId, rendered.correlationId] } } })).toBe(0);
     const reportUrl = `${origin}/api/projects/${receipt.projectId}/management-draft?snapshotId=scheduled`;
     expect((await fetch(reportUrl, { headers: headers[0] })).status).toBe(404);
     const preview = await fetch(reportUrl, { headers: await auth(reviewer) });

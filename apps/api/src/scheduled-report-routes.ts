@@ -1,7 +1,7 @@
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { z } from "zod";
 import {
-  ProjectUpdateError, projectReportJobSchema, projectReportRenderReceiptSchema, scheduledProjectReportPaths,
+  ProjectUpdateError, projectReportJobSchema, projectReportRenderReceiptSchema, scheduledProjectReportPaths, workflowJobIdSchema,
   type ScheduledProjectReportRepository,
 } from "@pdaa/domain";
 import { verifyConnectorTaskRequest, type Config } from "@pdaa/platform";
@@ -11,6 +11,7 @@ type Request = {
   path: string;
   url: string;
   rawBody?: Buffer;
+  correlationId: string;
   headers: Record<string, string | string[] | undefined>;
   get(name: string): string | undefined;
 };
@@ -19,6 +20,9 @@ type Response = {
   json(body: unknown): void;
 };
 const emptyCommand = z.strictObject({});
+const workerMetadata = { jobId: workflowJobIdSchema.optional() };
+const prepareCommand = projectReportJobSchema.extend(workerMetadata);
+const completeCommand = projectReportRenderReceiptSchema.extend(workerMetadata);
 type TaskNonceStore = {
   acceptTaskNonce(input: {
     nonce: string; keyId: string; timestampSeconds: string; body: Uint8Array; scheduledReport: true;
@@ -65,11 +69,11 @@ export function installScheduledReportRoutes(app: NestExpressApplication, config
         emptyCommand.parse(command);
         res.status(200).json(await repository.planScheduledProjectReports(schedule));
       } else if (path === paths.prepare) {
-        const job = projectReportJobSchema.parse(command);
-        res.status(200).json(await repository.prepareScheduledProjectReport(schedule, job, nonce));
+        const { jobId, ...job } = prepareCommand.parse(command);
+        res.status(200).json(await repository.prepareScheduledProjectReport(schedule, job, req.correlationId, jobId));
       } else {
-        const result = projectReportRenderReceiptSchema.parse(command);
-        await repository.recordScheduledProjectReport(schedule, result, nonce);
+        const { jobId, ...result } = completeCommand.parse(command);
+        await repository.recordScheduledProjectReport(schedule, result, req.correlationId, jobId);
         res.status(200).json({ recorded: true });
       }
     } catch (error) {
