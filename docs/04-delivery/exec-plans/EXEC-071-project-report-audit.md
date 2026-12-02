@@ -15,6 +15,12 @@ serialized contract case. Other audit events and retention policy remain part
 of STORY-034. Revert the read endpoint and its query to roll back. The audit
 ledger uses its existing schema and retention policy.
 
+The project view reuses the Atlas audit search controls for management reports.
+A PMO administrator can filter report actions by actor and time, see the report
+snapshot and request IDs, and page through older events. The Atlas demo keeps
+its comment receipt search. The browser checks the current project admission
+and validates the returned audit page before displaying results.
+
 ## Atlas comment audit
 
 For FR-AUD-002, FR-AUD-006 and FR-WRB-007, reuse the project audit scope
