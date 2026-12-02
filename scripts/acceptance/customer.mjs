@@ -5,6 +5,8 @@ import { execFileSync } from "node:child_process";
 import { chromium } from "@playwright/test";
 import { verifyBrowserToolchain } from "./browser-toolchain.mjs";
 import { closeCustomerBrowserSession } from "./customer-session.mjs";
+import { validateRemappingReceipt } from "./remapping-exchange.mjs";
+import { includeSignInAuditInBackup } from "./sign-in-audit.mjs";
 import { deliveryConcernStorageHash, exerciseDeliveryConcernWorkflow } from "./delivery-concern-workflow.mjs";
 import {
   exerciseScalarReconciliationWorkflow,
@@ -186,6 +188,16 @@ const save = (file, value) =>
   writeFileSync(`${output}/${file}.json`, JSON.stringify(value, null, 2));
 const read = (file) =>
   JSON.parse(readFileSync(`${output}/${file}.json`, "utf8"));
+function expectedBackupState() {
+  const baseline = read("backup-state");
+  if (profile !== "bundled") return baseline;
+  // Remapping verifies one additional sign-in before the actual backup.
+  const { identity } = read("identity-input");
+  assert.equal(identity.runId, env.PDAA_ACCEPTANCE_RUN_ID);
+  assert.equal(identity.profile, profile);
+  const { signInAudit } = validateRemappingReceipt(read("identity-remapping"), identity);
+  return includeSignInAuditInBackup(baseline, signInAudit);
+}
 async function projection(pool) {
   const result = {
     ...(await projectFactProjection(pool)),
@@ -983,9 +995,10 @@ try {
   } else if (phase === "after-upgrade") {
     // This phase starts after recreation; an old worker heartbeat cannot satisfy it.
     await ready(Date.now());
+    const expected = expectedBackupState();
     assert.deepEqual(
       await projection(db),
-      read("backup-state"),
+      expected,
       "Current-release upgrade must preserve data, grants, audit and migration history",
     );
     await verifyCanonicalPrivileges(db);
@@ -1000,7 +1013,7 @@ try {
     await verifyEngagementStoragePrivileges(db);
     await verifyProjectFactPrivileges(db);
     const state = await projection(db);
-    assert(state.AuditEvent.length > read("backup-state").AuditEvent.length);
+    assert(state.AuditEvent.length > expected.AuditEvent.length);
     save("source-state", state);
   } else if (phase === "restore-target") {
     await db.query("CREATE DATABASE pdaa_restore TEMPLATE template0");
@@ -1011,7 +1024,7 @@ try {
       connectionTimeoutMillis: 5000,
     });
     try {
-      assertUpdateCaptureRestoreProjection(await projection(restored), read("backup-state"));
+      assertUpdateCaptureRestoreProjection(await projection(restored), expectedBackupState());
       const deliveryConcern = read("golden-002-delivery-concern");
       assert.equal(await deliveryConcernStorageHash(restored, env.CUSTOMER_ID, deliveryConcern), deliveryConcern.storageHash);
       save("golden-002-delivery-concern", { ...deliveryConcern, restoreVerified: true });
