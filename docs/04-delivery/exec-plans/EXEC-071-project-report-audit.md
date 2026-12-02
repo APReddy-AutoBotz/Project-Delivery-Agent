@@ -85,3 +85,17 @@ the same ID for the assessment and reassessment claim, completion or failure.
 Dispatch uses it for the claim and the recorded capture, suppression or
 deferral. Direct synthetic fixture calls generate their own IDs. The existing
 signed scan and replacement worker cases verify the exact audit links.
+
+## Project workflow audit search
+
+For FR-AUD-006, PMO administrators can switch the project audit panel to
+workflow events and search by actor, action, request ID or time. The existing
+cursor pagination covers policy changes, assessments, response activity,
+provider drafting, delay decisions, reassessments and dispatch attempts.
+Project scope comes from the event's project ID or its linked reply or
+dispatch attempt. The response lists event metadata and request IDs. Report
+and Atlas comment views keep their existing specialized search.
+
+Use the existing Atlas and signed worker cases to check an actual reply and
+dispatch attempt, exact correlation, and current project isolation. A code
+revert removes the workflow search without changing the stored ledger.

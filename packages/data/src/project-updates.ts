@@ -39,6 +39,8 @@ import {
   projectReportApprovalSchema, projectReportApprovalRequestSchema, projectReportDecisionSchema,
   projectReportVersionSchema, projectReportDeliverySchema, projectReportEvents,
   projectReportAuditSearchSchema, projectReportAuditPageSchema, projectReportAuditPageSize, type ProjectReportAuditSearch,
+  projectDispatchAuditEvents, projectWorkflowAuditEvents, projectWorkflowAuditPageSchema, projectWorkflowAuditSearchSchema,
+  type ProjectWorkflowAuditSearch,
   type ProjectManagementDraft, type ProjectManagementSnapshot, type ProjectReportApproval, type ProjectReportDecision, type ProjectReportVersion,
   atlasReportApprovalRequestSchema, atlasReportDecisionSchema,
   atlasReportVersionSchema, atlasReportDistributionReceiptSchema, atlasReportRecipientSubject,
@@ -3582,11 +3584,42 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       await this.authorize(tx, current, projectId, false);
       type AuditRow = Omit<z.input<typeof projectReportAuditPageSchema.shape.entries.element>, "occurredAt"> & { occurredAt: Date };
       const page = await this.readProjectAuditPage<AuditRow>(tx, current.customerId, projectId,
-        parsed.data, Object.values(projectReportEvents), Prisma.sql`
+        parsed.data, Object.values(projectReportEvents), { projection: Prisma.sql`
           CASE WHEN event=${projectReportSavedEvent} THEN id::text ELSE detail->>'snapshotId' END AS "snapshotId",
           CASE WHEN event=${projectReportDecidedEvent} THEN detail->>'decision' END AS decision
-        `);
+        ` });
       return projectReportAuditPageSchema.parse(page);
+    }, "ReadCommitted");
+  }
+
+  async projectWorkflowAudit(actorValue: Actor, projectValue: string, search: ProjectWorkflowAuditSearch) {
+    const current = this.reportingActor(actorValue, "pmo_admin");
+    const projectId = parseProjectId(projectValue).toLowerCase();
+    const parsed = projectWorkflowAuditSearchSchema.safeParse(search);
+    if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
+    return this.transaction(async (tx) => {
+      await this.authorize(tx, current, projectId, false);
+      const correlation = parsed.data.correlationId?.toLowerCase();
+      const filter = correlation ? Prisma.sql`AND lower(audit."correlationId")=${correlation}` : Prisma.empty;
+      // These events use foreign records for the authoritative project association.
+      const projectScope = Prisma.sql`
+        CASE
+          WHEN event IN (${Prisma.join([...projectDispatchAuditEvents])}) THEN EXISTS (
+            SELECT 1 FROM public."ProjectUpdateDispatchAttempt" attempt
+            WHERE attempt."customerId"=audit."customerId" AND attempt."projectId"=${projectId}::uuid
+              AND attempt."auditEventId"=audit.id
+          )
+          WHEN event='project_update.response.recorded' THEN EXISTS (
+            SELECT 1 FROM public."ProjectUpdateResponse" reply
+            WHERE reply."customerId"=audit."customerId" AND reply."projectId"=${projectId}::uuid
+              AND reply."auditEventId"=audit.id
+          )
+          ELSE detail->>'projectId'=${projectId}
+        END`;
+      type AuditRow = Omit<z.input<typeof projectWorkflowAuditPageSchema.shape.entries.element>, "occurredAt"> & { occurredAt: Date };
+      const page = await this.readProjectAuditPage<AuditRow>(tx, current.customerId, projectId,
+        parsed.data, [...projectWorkflowAuditEvents], { filter, projectScope });
+      return projectWorkflowAuditPageSchema.parse(page);
     }, "ReadCommitted");
   }
 
@@ -3601,7 +3634,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       type AuditRow = Omit<z.input<typeof atlasCommentAuditPageSchema.shape.entries.element>, "occurredAt"> & { occurredAt: Date };
       const approvalId = parsed.data.approvalId?.toLowerCase();
       const page = await this.readProjectAuditPage<AuditRow>(tx, current.customerId, projectId,
-        parsed.data, Object.values(atlasCommentAuditEvents), Prisma.sql`
+        parsed.data, Object.values(atlasCommentAuditEvents), { projection: Prisma.sql`
           detail->>'approvalId' AS "approvalId",
           CASE WHEN event=${atlasDecidedEvent} THEN id::text ELSE detail->>'decisionId' END AS "decisionId",
           CASE
@@ -3629,25 +3662,27 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           CASE WHEN event IN (${atlasCommentAttemptEvent},${atlasCommentUnverifiedEvent})
             THEN (detail->>'sourceRevision')::int END AS "sourceRevision",
           CASE WHEN event=${atlasCommentEvent} THEN (detail->>'fixtureRevision')::int END AS "fixtureRevision"
-        `, approvalId ? Prisma.sql`AND detail->>'approvalId'=${approvalId}` : Prisma.empty);
+        `, filter: approvalId ? Prisma.sql`AND detail->>'approvalId'=${approvalId}` : undefined });
       return atlasCommentAuditPageSchema.parse(page);
     }, "ReadCommitted");
   }
 
   private async readProjectAuditPage<Row extends { id: string; occurredAt: Date }>(
     tx: Tx, customerId: string, projectId: string, search: Omit<ProjectReportAuditSearch, "event"> & { event?: string },
-    events: string[], projection: Prisma.Sql, scope = Prisma.empty,
+    events: string[], {
+      projection, filter = Prisma.empty, projectScope = Prisma.sql`detail->>'projectId'=${projectId}`,
+    }: { projection?: Prisma.Sql; filter?: Prisma.Sql; projectScope?: Prisma.Sql } = {},
   ) {
     const { actor = null, event = null, after = null, from = null, until = null } = search;
     const rows = await tx.$queryRaw<Row[]>`
       WITH matching AS (
-        SELECT id, actor, event, "occurredAt", "correlationId", ${projection}
+        SELECT id, actor, event, "occurredAt", "correlationId" ${projection ? Prisma.sql`, ${projection}` : Prisma.empty}
         FROM public."AuditEvent" audit
-        WHERE "customerId"=${customerId}::uuid AND detail->>'projectId'=${projectId}
+        WHERE "customerId"=${customerId}::uuid AND (${projectScope})
           AND event IN (${Prisma.join(events)})
           AND (${actor}::text IS NULL OR actor=${actor}) AND (${event}::text IS NULL OR event=${event})
           AND (${from}::timestamptz IS NULL OR "occurredAt">=(${from}::timestamptz AT TIME ZONE 'UTC'))
-          AND (${until}::timestamptz IS NULL OR "occurredAt"<(${until}::timestamptz AT TIME ZONE 'UTC')) ${scope}
+          AND (${until}::timestamptz IS NULL OR "occurredAt"<(${until}::timestamptz AT TIME ZONE 'UTC')) ${filter}
       )
       SELECT entry.* FROM matching entry
       WHERE ${after}::uuid IS NULL OR EXISTS (

@@ -1,0 +1,53 @@
+import { z } from "zod";
+import { canonicalSubjectSchema } from "./canonical-project.js";
+import { projectAuditFilters, projectReportAuditPageSize, validProjectAuditWindow } from "./project-management-draft.js";
+
+export const projectDispatchAuditEvents = [
+  "project_update.stage.claimed",
+  "project_update.stage.released",
+  "project_update.stage.deferred",
+  "project_update.stage.suppressed",
+  "project_update.stage.captured",
+] as const;
+
+export const projectWorkflowAuditEvents = [
+  "project_update.policy.changed",
+  "project_update.assessed",
+  "outbound.project_shadow.changed",
+  "project_update.response.recorded",
+  "project_update.response.status_confirmed",
+  "project_update.response.forecast_confirmed",
+  "project_update.response.interpretation_started",
+  "project_update.response.interpreted",
+  "leadership.draft.started",
+  "leadership.draft.finished",
+  "project_delay.clarification_requested",
+  "project_delay.cause_confirmed",
+  "ingestion.reassessment.queued",
+  "ingestion.reassessment.claimed",
+  "ingestion.reassessment.completed",
+  "ingestion.reassessment.blocked",
+  "ingestion.reassessment.failed",
+  "ingestion.reassessment.contention",
+  "ingestion.reassessment.retried",
+  ...projectDispatchAuditEvents,
+] as const;
+
+const workflowEvent = z.enum(projectWorkflowAuditEvents);
+export const projectWorkflowAuditSearchSchema = z.strictObject({
+  ...projectAuditFilters,
+  actor: canonicalSubjectSchema.optional(),
+  event: workflowEvent.optional(),
+  correlationId: z.uuid().optional(),
+}).refine(validProjectAuditWindow);
+export type ProjectWorkflowAuditSearch = z.infer<typeof projectWorkflowAuditSearchSchema>;
+
+export const projectWorkflowAuditPageSchema = z.strictObject({
+  projectId: z.uuid(),
+  next: z.uuid().nullable(),
+  entries: z.array(z.strictObject({
+    id: z.uuid(), actor: canonicalSubjectSchema, event: workflowEvent,
+    occurredAt: z.iso.datetime({ precision: 3 }), correlationId: z.uuid(),
+  })).max(projectReportAuditPageSize),
+});
+export type ProjectWorkflowAuditPage = z.infer<typeof projectWorkflowAuditPageSchema>;
