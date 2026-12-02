@@ -161,6 +161,20 @@ export async function applyBusinessTableGrants(client: Pick<Client, "query">) {
     REVOKE ALL ON FUNCTION public.guard_update_issuance_gate(),public.guard_update_capture_birth(),public.guard_update_invitation_birth(),public.guard_update_response_birth(),public.guard_update_capture_content(),public.require_update_capture_complete(),public.lock_update_issuance_gate(uuid),public.purge_update_capture_content(uuid) FROM PUBLIC,pdaa_api,pdaa_worker,pdaa_backup;
     GRANT EXECUTE ON FUNCTION public.lock_update_issuance_gate(uuid),public.purge_update_capture_content(uuid) TO pdaa_api;
     GRANT SELECT ON ALL TABLES IN SCHEMA public TO pdaa_backup;
+    -- Restore discards function ACLs. Recreate the worker-only entry point when installed.
+    DO $ingestion_retention_acl$
+    DECLARE target regprocedure := to_regprocedure('public.purge_expired_ingestion_proposal_content(uuid,text)');
+    BEGIN
+      IF target IS NOT NULL THEN
+        IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid=target
+          AND p.proowner=to_regrole('pdaa_migrate') AND p.prosecdef
+          AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp']) THEN
+          RAISE EXCEPTION 'Unexpected ingestion retention function boundary';
+        END IF;
+        REVOKE ALL ON FUNCTION public.purge_expired_ingestion_proposal_content(uuid,text) FROM PUBLIC,pdaa_api,pdaa_worker,pdaa_backup;
+        GRANT EXECUTE ON FUNCTION public.purge_expired_ingestion_proposal_content(uuid,text) TO pdaa_worker;
+      END IF;
+    END $ingestion_retention_acl$;
     -- pg_restore --no-acl recreates PUBLIC EXECUTE. Historical rehearsal
     -- prefixes can omit this family only before the recorded migration.
     DO $xlsx_acl$
