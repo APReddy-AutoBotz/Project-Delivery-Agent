@@ -117,6 +117,7 @@ export * from "./project-update-engagement.js";
 export * from "./project-update-capture.js";
 export * from "./project-leadership-answer.js";
 export * from "./project-management-draft.js";
+export * from "./project-workflow-audit.js";
 export * from "./project-report-schedule.js";
 export * from "./atlas-update-approval.js";
 export * from "./delivery-advice.js";

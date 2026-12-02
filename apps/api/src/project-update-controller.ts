@@ -36,6 +36,7 @@ import {
   projectManagementSnapshotSelectorSchema,
   projectReportApprovalRequestSchema,
   projectReportAuditSearchSchema,
+  projectWorkflowAuditSearchSchema,
   projectReportDecisionSchema,
   projectReportVersionSchema,
   ingestionReassessmentRetrySchema,
@@ -101,6 +102,7 @@ export const unavailableProjectUpdateRepository: ProjectUpdateRepository = {
   async decideProjectReportApproval() { throw new ProjectUpdateError("DENIED"); },
   async deliverProjectReport() { throw new ProjectUpdateError("DENIED"); },
   async projectReportAudit() { throw new ProjectUpdateError("DENIED"); },
+  async projectWorkflowAudit() { throw new ProjectUpdateError("DENIED"); },
   async atlasCommentAudit() { throw new ProjectUpdateError("DENIED"); },
   async atlasManagementSnapshot() { throw new ProjectUpdateError("DENIED"); },
   async createAtlasManagementSnapshot() { throw new ProjectUpdateError("DENIED"); },
@@ -365,6 +367,15 @@ export class ProjectUpdateController {
     const search = projectReportAuditSearchSchema.safeParse(query);
     if (!search.success) throw new HttpException("", 400);
     return this.run(() => this.repository.projectReportAudit(actor, this.projectId(rawId), search.data));
+  }
+
+  @Get("workflow-audit")
+  async projectWorkflowAudit(@Req() req: Request, @Param("id") rawId: string, @Query() query: unknown) {
+    const actor = await this.actor(req);
+    if (!actor.roles.includes("pmo_admin")) throw new HttpException("", 404);
+    const search = projectWorkflowAuditSearchSchema.safeParse(query);
+    if (!search.success) throw new HttpException("", 400);
+    return this.run(() => this.repository.projectWorkflowAudit(actor, this.projectId(rawId), search.data));
   }
 
   @Get("atlas-comment-audit")

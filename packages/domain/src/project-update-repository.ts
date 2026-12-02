@@ -14,6 +14,7 @@ import type { LeadershipDraftAuditInput, LeadershipDraftAuditOutcome, ProjectDel
 import type { ProjectManagementDraft, ProjectManagementSnapshot, ProjectReportAuditPage, ProjectReportAuditSearch,
   ProjectReportDecision, ProjectReportVersion } from "./project-management-draft.js";
 import type { UpdateAdviceSnapshot } from "./update-advice.js";
+import type { ProjectWorkflowAuditPage, ProjectWorkflowAuditSearch } from "./project-workflow-audit.js";
 
 export interface ProjectUpdateRepository {
   updateSuggestions(actor: Actor, projectId: string): Promise<UpdateAdviceSnapshot>;
@@ -57,6 +58,7 @@ export interface ProjectUpdateRepository {
   decideProjectReportApproval(actor: Actor, projectId: string, decision: ProjectReportDecision, correlationId: string): Promise<ProjectManagementSnapshot>;
   deliverProjectReport(actor: Actor, projectId: string, version: ProjectReportVersion, correlationId: string): Promise<ProjectManagementSnapshot>;
   projectReportAudit(actor: Actor, projectId: string, search: ProjectReportAuditSearch): Promise<ProjectReportAuditPage>;
+  projectWorkflowAudit(actor: Actor, projectId: string, search: ProjectWorkflowAuditSearch): Promise<ProjectWorkflowAuditPage>;
   atlasCommentAudit(actor: Actor, projectId: string, search: AtlasCommentAuditSearch): Promise<AtlasCommentAuditPage>;
   atlasManagementSnapshot(actor: Actor, projectId: string, snapshotId?: string): Promise<AtlasManagementSnapshot | null>;
   createAtlasManagementSnapshot(actor: Actor, projectId: string, correlationId: string): Promise<AtlasManagementSnapshot>;

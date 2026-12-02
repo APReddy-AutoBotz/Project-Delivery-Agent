@@ -1224,6 +1224,13 @@ it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagemen
       id: { in: attempts.filter((row) => row.event !== "ENQUEUED").map((row) => row.auditEventId) },
     }, select: { correlationId: true } });
     expect(dispatchAudit).toEqual([{ correlationId: dispatched.requestId }, { correlationId: dispatched.requestId }]);
+    const workflow = await f.capture.projectWorkflowAudit(f.admin, f.projectId,
+      { correlationId: String(dispatched.requestId).toUpperCase() });
+    const auditedAttempts = workflow.entries.filter((entry) => entry.event.startsWith("project_update.stage."));
+    expect(auditedAttempts.map((entry) => entry.event).sort()).toEqual([
+      "project_update.stage.claimed", weekend ? "project_update.stage.deferred" : "project_update.stage.captured",
+    ].sort());
+    expect(auditedAttempts.map((entry) => entry.correlationId)).toEqual([dispatched.requestId, dispatched.requestId]);
     const orphaned = await queued();
     expect(orphaned).toEqual(["before-dispatch", "before-ack"].map((phase) => ({
       key: `${keyId}:${phase}`, lockedBy: expect.any(String),

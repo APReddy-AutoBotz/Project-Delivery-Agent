@@ -104,6 +104,8 @@ import {
   projectReportApprovalRequestSchema,
   projectReportAuditPageSchema,
   projectReportAuditSearchSchema,
+  projectWorkflowAuditPageSchema,
+  projectWorkflowAuditSearchSchema,
   atlasCommentAuditPageSchema,
   atlasCommentAuditSearchSchema,
   projectReportDecisionSchema,
@@ -354,6 +356,10 @@ export const contracts: Record<string, RouteContract> = {
   "get /api/projects/{id}/management-report-audit": {
     status: 200, response: projectReportAuditPageSchema, parameters: { id: z.uuid() },
     query: projectReportAuditSearchSchema.shape, errors: [400, 404, 503],
+  },
+  "get /api/projects/{id}/workflow-audit": {
+    status: 200, response: projectWorkflowAuditPageSchema, parameters: { id: z.uuid() },
+    query: projectWorkflowAuditSearchSchema.shape, errors: [400, 404, 503],
   },
   "get /api/projects/{id}/atlas-comment-audit": {
     status: 200, response: atlasCommentAuditPageSchema, parameters: { id: z.uuid() },

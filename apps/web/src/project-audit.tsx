@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { AtlasCommentAuditPage, ProjectReportAuditPage } from "@pdaa/domain";
+import type { AtlasCommentAuditPage, ProjectReportAuditPage, ProjectWorkflowAuditPage } from "@pdaa/domain";
 import { Button, SelectField, TextField } from "./components.js";
 import { uuid } from "./evidence-state.js";
 import type { RequestFn } from "./request-types.js";
 
-type AuditPage = AtlasCommentAuditPage | ProjectReportAuditPage;
+type AuditPage = AtlasCommentAuditPage | ProjectReportAuditPage | ProjectWorkflowAuditPage;
+type AuditKind = "comment" | "report" | "workflow";
 const commentEvents = {
   "atlas_demo.approval.decided": "Approval decision",
   "atlas_demo.comment.attempt_started": "Attempt started",
@@ -18,6 +19,37 @@ const reportEvents = {
   "project_report.approval.decided": "Approval decision",
   "project_report.delivered": "Report delivered",
 } satisfies Record<ProjectReportAuditPage["entries"][number]["event"], string>;
+const workflowEvents = {
+  "project_update.policy.changed": "Update policy changed",
+  "project_update.assessed": "Update assessed",
+  "outbound.project_shadow.changed": "Project shadow settings changed",
+  "project_update.response.recorded": "Reply recorded",
+  "project_update.response.status_confirmed": "Reply status confirmed",
+  "project_update.response.forecast_confirmed": "Reply forecast confirmed",
+  "project_update.response.interpretation_started": "Reply interpretation started",
+  "project_update.response.interpreted": "Reply interpretation finished",
+  "leadership.draft.started": "Leadership draft started",
+  "leadership.draft.finished": "Leadership draft finished",
+  "project_delay.clarification_requested": "Delay clarification requested",
+  "project_delay.cause_confirmed": "Delay cause confirmed",
+  "ingestion.reassessment.queued": "Reassessment queued",
+  "ingestion.reassessment.claimed": "Reassessment claimed",
+  "ingestion.reassessment.completed": "Reassessment completed",
+  "ingestion.reassessment.blocked": "Reassessment blocked",
+  "ingestion.reassessment.failed": "Reassessment failed",
+  "ingestion.reassessment.contention": "Reassessment deferred due to contention",
+  "ingestion.reassessment.retried": "Reassessment retried",
+  "project_update.stage.claimed": "Update stage claimed",
+  "project_update.stage.released": "Update stage released",
+  "project_update.stage.deferred": "Update stage deferred",
+  "project_update.stage.suppressed": "Update stage suppressed",
+  "project_update.stage.captured": "Update stage captured",
+} satisfies Record<ProjectWorkflowAuditPage["entries"][number]["event"], string>;
+const auditViews = {
+  comment: { title: "Atlas comment audit", label: "Comment audit", endpoint: "atlas-comment-audit", events: commentEvents },
+  report: { title: "Management report audit", label: "Report audit", endpoint: "management-report-audit", events: reportEvents },
+  workflow: { title: "Project workflow audit", label: "Workflow audit", endpoint: "workflow-audit", events: workflowEvents },
+};
 const outcomes = {
   APPROVED: "Approved",
   REJECTED: "Rejected",
@@ -35,34 +67,48 @@ const errorLabels = {
 const identifier = (value: unknown) => typeof value === "string" && uuid.test(value);
 const revision = (value: unknown) => value === null || Number.isSafeInteger(value);
 
-function validAuditPage(page: AuditPage, projectId: string, comment: boolean) {
+function validAuditPage(page: AuditPage, projectId: string, kind: AuditKind) {
   if (page?.projectId !== projectId || !Array.isArray(page.entries) || page.entries.length > 30 ||
       (page.next !== null && !identifier(page.next))) return false;
   return page.entries.every((entry) => {
-    if (!entry || !identifier(entry.id) || !identifier(entry.correlationId) ||
+    if (!entry || typeof entry !== "object" || !identifier(entry.id) || !identifier(entry.correlationId) ||
         typeof entry.actor !== "string" || !entry.actor.length || entry.actor.length > 200 ||
         typeof entry.occurredAt !== "string" || !Number.isFinite(Date.parse(entry.occurredAt))) return false;
     if ("approvalId" in entry) {
-      return comment && Object.hasOwn(commentEvents, entry.event) && Object.hasOwn(outcomes, entry.outcome) &&
+      return kind === "comment" && Object.hasOwn(commentEvents, entry.event) && Object.hasOwn(outcomes, entry.outcome) &&
         identifier(entry.approvalId) && (entry.attemptId === null || identifier(entry.attemptId)) &&
         (entry.errorClass === null || Object.hasOwn(errorLabels, entry.errorClass)) &&
         revision(entry.sourceRevision) && revision(entry.fixtureRevision);
     }
-    return !comment && Object.hasOwn(reportEvents, entry.event) && identifier(entry.snapshotId) &&
-      (entry.decision === null || entry.decision === "APPROVED" || entry.decision === "REJECTED");
+    if ("snapshotId" in entry)
+      return kind === "report" && Object.hasOwn(reportEvents, entry.event) && identifier(entry.snapshotId) &&
+        (entry.decision === null || entry.decision === "APPROVED" || entry.decision === "REJECTED");
+    return kind === "workflow" && Object.hasOwn(workflowEvents, entry.event);
   });
 }
 
-export function ProjectAudit({ kind, projectId, request, isCurrent }: {
-  kind: "comment" | "report"; projectId: string; request: RequestFn; isCurrent: () => boolean;
-}) {
-  const comment = kind === "comment";
-  const title = comment ? "Atlas comment audit" : "Management report audit";
-  const label = comment ? "Comment audit" : "Report audit";
-  const events = comment ? commentEvents : reportEvents;
+type AuditScope = { projectId: string; request: RequestFn; isCurrent: () => boolean };
+
+export function ProjectAudit({ kind, ...scope }: AuditScope & { kind: "comment" | "report" }) {
+  const [showWorkflow, setShowWorkflow] = useState(false);
+  const selected = showWorkflow ? "workflow" : kind;
+  const { title } = auditViews[selected];
+  return <section className="panel" aria-label={title}>
+    <h2>{title}</h2>
+    <SelectField label="Audit history" value={selected}
+      onChange={(event) => setShowWorkflow(event.currentTarget.value === "workflow")}>
+      <option value={kind}>{auditViews[kind].title}</option>
+      <option value="workflow">Project workflow audit</option>
+    </SelectField>
+    <ProjectAuditSearch key={selected} kind={selected} {...scope} />
+  </section>;
+}
+
+function ProjectAuditSearch({ kind, projectId, request, isCurrent }: AuditScope & { kind: AuditKind }) {
+  const { label, endpoint, events } = auditViews[kind];
   const inFlight = useRef<AbortController | null>(null);
   const [result, setResult] = useState<{ page: AuditPage; query: string } | null>(null);
-  const [state, setState] = useState<"idle" | "loading" | "unavailable" | "invalid">("idle");
+  const [state, setState] = useState<"idle" | "loading" | "unavailable" | "invalid" | "invalid-request">("idle");
   useEffect(() => () => inFlight.current?.abort(), []);
 
   async function load(query: string, after?: string) {
@@ -76,11 +122,10 @@ export function ProjectAudit({ kind, projectId, request, isCurrent }: {
     setResult(null);
     setState("loading");
     try {
-      const endpoint = comment ? "atlas-comment-audit" : "management-report-audit";
       const page = await request<AuditPage>(
         `/projects/${projectId}/${endpoint}?${search}`, { signal: controller.signal, redirect: "error" },
         65_536, undefined, undefined, active, 200);
-      if (!validAuditPage(page, projectId, comment)) throw new Error("Audit page is unavailable");
+      if (!validAuditPage(page, projectId, kind)) throw new Error("Audit page is unavailable");
       if (active()) { setResult({ page, query }); setState("idle"); }
     } catch {
       if (active()) setState("unavailable");
@@ -93,7 +138,7 @@ export function ProjectAudit({ kind, projectId, request, isCurrent }: {
     inFlight.current?.abort();
     setResult(null);
     const form = new FormData(event.currentTarget), params = new URLSearchParams();
-    for (const name of ["actor", "event", "approvalId"] as const) {
+    for (const name of ["actor", "event", "approvalId", "correlationId"] as const) {
       const value = String(form.get(name) ?? "").trim();
       if (value) params.set(name, value);
     }
@@ -106,19 +151,21 @@ export function ProjectAudit({ kind, projectId, request, isCurrent }: {
     }
     const from = params.get("from"), until = params.get("until");
     if (from && until && from >= until) { setState("invalid"); return; }
+    const correlation = params.get("correlationId");
+    if (correlation && !identifier(correlation.toLowerCase())) { setState("invalid-request"); return; }
     void load(params.toString());
   }
 
   return (
-    <section className="panel" aria-label={title}>
-      <h2>{title}</h2>
+    <>
       <form className="access-grant-fields" onSubmit={search}>
         <TextField label="Actor" name="actor" maxLength={256} />
         <SelectField label="Action" name="event">
           <option value="">All actions</option>
           {Object.entries(events).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </SelectField>
-        {comment && <TextField label="Approval ID" name="approvalId" maxLength={36} />}
+        {kind === "comment" && <TextField label="Approval ID" name="approvalId" maxLength={36} />}
+        {kind === "workflow" && <TextField label="Request ID" name="correlationId" maxLength={36} />}
         <TextField label="From (local time)" name="from" type="datetime-local" />
         <TextField label="Before (local time)" name="until" type="datetime-local" />
         <Button className="secondary" type="submit">Search {kind} audit</Button>
@@ -126,10 +173,12 @@ export function ProjectAudit({ kind, projectId, request, isCurrent }: {
       {state === "loading" && <p role="status">Loading {kind} audit…</p>}
       {state === "unavailable" && <p role="alert">{label} is unavailable.</p>}
       {state === "invalid" && <p role="alert">Enter a valid date range.</p>}
+      {state === "invalid-request" && <p role="alert">Enter a valid request ID.</p>}
       {state === "idle" && result && (result.page.entries.length ? <>
         <ul>
           {result.page.entries.map((entry) => <li key={entry.id}>
-            <strong>{"approvalId" in entry ? outcomes[entry.outcome] : reportEvents[entry.event]}</strong> by {entry.actor}{" · "}
+            <strong>{"approvalId" in entry ? outcomes[entry.outcome]
+              : "snapshotId" in entry ? reportEvents[entry.event] : workflowEvents[entry.event]}</strong> by {entry.actor}{" · "}
             <time dateTime={entry.occurredAt}>{new Date(entry.occurredAt).toLocaleString()}</time>
             {"approvalId" in entry ? <>
               <p>Approval {entry.approvalId} · Request {entry.correlationId}</p>
@@ -137,15 +186,15 @@ export function ProjectAudit({ kind, projectId, request, isCurrent }: {
               {entry.errorClass && <p>{errorLabels[entry.errorClass]}</p>}
               {entry.sourceRevision !== null && <p>Source revision {entry.sourceRevision}</p>}
               {entry.fixtureRevision !== null && <p>Fixture revision {entry.fixtureRevision}</p>}
-            </> : <>
+            </> : "snapshotId" in entry ? <>
               <p>Snapshot {entry.snapshotId} · Request {entry.correlationId}</p>
               {entry.decision && <p>{entry.decision === "APPROVED" ? "Approved" : "Rejected"}</p>}
-            </>}
+            </> : <p>Request {entry.correlationId}</p>}
           </li>)}
         </ul>
         {result.page.next && <Button className="secondary"
           onClick={() => void load(result.query, result.page.next!)}>Older events</Button>}
       </> : <p>No {kind} actions match.</p>)}
-    </section>
+    </>
   );
 }
