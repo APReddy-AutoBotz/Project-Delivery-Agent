@@ -189,7 +189,8 @@ it("rebuilds finite released and ingestion function boundaries before granting o
     "public.require_authority_published()",
     "public.require_canonical_state_binding_sealed()",
   ];
-  expect(revoked).toHaveLength(20);
+  const ingestionRetentionFunction = "public.purge_expired_ingestion_proposal_content(uuid,text)";
+  expect(revoked).toHaveLength(21);
   expect(
     revoked
       .flatMap((match) => splitFunctionSignatures(match[1]!))
@@ -203,6 +204,7 @@ it("rebuilds finite released and ingestion function boundaries before granting o
       ...ingestionSignatures,
       "public.guard_ingestion_reconfiguration_scope()",
       "public.guard_ingestion_retention()",
+      ingestionRetentionFunction,
       ...updateValidators,
       ...updateGuards,
       ...captureGuards,
@@ -269,7 +271,9 @@ it("rebuilds finite released and ingestion function boundaries before granting o
     }
   expect([
     ...sql.matchAll(/^\s*(?:GRANT|REVOKE) [^;]*ON FUNCTION [^;]+;/gm),
-  ]).toHaveLength(36);
+  ]).toHaveLength(38);
+  expect(Array.from(sql.matchAll(/GRANT EXECUTE ON FUNCTION ([^;]+) TO pdaa_worker;/g), (match) => match[1]))
+    .toEqual([ingestionRetentionFunction]);
   expect(sql).toContain(
     "REVOKE ALL ON FUNCTION public.admit_source_observation(uuid,uuid,uuid,uuid,integer,text,uuid) FROM pdaa_source_acceptance;",
   );

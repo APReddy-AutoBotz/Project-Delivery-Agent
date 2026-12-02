@@ -15,6 +15,7 @@ import { verifyXlsxReviewPrivileges } from "./xlsx-reviewed-import.mjs";
 import { verifyXlsxCataloguePrivileges } from "./xlsx-source-provision.mjs";
 const { Pool } = createRequire(new URL("../../packages/data/package.json", import.meta.url))("pg");
 const roles = ["pdaa_api", "pdaa_worker", "pdaa_backup", "pdaa_migrate"];
+const ingestionRetentionFunction = "public.purge_expired_ingestion_proposal_content(uuid,text)";
 const functions = ['valid_ingestion_reassessment_row(public."IngestionProjectReassessment")',
   "valid_ingestion_project_reassessment(uuid)", "guard_ingestion_project_reassessment()",
   "require_ingestion_reassessment_complete()", "lock_ingestion_reassessment_preview()",
@@ -65,6 +66,14 @@ async function currentRoles(pool) {
   return (await pool.query("SELECT rolname FROM pg_roles WHERE rolname=ANY($1) ORDER BY rolname", [roles])).rows.map((row) => row.rolname);
 }
 async function privateBoundary(pool, presentRoles) {
+  const retention = (await pool.query(`
+    SELECT p.prosecdef AS definer,
+      p.proowner=CASE WHEN $2 THEN to_regrole('pdaa_migrate') ELSE current_user::regrole END AS owner,
+      EXISTS (SELECT 1 FROM aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
+        WHERE a.grantee=0 AND a.privilege_type='EXECUTE') AS "publicExecute"
+    FROM pg_catalog.pg_proc p WHERE p.oid=to_regprocedure($1)`,
+  [ingestionRetentionFunction, presentRoles.includes("pdaa_worker")])).rows[0];
+  assert.deepEqual(retention, { definer: true, owner: true, publicExecute: false });
   await verifyCsvComparisonPrivileges(pool,presentRoles);
   await verifyXlsxReceiptCodec(pool,{roles:presentRoles});
   assert.equal((await pool.query("SELECT to_regprocedure('public.guard_ingestion_reconfiguration_scope()') IS NOT NULL AS present")).rows[0].present, true);
@@ -77,6 +86,8 @@ async function privateBoundary(pool, presentRoles) {
     WHERE c.oid='public."IngestionProjectReassessment"'::regclass AND a.grantee=0`)).rows[0].n, 0);
   const columns = (await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='IngestionProjectReassessment'")).rows;
   for (const role of presentRoles) {
+    assert.equal((await pool.query("SELECT has_function_privilege($1,$2,'EXECUTE') AS allowed",
+      [role, ingestionRetentionFunction])).rows[0].allowed, role === "pdaa_worker");
     for (const name of functions)
       assert.equal((await pool.query("SELECT has_function_privilege($1,$2,'EXECUTE') AS allowed", [role, "public." + name])).rows[0].allowed,
         role === "pdaa_api" && apiFunctions.has(name), role + "/" + name);
@@ -129,7 +140,7 @@ export async function verifyIngestionRoleBootstrap(sourceUrl) {
   const url = new URL(sourceUrl);
   assert(["127.0.0.1", "localhost"].includes(url.hostname)); assert.equal(url.pathname, "/postgres");
   const creator = new Pool({ connectionString: url.toString() });
-  const migrations = readMigrations("packages/data/prisma/migrations"); assert.equal(migrations.length, 43);
+  const migrations = readMigrations("packages/data/prisma/migrations"); assert.equal(migrations.length, 44);
   try {
     assert.deepEqual((await creator.query("SELECT datname FROM pg_database ORDER BY datname")).rows.map((row) => row.datname), ["postgres", "template0", "template1"]);
     assert.deepEqual(await currentRoles(creator), []);
@@ -184,10 +195,12 @@ export async function verifyIngestionRoleBootstrap(sourceUrl) {
         await pool.query("ALTER FUNCTION " + xlsxSourceCatalogueApi + " OWNER TO pdaa_migrate");
         await pool.query("ALTER FUNCTION " + xlsxReviewDetailsApi + " OWNER TO pdaa_migrate");
         for (const signature of dispatchFunctions) await pool.query("ALTER FUNCTION " + signature + " OWNER TO pdaa_migrate");
+        await pool.query("ALTER FUNCTION " + ingestionRetentionFunction + " OWNER TO pdaa_migrate");
         await pool.query("ALTER FUNCTION public.valid_canonical_state_binding(uuid) OWNER TO pdaa_migrate");
         await pool.query("GRANT EXECUTE ON FUNCTION " + dispatchFunctions.join(",") + " TO PUBLIC,pdaa_worker,pdaa_backup");
         // Simulate the default function EXECUTE grant introduced by --no-acl
         // restore, plus explicit role grants, before reconstructing the ACL.
+        await pool.query("GRANT EXECUTE ON FUNCTION " + ingestionRetentionFunction + " TO PUBLIC,pdaa_api,pdaa_backup");
         await pool.query("GRANT EXECUTE ON FUNCTION public.guard_ingestion_reconfiguration_scope(),public.guard_ingestion_retention() TO PUBLIC,pdaa_api,pdaa_worker,pdaa_backup");
         await pool.query("GRANT EXECUTE ON FUNCTION "+csvComparisonFunctions.map((name) => "public."+name).join(",")+" TO PUBLIC,pdaa_api,pdaa_worker,pdaa_backup");
         await pool.query("GRANT EXECUTE ON FUNCTION " + xlsxReceiptCodecFunctions.join(",") + " TO PUBLIC,pdaa_api,pdaa_worker,pdaa_backup");
@@ -222,7 +235,7 @@ export async function verifyIngestionRoleBootstrap(sourceUrl) {
       } finally { await pool.end(); }
     }
     return { rolesAbsentBeforeAnyBootstrap: true, rolelessDatabase: first, partialRoleDatabase: second,
-      partialRoles: ["pdaa_api"], cleanAndRepeatPassed: true, migrationCount: 43, businessTables: 93,
+      partialRoles: ["pdaa_api"], cleanAndRepeatPassed: true, migrationCount: migrations.length, businessTables: 93,
       publicPrivilegesDenied: true, finiteAclAfterLaterBootstrap: true, retainedDatabases: true };
   } finally { await creator.end(); }
 }
