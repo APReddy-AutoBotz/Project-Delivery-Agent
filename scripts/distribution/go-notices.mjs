@@ -418,9 +418,16 @@ export function readGosuOriginalNotices() {
   return { bytes, binary };
 }
 
-export function validateGosuNoticeSubject(target, sbom, binary) {
+export function validateGosuNoticeSubject(target, sbom, binary, runtimePolicy = {}) {
   if (!gosuNoticeTargets.includes(target)) return;
   const files = sbom.files.filter((file) => file.location?.path === binary.path);
+  if (target === "operations" && runtimePolicy.operationsGosuRemoved === true) {
+    assert(
+      files.length === 0 && !sbom.artifacts.some(({ name }) => name === binary.mainModule),
+      "Unused gosu payload remains in the operations image",
+    );
+    return;
+  }
   assert.equal(files.length, 1, "Gosu original notices require one installed binary");
   const file = files[0];
   assert.equal(file.metadata?.type, "RegularFile");
@@ -453,11 +460,14 @@ export function verifyGoNoticeReports(directory, report) {
     JSON.parse(original),
     "Archived gosu original notices differ from the reviewed source",
   );
+  const runtimePolicy = Object.hasOwn(report.files, "runtime-policy.json")
+    ? JSON.parse(readFileSync(join(directory, "runtime-policy.json"), "utf8"))
+    : {};
   for (const target of gosuNoticeTargets)
     for (const suffix of ["", ".layers"]) {
       const sbom = JSON.parse(
         readFileSync(join(directory, `${target}${suffix}.syft.json`), "utf8"),
       );
-      validateGosuNoticeSubject(target, sbom, binary);
+      validateGosuNoticeSubject(target, sbom, binary, runtimePolicy);
     }
 }
