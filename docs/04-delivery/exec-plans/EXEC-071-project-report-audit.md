@@ -76,3 +76,12 @@ A job that expires after a configuration or scope change records the bounded
 reason in that transaction. Repeating the expired attempt returns its state.
 A direct service call links its events by the job ID. The task nonce and
 connector credentials stay outside these audit rows.
+
+## Scheduled project update audit
+
+For FR-AUD-001 and TR-API-003, the signed update scan and engagement dispatch
+carry the server request ID into their existing audit records. A scan uses
+the same ID for the assessment and reassessment claim, completion or failure.
+Dispatch uses it for the claim and the recorded capture, suppression or
+deferral. Direct synthetic fixture calls generate their own IDs. The existing
+signed scan and replacement worker cases verify the exact audit links.

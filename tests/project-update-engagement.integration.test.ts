@@ -1108,7 +1108,7 @@ it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagemen
   const config = { ...loadConfig(process.env), projectUpdateTaskKeys: keys };
   const connector = new DatabaseConnectorRuntimeRepository(apiDatabase as never, new CredentialKeyRingVault(config.credentialKeys));
   const taskPath = "/internal/project-updates/process";
-  type Boundary = { status?: number; processed?: number };
+  type Boundary = { status?: number; processed?: number; requestId?: string | number | string[] };
   let reached = Promise.withResolvers<Boundary>();
   let checkpoint: "before-dispatch" | "before-ack" | "replacement" = "before-dispatch";
   const { app } = await createApp(config, new DatabaseProjectRepository(db),
@@ -1118,7 +1118,8 @@ it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagemen
         if (checkpoint === "before-dispatch") { reached.resolve({}); return; }
         const sendJson = response.json.bind(response);
         response.json = (body) => {
-          reached.resolve({ status: response.statusCode, processed: (body as Boundary).processed });
+          reached.resolve({ status: response.statusCode, processed: (body as Boundary).processed,
+            requestId: response.getHeader("x-request-id") });
           if (checkpoint === "replacement") return sendJson(body);
           return response;
         };
@@ -1202,7 +1203,8 @@ it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagemen
     expect(await queued()).toEqual([{ key: taskKey("before-dispatch"), lockedBy: expect.any(String) }]);
 
     current = await worker("before-ack");
-    expect(await current.boundary).toEqual({ status: 200, processed: 1 });
+    const dispatched = await current.boundary;
+    expect(dispatched).toMatchObject({ status: 200, processed: 1, requestId: expect.any(String) });
     expect(await current.end()).toEqual([null, "SIGKILL"]);
     expect(await nonces()).toBe(1);
     const committed = await state();
@@ -1215,8 +1217,13 @@ it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagemen
     });
     expect(committed.captures).toHaveLength(weekend ? 0 : 1);
     expect(committed.invitations).toHaveLength(weekend ? 0 : 1);
-    expect(committed.attempts.filter((row) => row.outboxId === claimed[0]!.outboxId).map((row) => row.event).sort())
+    const attempts = committed.attempts.filter((row) => row.outboxId === claimed[0]!.outboxId);
+    expect(attempts.map((row) => row.event).sort())
       .toEqual(["CLAIMED", "ENQUEUED", weekend ? "RELEASED" : "CAPTURED"].sort());
+    const dispatchAudit = await db.auditEvent.findMany({ where: {
+      id: { in: attempts.filter((row) => row.event !== "ENQUEUED").map((row) => row.auditEventId) },
+    }, select: { correlationId: true } });
+    expect(dispatchAudit).toEqual([{ correlationId: dispatched.requestId }, { correlationId: dispatched.requestId }]);
     const orphaned = await queued();
     expect(orphaned).toEqual(["before-dispatch", "before-ack"].map((phase) => ({
       key: `${keyId}:${phase}`, lockedBy: expect.any(String),
@@ -1226,7 +1233,7 @@ it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagemen
     // remain exactly as committed by the previous worker's API request.
     await f.retryEligible();
     current = await worker("replacement");
-    expect(await current.boundary).toEqual({ status: 200, processed: 0 });
+    expect(await current.boundary).toMatchObject({ status: 200, processed: 0, requestId: expect.any(String) });
     expect(await Promise.race([current.exited, once(AbortSignal.timeout(5_000), "abort")])).toEqual([0, null]);
     expect(await nonces()).toBe(2);
     expect(await state()).toEqual(committed);

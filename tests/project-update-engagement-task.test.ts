@@ -1,5 +1,6 @@
 // FR-ESC-006 / NFR-SEC-001: the worker has only a signed, bounded API invocation.
 import { describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
 import { createTasks } from "../apps/worker/src/tasks.js";
 import { installConnectorRoutes } from "../apps/api/src/connector-routes.js";
 import { signConnectorTaskRequest } from "../packages/platform/src/index.js";
@@ -49,21 +50,23 @@ describe("signed engagement endpoint", () => {
     return { runtime, updates, invoke: async (body = "{}", signaturePath = path, url = path) => {
       const rawBody = Buffer.from(body);
       const headers = { ...signConnectorTaskRequest({ method: "POST", path: signaturePath, body: rawBody, keyRing }),
-        "content-type": "application/json" };
+        "content-type": "application/json", "x-request-id": "untrusted" };
+      const requestId = randomUUID();
       let status = 0;
       const json = vi.fn();
-      await handler!({ method: "POST", path, url, rawBody, headers,
+      await handler!({ method: "POST", path, url, rawBody, headers, correlationId: requestId,
         get: (name: string) => headers[name as keyof typeof headers] }, {
         status: (code: number) => { status = code; return { json }; }, json,
       }, vi.fn());
-      return { status, json };
+      return { status, json, requestId };
     } };
   }
   it("verifies the path-bound signature and replay receipt before fixed-limit processing", async () => {
     const f = fixture();
-    expect((await f.invoke()).status).toBe(200);
+    const accepted = await f.invoke();
+    expect(accepted.status).toBe(200);
     expect(f.runtime.acceptTaskNonce).toHaveBeenCalledTimes(1);
-    expect(f.updates.processEngagements).toHaveBeenCalledWith(1);
+    expect(f.updates.processEngagements).toHaveBeenCalledWith(1, accepted.requestId);
     expect(f.updates.scanScheduledProjects).not.toHaveBeenCalled();
     f.runtime.acceptTaskNonce.mockResolvedValue(false);
     expect((await f.invoke()).status).toBe(409);

@@ -94,11 +94,12 @@ async function fixture(options: { current?: boolean; service?: string; enabled?:
     runtimeConfig as never, runtime, jira, updates);
   const invoke = async (path: string, body = Buffer.from("{}"), suppliedHeaders?: Record<string, string>) => {
     const headers = { "content-type": "application/json", ...(suppliedHeaders ?? signConnectorTaskRequest({ method: "POST", path, body, keyRing: keys })) };
+    const requestId = randomUUID();
     let status = 0, result: unknown;
     const response = { status(code: number) { status = code; return response; }, json(value: unknown) { result = value; } };
-    await handler!({ method: "POST", path, url: path, rawBody: body, headers,
+    await handler!({ method: "POST", path, url: path, rawBody: body, headers, correlationId: requestId,
       get: (name: string) => headers[name] }, response, () => { throw new Error("Unexpected route fallthrough"); });
-    return { status, result, headers };
+    return { status, result, headers, requestId };
   };
   const webhook = async (changed = true) => {
     sequence++;
@@ -477,6 +478,14 @@ it("INT-CON-004: signed webhook/task duplicates produce one cause, assessment an
   expect(await f.updates.scanScheduledProjects(1)).toBe(0);
   const [cause] = await db.ingestionProjectReassessment.findMany({ where: { projectId: f.projectId } });
   expect(cause).toMatchObject({ state: "COMPLETED", attemptCount: 1, totalAttempts: 1 });
+  const audit = await db.auditEvent.findMany({ where: { customerId: f.customerId,
+    correlationId: scan.requestId, event: { in: ["ingestion.reassessment.claimed", "ingestion.reassessment.completed"] } },
+    orderBy: { event: "asc" } });
+  expect(audit.map(({ event, actor }) => ({ event, actor }))).toEqual([
+    { event: "ingestion.reassessment.claimed", actor: f.service },
+    { event: "ingestion.reassessment.completed", actor: f.service },
+  ]);
+  expect(audit[1]!.id).toBe(cause!.auditEventId);
   const completedHead = await db.projectUpdatePolicy.findFirstOrThrow({ where: { projectId: f.projectId } });
   expect(completedHead.scheduledScanNextEligibleAt!.getTime() - cause!.completedAt!.getTime()).toBe(3600000);
   const view = await f.updates.latest(f.admin, f.projectId);

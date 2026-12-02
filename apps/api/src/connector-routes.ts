@@ -150,10 +150,10 @@ export function installConnectorRoutes(
           return;
         }
         response.status(200).json({ processed: pathname === "/internal/project-updates/process"
-          ? await projectUpdates.processEngagements(1)
+          ? await projectUpdates.processEngagements(1, req.correlationId)
           : pathname === "/internal/project-updates/purge"
             ? await projectUpdates.purgeCaptureContent()
-            : await projectUpdates.scanScheduledProjects(1) });
+            : await projectUpdates.scanScheduledProjects(1, req.correlationId) });
       } catch {
         fixedError(response, 503, "Service unavailable");
       }

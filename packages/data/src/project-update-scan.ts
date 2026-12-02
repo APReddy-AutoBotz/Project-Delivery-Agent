@@ -48,14 +48,14 @@ export class ProjectUpdateScanCoordinator {
       SELECT id FROM public."Project" WHERE "customerId"=${claim.customerId}::uuid AND id=${claim.projectId}::uuid FOR UPDATE`;
   }
 
-  private async block(tx: ReassessmentTx, cause: ReassessmentCause, reason: "RETRY_EXHAUSTED" | "SOURCE_SCOPE_CHANGED", now: Date) {
-    const auditId = await reassessmentAudit(tx, cause, this.subject, "blocked", { reason }, now);
+  private async block(tx: ReassessmentTx, cause: ReassessmentCause, reason: "RETRY_EXHAUSTED" | "SOURCE_SCOPE_CHANGED", now: Date, correlationId: string) {
+    const auditId = await reassessmentAudit(tx, cause, this.subject, "blocked", { reason }, now, correlationId);
     await tx.$executeRaw`
       UPDATE public."IngestionProjectReassessment" SET state='BLOCKED',"lastReason"=${reason},"auditEventId"=${auditId}::uuid
       WHERE id=${cause.id}::uuid AND "customerId"=${cause.customerId}::uuid AND "projectId"=${cause.projectId}::uuid AND state='READY'`;
   }
 
-  private async claim(tx: ReassessmentTx): Promise<Claim | null> {
+  private async claim(tx: ReassessmentTx, correlationId: string = randomUUID()): Promise<Claim | null> {
     const cutoff = await reassessmentNow(tx);
     const selected = await tx.$queryRaw<{ customerId: string; projectId: string }[]>`
       SELECT h."customerId",h."projectId" FROM public."ProjectUpdatePolicy" h
@@ -84,9 +84,8 @@ export class ProjectUpdateScanCoordinator {
     // Exhaustion is finalized before advancing the head generation. A crashed
     // fifth claim remains charged and cannot obtain a sixth automatic attempt.
     for (const cause of candidates.filter((item) => item.attemptCount === 5))
-      await this.block(tx, cause, "RETRY_EXHAUSTED", cutoff);
+      await this.block(tx, cause, "RETRY_EXHAUSTED", cutoff, correlationId);
     const generation = head.scanClaimGeneration + 1;
-    const correlationId = randomUUID();
     if (!Number.isSafeInteger(generation) || generation > 2147483647) throw new ProjectUpdateError("UNAVAILABLE");
     await tx.$executeRaw`
       UPDATE public."ProjectUpdatePolicy" SET "scanClaimGeneration"=${generation},"scanClaimUntil"=${after(cutoff, LEASE_SECONDS)},"scheduledScanLastAttemptAt"=${cutoff}
@@ -121,7 +120,7 @@ export class ProjectUpdateScanCoordinator {
     const valid: ReassessmentCause[] = [];
     for (const cause of causes) {
       if (await sourceStillMatches(tx, cause)) valid.push(cause);
-      else await this.block(tx, cause, "SOURCE_SCOPE_CHANGED", await reassessmentNow(tx));
+      else await this.block(tx, cause, "SOURCE_SCOPE_CHANGED", await reassessmentNow(tx), claim.correlationId);
     }
     let result: Assessment | null = null;
     if (claim.periodicDue || valid.length > 0) {
@@ -162,7 +161,7 @@ export class ProjectUpdateScanCoordinator {
     for (const cause of causes) {
       const event = contention ? "contention" : "failed";
       const reason = contention ? "LOCK_CONTENDED" : cause.attemptCount === 5 ? "RETRY_EXHAUSTED" : "FAILED";
-      const auditId = await reassessmentAudit(tx, cause, this.subject, event, { generation: claim.generation, reason }, now);
+      const auditId = await reassessmentAudit(tx, cause, this.subject, event, { generation: claim.generation, reason }, now, claim.correlationId);
       if (contention) {
         await tx.$executeRaw`
           UPDATE public."IngestionProjectReassessment" SET "attemptCount"="attemptCount"-1,"claimedGeneration"=NULL,
@@ -188,8 +187,8 @@ export class ProjectUpdateScanCoordinator {
     }
   }
 
-  async scan(): Promise<number> {
-    const claim = await this.db.$transaction((tx) => this.claim(tx), transactionOptions);
+  async scan(correlationId?: string): Promise<number> {
+    const claim = await this.db.$transaction((tx) => this.claim(tx, correlationId), transactionOptions);
     if (!claim) return 0;
     try {
       await this.db.$transaction((tx) => this.complete(tx, claim), transactionOptions);
