@@ -1766,11 +1766,12 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     return Date.parse(plan.scheduledAt) > asOf.getTime() ? plan.scheduledAt : null;
   }
 
-  async processEngagements(limit: number) { return this.processEngagementBatch(limit, true); }
+  async processEngagements(limit: number, correlationId?: string) { return this.processEngagementBatch(limit, true, correlationId); }
   async processShadowEngagements(limit: number) { return this.processEngagementBatch(limit, false); }
 
-  private async processEngagementBatch(limit: number, allowCapture: boolean) {
+  private async processEngagementBatch(limit: number, allowCapture: boolean, correlationValue?: string) {
     if (limit !== 1) throw new ProjectUpdateError("INVALID_REQUEST");
+    const correlationId = correlationValue === undefined ? randomUUID() : parseCorrelation(correlationValue);
     if (!this.zones || !this.serviceSubject) return 0;
     const customerId = this.zones.customerId;
     const current: Actor = { customerId, subject: this.serviceSubject, roles: [] };
@@ -1791,7 +1792,6 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     if (!projectId) return 0;
     try {
       return await this.transaction(async (tx) => {
-      const correlationId = randomUUID();
       const prepared = await this.assessInTransaction(tx, current, projectId, correlationId, true);
       const engagements = await tx.$queryRawUnsafe<EngagementRow[]>(
         "SELECT * FROM public.\"ProjectUpdateEngagement\" WHERE \"customerId\"=$1::uuid AND \"projectId\"=$2::uuid AND state IN ('ACTIVE','PAUSED') ORDER BY id FOR UPDATE", customerId, projectId,
@@ -4660,15 +4660,16 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     });
   }
 
-  async scanScheduledProjects(limitValue: number) {
+  async scanScheduledProjects(limitValue: number, correlationValue?: string) {
     if (!this.serviceSubject) throw new ProjectUpdateError("UNAVAILABLE");
     const limit = z.number().int().min(1).max(1).safeParse(limitValue);
     if (!limit.success) throw new ProjectUpdateError("INVALID_REQUEST");
+    const correlationId = correlationValue === undefined ? undefined : parseCorrelation(correlationValue);
     try {
       return await new ProjectUpdateScanCoordinator(
         this.db, this.serviceSubject,
         (tx, actor, projectId, correlationId) => this.assessInTransaction(tx, actor, projectId, correlationId, true),
-      ).scan();
+      ).scan(correlationId);
     } catch (error) { mapError(error); }
   }
 }
