@@ -70,6 +70,11 @@ export function canReadProject(
 export interface ProjectRepository {
   listProjects(actor: Actor): Promise<Project[]>;
   getProject(actor: Actor, id: string): Promise<Project | null>;
+  recordSignIn(
+    actor: Pick<Actor, "customerId" | "subject">,
+    mode: "oidc" | "development",
+    correlationId: string,
+  ): Promise<void>;
   setGrant(actor: Actor, grant: Grant, correlationId: string): Promise<void>;
   revokeGrant(
     actor: Actor,

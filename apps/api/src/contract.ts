@@ -882,9 +882,13 @@ export const contracts: Record<string, RouteContract> = {
   "post /api/auth/development": {
     status: 200,
     public: true,
-    errors: [400, 404],
+    errors: [400, 404, 503],
     request: developmentSchema,
     response: z.strictObject({ token: z.string().min(1) }),
+  },
+  "post /api/auth/session": {
+    status: 204,
+    errors: [404, 503],
   },
   "get /api/me": {
     status: 200,

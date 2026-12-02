@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { validateSignInAudit } from "./sign-in-audit.mjs";
 
 export const remappingTimeoutMs = 360000;
 export function remainingRemappingTime(deadlineAt, now = Date.now()) {
@@ -78,6 +79,7 @@ export function validateRemappingReceipt(receipt, identity) {
         "databaseUnchanged",
         "metadataMatched",
         "deniedWrites",
+        "signInAudit",
         "channels",
       ].sort(),
     );
@@ -93,6 +95,7 @@ export function validateRemappingReceipt(receipt, identity) {
     ])
       assert.equal(receipt[key], true);
     assert.equal(receipt.deniedWrites, 2);
+    validateSignInAudit(receipt.signInAudit);
     const allowed = [
       "browser-response-headers",
       "browser-response-bodies",

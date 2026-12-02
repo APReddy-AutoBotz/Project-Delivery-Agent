@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "@playwright/test";
 import { verifyBrowserToolchain } from "./browser-toolchain.mjs";
 import { Pool, secret } from "./common.mjs";
+import { verifySignInAudit } from "./sign-in-audit.mjs";
 import { loadDatabaseConfig } from "../../packages/platform/dist/index.js";
 import {
   remappingExchange,
@@ -107,7 +108,7 @@ async function main() {
     throw new Error("Identity configuration API readiness failed");
   };
   try {
-    const baseline = await projection();
+    let baseline = await projection();
     const grant = {
       subject: "pm-atlas",
       scopeType: "project",
@@ -160,6 +161,8 @@ async function main() {
     const authenticated = page.waitForRequest(
       (r) => r.url() === base + "/api/me" && r.method() === "GET",
     );
+    const signIn = page.waitForResponse((r) =>
+      r.url() === base + "/api/auth/session" && r.request().method() === "POST");
     await page.locator("#kc-login").click();
     const authorization = await (
       await authenticated
@@ -167,19 +170,22 @@ async function main() {
     assert.match(authorization, /^Bearer [A-Za-z0-9_.-]+$/);
     const token = authorization.slice(7);
     disclosure.addSecrets([token]);
-    const expires = JSON.parse(
+    const claims = JSON.parse(
       Buffer.from(token.split(".")[1], "base64url").toString("utf8"),
-    ).exp;
+    );
+    const expires = claims.exp;
     assert(
       Number.isFinite(expires) && expires * 1000 > input.deadlineAt + 60000,
     );
     await page.getByText("No projects are shared with this account").waitFor();
+    const signedInProjection = await projection();
+    const signInAudit = verifySignInAudit(baseline, signedInProjection, await signIn, env.CUSTOMER_ID, claims.sub);
+    baseline = signedInProjection;
     await capture(page);
     await capture.close();
     await browser.close();
     browser = undefined;
     const phases = [];
-    let originalSubject;
     for (const phase of ["mapped", "removed", "restored"]) {
       stage = phase;
       if (phase !== "mapped")
@@ -196,8 +202,7 @@ async function main() {
       assert(expires * 1000 > Date.now());
       const me = await request("/api/me", authorization);
       assert.equal(me.status, 200);
-      originalSubject ??= me.body.subject;
-      assert.equal(me.body.subject, originalSubject);
+      assert.equal(me.body.subject, claims.sub);
       assert.equal(me.body.customerId, env.CUSTOMER_ID);
       assert.deepEqual(
         me.body.roles,
@@ -259,6 +264,7 @@ async function main() {
           databaseUnchanged: true,
           metadataMatched: true,
           deniedWrites: 2,
+          signInAudit,
           channels,
         },
         null,

@@ -657,10 +657,21 @@ function App() {
     )
       return;
     let active = true;
+    const verification = new AbortController();
     manager(auth.data)
       .signinRedirectCallback()
-      .then((user) => {
+      .then(async (user) => {
         if (user.expired) throw new Error("Expired sign-in");
+        if (!active) return;
+        const result = await fetch("/api/auth/session", {
+          method: "POST",
+          headers: { Authorization: "Bearer " + user.access_token },
+          cache: "no-store",
+          redirect: "error",
+          signal: verification.signal,
+        });
+        await discardResponse(result);
+        if (result.status !== 204 || user.expired) throw new Error("Sign-in unavailable");
         if (active) {
           accessToken = user.access_token;
           advanceSession();
@@ -735,6 +746,7 @@ function App() {
       });
     return () => {
       active = false;
+      verification.abort();
     };
   }, [auth.data]);
   async function logout() {

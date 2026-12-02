@@ -37,3 +37,24 @@ the comment a second time. If recording at the time of failure is unavailable,
 the stored attempt still permits a later authorized lookup. The audit search
 links a receipt to a single matching attempt from existing records. Receipts
 keep their stored format so earlier versions can read them after rollback.
+
+## Sign-in audit
+
+FR-AUD-001, FR-AUD-003 and FR-AUD-005 cover the application sign-in after the
+identity provider returns the browser token. The API verifies the token using
+the existing identity service and appends the verified subject, tenant, actor
+kind and request correlation. The browser accepts sign-in after that write
+succeeds. The synthetic development token endpoint records issuance through the
+same ledger. Routine identity refreshes are reads. OIDC denials record a bounded
+operational event with the request correlation. The ledger retains no token,
+email, role claim, or provider error text.
+
+Reuse the existing API audit grants and table. The focused HTTP and database
+case verifies both sign-in modes, correlated rows, denied requests, read-only
+identity refresh and the response when recording fails. Revert the sign-in
+audit changes to roll back.
+
+The packaged identity remapping and expiry checks verify the one sign-in row
+against the browser response's request ID before continuing their permission
+and expiry checks. The invitation browser fixture holds the sign-in response
+and verifies that protected reads wait for it.

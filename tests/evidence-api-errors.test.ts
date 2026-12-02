@@ -30,6 +30,7 @@ const config = loadConfig({
 });
 const evidence = evidenceContractFixture();
 const foundation: ProjectRepository = {
+  recordSignIn: async () => {},
   listProjects: async () => [],
   getProject: async () => null,
   setGrant: async () => {},
