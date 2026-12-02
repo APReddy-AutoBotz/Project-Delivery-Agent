@@ -7,6 +7,7 @@ import type { ProjectUpdateRepository } from "@pdaa/domain";
 
 const eventIdSchema = z.string().min(1).max(256).regex(/^[\x21-\x7e]+$/);
 type ConnectorRequest = {
+  correlationId: string;
   method: string;
   path: string;
   url: string;
@@ -111,7 +112,7 @@ export function installConnectorRoutes(
           fixedError(response, 409, "Task request already used");
           return;
         }
-        response.status(200).json(await jira.runOne(nonce));
+        response.status(200).json(await jira.runOne(nonce, req.correlationId));
       } catch {
         fixedError(response, 503, "Service unavailable");
       }
