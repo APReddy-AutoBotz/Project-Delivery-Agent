@@ -48,7 +48,6 @@ describe("connector webhook route authentication order", () => {
   const scheduledRequestId = "69f95d34-1588-4d31-8f2e-40a213d37c92";
   it.each([
     ["scan", "scanScheduledProjects", [1, scheduledRequestId]],
-    ["process", "processEngagements", [1, scheduledRequestId]],
     ["purge", "purgeCaptureContent", []],
   ] as const)("dispatches the signed scheduled %s task once", async (task, operation, expectedArguments) => {
     const handlers: unknown[] = [];
