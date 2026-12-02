@@ -21,7 +21,12 @@ import {
   validateRuntimeTooling,
 } from "./distribution/evidence.mjs";
 import { browserEvidence } from "./distribution/browser.mjs";
-import { validateGoModuleNotices } from "./distribution/go-notices.mjs";
+import {
+  gosuOriginalNoticeFile,
+  readGosuOriginalNotices,
+  validateGoModuleNotices,
+  validateGosuNoticeSubject,
+} from "./distribution/go-notices.mjs";
 import {
   npmTargets,
   validateNpmModuleNotices,
@@ -155,6 +160,8 @@ const goInventoryBytes = readFileSync(
   join(root, "scripts/distribution/caddy-modules.json"),
 );
 writeFileSync(join(output, "caddy-modules.json"), goInventoryBytes);
+const gosuNotices = readGosuOriginalNotices();
+writeFileSync(join(output, gosuOriginalNoticeFile), gosuNotices.bytes);
 const npmInventoryBytes = readFileSync(
   join(root, "scripts/distribution/npm-notices.json"),
 );
@@ -254,6 +261,7 @@ function collectImageReports(target, scope, inspection) {
     pins: toolPins,
   });
   validateRuntimeTooling(target, sbom, runtimePolicy);
+  validateGosuNoticeSubject(target, sbom, gosuNotices.binary);
   if (target === "web")
     image.goNotices = validateGoModuleNotices(sbom, goInventoryBytes);
   if (npmTargets.includes(target)) {

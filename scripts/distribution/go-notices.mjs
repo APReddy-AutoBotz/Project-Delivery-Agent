@@ -6,6 +6,8 @@ import { hash } from "./evidence.mjs";
 
 export const goNoticeRoot = "/usr/share/caddy/modules";
 export const goNoticeIndex = goNoticeRoot + "/index.json";
+export const gosuOriginalNoticeFile = "gosu-original-notices.json";
+const gosuNoticeTargets = ["database", "operations"];
 const sha = /^[a-f0-9]{64}$/;
 const sum = /^h1:[A-Za-z0-9+/]{43}=$/;
 const version = /^v\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?(?:\+incompatible)?$/;
@@ -393,6 +395,41 @@ export function validateGoModuleNotices(sbom, inventoryBytes) {
   };
 }
 
+export function readGosuOriginalNotices() {
+  const bytes = readFileSync(new URL(gosuOriginalNoticeFile, import.meta.url));
+  const { schemaVersion, reviewRequired, binary, components, originals } = JSON.parse(bytes);
+  const policy = JSON.parse(
+    readFileSync(new URL("gosu-disposition-policy.json", import.meta.url)),
+  );
+  assert.equal(schemaVersion, 1);
+  assert.equal(reviewRequired, true);
+  assert.deepEqual(
+    binary, policy.binary, "Gosu original notices identify different binary bytes",
+  );
+  assert.equal(components.length, 4, "Gosu original notice sources are incomplete");
+  const referenced = new Set(components.flatMap(({ notices }) => {
+    assert(Object.hasOwn(notices, "LICENSE"), "Gosu original license is missing");
+    return Object.values(notices);
+  }));
+  assert.deepEqual(Object.keys(originals).sort(), [...referenced].sort());
+  for (const [digest, text] of Object.entries(originals)) {
+    assert.equal(hash(Buffer.from(text, "utf8")), digest, "Gosu original notice bytes differ");
+  }
+  return { bytes, binary };
+}
+
+export function validateGosuNoticeSubject(target, sbom, binary) {
+  if (!gosuNoticeTargets.includes(target)) return;
+  const files = sbom.files.filter((file) => file.location?.path === binary.path);
+  assert.equal(files.length, 1, "Gosu original notices require one installed binary");
+  const file = files[0];
+  assert.equal(file.metadata?.type, "RegularFile");
+  assert.equal(file.metadata?.size, binary.size);
+  assert.deepEqual(file.digests?.filter(({ algorithm }) => algorithm === "sha256"), [
+    { algorithm: "sha256", value: binary.sha256 },
+  ], "Gosu original notices do not match the installed binary bytes");
+}
+
 export function verifyGoNoticeReports(directory, report) {
   const bytes = readFileSync(join(directory, "caddy-modules.json"));
   for (const [suffix, recorded] of [
@@ -408,4 +445,19 @@ export function verifyGoNoticeReports(directory, report) {
       "Recorded Go notice reconciliation differs",
     );
   }
+  // Earlier evidence archives have no separate gosu original-notice file.
+  if (!Object.hasOwn(report.files ?? {}, gosuOriginalNoticeFile)) return;
+  const { bytes: original, binary } = readGosuOriginalNotices();
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(directory, gosuOriginalNoticeFile), "utf8")),
+    JSON.parse(original),
+    "Archived gosu original notices differ from the reviewed source",
+  );
+  for (const target of gosuNoticeTargets)
+    for (const suffix of ["", ".layers"]) {
+      const sbom = JSON.parse(
+        readFileSync(join(directory, `${target}${suffix}.syft.json`), "utf8"),
+      );
+      validateGosuNoticeSubject(target, sbom, binary);
+    }
 }
