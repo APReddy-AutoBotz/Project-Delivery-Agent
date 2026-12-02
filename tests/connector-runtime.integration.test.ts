@@ -457,6 +457,17 @@ describe("durable Jira connector runtime", () => {
     expect(deferredState[0]?.state).toBe("READY");
     expect(deferredState[0]?.availableAt.getTime()).toBeGreaterThan(Date.now());
     expect(deferredState[0]?.credentialState).toBe("ACTIVE");
+    const retryAudit = await db.auditEvent.findMany({
+      where: { customerId, correlationId: rateLimitedJob.jobId },
+      orderBy: { event: "asc" },
+    });
+    expect(retryAudit.map((row) => row.event)).toEqual([
+      "ingestion.connector_credential.rotation_deferred", "ingestion.connector_job.outcome", "ingestion.health.updated",
+    ]);
+    expect(retryAudit[1]!.detail).toMatchObject({
+      actorKind: "service", jobId: rateLimitedJob.jobId, claimGeneration: rateLimitedJob.claimGeneration,
+      outcome: "ROTATION_DEFERRED", code: "RATE_LIMITED", jobState: "READY",
+    });
     // Simulate a crash after the atomic OAuth/job transaction and before any worker follow-up.
     expect(await runtime.claimNextJob(customerId)).toBeNull();
     await new Promise<void>((resolve) => setTimeout(resolve, 2100));
@@ -479,6 +490,15 @@ describe("durable Jira connector runtime", () => {
         expect(rateLimitedJob?.jobId).toBe(rateLimitedWebhook.jobId);
       }
     }
+    const recordedAttempts = await db.auditEvent.findMany({
+      where: { customerId, correlationId: rateLimitedWebhook.jobId, event: "ingestion.connector_job.outcome" },
+      select: { detail: true },
+    });
+    expect(recordedAttempts).toHaveLength(5);
+    expect(recordedAttempts).toContainEqual({ detail: {
+      actorKind: "service", jobId: rateLimitedWebhook.jobId, claimGeneration: 5, sourceId,
+      outcome: "FAILED", code: "RATE_LIMITED", jobState: "FAILED",
+    } });
     expect(await runtime.enqueueDueJobs(
       customerId,
       15,
@@ -742,6 +762,12 @@ describe("durable Jira connector runtime", () => {
     })).toBe(true);
     const readyWhere = { customerId: isolatedCustomerId, sourceId, state: "READY" };
     const beforeRejectedClaim = await db.connectorSyncJob.findFirstOrThrow({ where: readyWhere });
+    const resetAudit = await db.auditEvent.findFirstOrThrow({
+      where: { customerId: isolatedCustomerId, correlationId: beforeRejectedClaim.id, event: "ingestion.connector_job.outcome" },
+    });
+    expect(resetAudit.detail).toMatchObject({
+      actorKind: "service", jobId: beforeRejectedClaim.id, claimGeneration: beforeRejectedClaim.attempts, outcome: "CURSOR_RESET",
+    });
     await expect(runtime.claimNextJob(isolatedCustomerId, unrelatedNonce)).rejects.toThrow(
       /Connector task claim unavailable/u,
     );
@@ -754,7 +780,8 @@ describe("durable Jira connector runtime", () => {
       body: Buffer.from("{}"),
       dispatchCustomerId: isolatedCustomerId,
     })).toBe(true);
-    const scheduledResult = await service.runOne(dispatchNonce);
+    const requestCorrelationId = randomUUID();
+    const scheduledResult = await service.runOne(dispatchNonce, requestCorrelationId);
     if (scheduledResult.status === "deferred")
       throw new Error(`Scheduled Jira reconciliation deferred: ${observedFailures.join(", ") || "no runtime failure code recorded"}; resourceLookups=${resourceLookups}; jiraClientCreated=${jiraClientCreated}; searches=${searchCalls.length}; pagePersistenceReached=${pagePersistenceReached}; pagePersistenceError=${pagePersistenceError}`);
     expect(scheduledResult).toEqual({ status: "page_committed" });
@@ -773,6 +800,20 @@ describe("durable Jira connector runtime", () => {
     });
     expect(job).toMatchObject({ kind: "SCHEDULED", state: "COMPLETED" });
     expect(job.completedAt).toBeInstanceOf(Date);
+    const workerAudit = await db.auditEvent.findMany({
+      where: { customerId: isolatedCustomerId, correlationId: requestCorrelationId },
+      orderBy: { event: "asc" },
+    });
+    expect(workerAudit.map((row) => row.event)).toEqual([
+      "ingestion.connector_job.outcome", "ingestion.connector_page.persisted", "ingestion.health.updated",
+    ]);
+    expect(workerAudit[0]!.detail).toMatchObject({
+      actorKind: "worker", jobId: job.id, claimGeneration: job.attempts, outcome: "PAGE_COMMITTED",
+    });
+    for (const row of workerAudit) {
+      expect(row.actor).toBe("connector:jira-runtime");
+      expect(JSON.stringify(row.detail)).not.toContain(dispatchNonce);
+    }
     const pageReceipt = await db.ingestionOperationReceipt.findFirstOrThrow({
       where: { customerId: isolatedCustomerId, sourceId, syncJobId: job.id, kind: "CONNECTOR_PAGE" },
     });

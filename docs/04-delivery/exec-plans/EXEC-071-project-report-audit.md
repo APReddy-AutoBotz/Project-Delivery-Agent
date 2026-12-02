@@ -58,3 +58,13 @@ The packaged identity remapping and expiry checks verify the one sign-in row
 against the browser response's request ID before continuing their permission
 and expiry checks. The invitation browser fixture holds the sign-in response
 and verifies that protected reads wait for it.
+
+## Jira sync job audit
+
+For FR-AUD-001 and FR-AUD-003, the signed connector dispatch carries the API's
+request ID into page, cursor-reset, health and failed-job audit events. A
+linked outcome event records the job, claim generation and worker or service
+actor kind. Each existing receipt and health event keeps the detail shape
+required by the database. The outcome commits with its job transaction.
+A direct service call links its events by the job ID. The task nonce and
+connector credentials stay outside these audit rows.

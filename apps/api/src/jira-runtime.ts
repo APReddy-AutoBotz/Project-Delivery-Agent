@@ -71,7 +71,7 @@ type ConnectorRuntimePort = {
   failOAuthRotation(rotation: JiraCredentialRotation): Promise<unknown>;
   deferOAuthRotation(
     rotation: JiraCredentialRotation,
-    input: { jobId: string; claimGeneration: number; retryAfterMs?: number | null },
+    input: { jobId: string; claimGeneration: number; retryAfterMs?: number | null; requestCorrelationId?: string },
   ): Promise<boolean>;
   failRunningJob(input: {
     customerId: string;
@@ -79,6 +79,7 @@ type ConnectorRuntimePort = {
     claimGeneration: number;
     code: RuntimeFailureCode;
     retryAfterMs?: number | null;
+    requestCorrelationId?: string;
   }): Promise<unknown>;
 };
 type JiraSyncSnapshot = {
@@ -98,7 +99,9 @@ type JiraIngestionPort = {
     jobId: string,
     claimGeneration: number,
   ): Promise<JiraSyncSnapshot>;
-  resetConnectorCursorForJob(customerId: string, jobId: string, claimGeneration: number): Promise<unknown>;
+  resetConnectorCursorForJob(
+    customerId: string, jobId: string, claimGeneration: number, now?: Date, requestCorrelationId?: string,
+  ): Promise<unknown>;
   persistConnectorPageForJob(input: {
     customerId: string;
     jobId: string;
@@ -108,6 +111,7 @@ type JiraIngestionPort = {
     expectedCursorRevision: number;
     expectedGeneration: number;
     page: ConnectorChangePage;
+    requestCorrelationId?: string;
   }): Promise<unknown>;
 };
 
@@ -136,21 +140,25 @@ export class JiraRuntimeService {
     private readonly jiraClientFactory: typeof createJiraOAuthCloudClient = createJiraOAuthCloudClient,
   ) {}
 
-  async runOne(dispatchNonce?: string) {
+  async runOne(dispatchNonce?: string, requestCorrelationId?: string) {
     await this.runtime.enqueueDueJobs(this.config.CUSTOMER_ID, 15, 20);
     const job = await this.runtime.claimNextJob(this.config.CUSTOMER_ID, dispatchNonce);
     if (!job) return { status: "idle" as const };
+    const requestAudit = dispatchNonce && requestCorrelationId ? { requestCorrelationId } : {};
     const failRunningJob = (failure: { code: RuntimeFailureCode; retryAfterMs?: number | null }) =>
       this.runtime.failRunningJob({
         customerId: job.customerId,
         jobId: job.jobId,
         claimGeneration: job.claimGeneration,
+        ...requestAudit,
         ...failure,
       });
     try {
       const snapshot = await this.ingestion.readConnectorSyncSnapshot(job.customerId, job.jobId, job.claimGeneration);
       if (snapshot.resetRequired) {
-        await this.ingestion.resetConnectorCursorForJob(job.customerId, job.jobId, job.claimGeneration);
+        await this.ingestion.resetConnectorCursorForJob(
+          job.customerId, job.jobId, job.claimGeneration, undefined, requestAudit.requestCorrelationId,
+        );
         return { status: "cursor_reset" as const };
       }
       const access = await this.runtime.accessOrBeginRotation(job.customerId, job.sourceId);
@@ -199,6 +207,7 @@ export class JiraRuntimeService {
               jobId: job.jobId,
               claimGeneration: job.claimGeneration,
               retryAfterMs,
+              ...requestAudit,
             });
             if (deferred) return { status: "deferred" as const };
           } else await this.runtime.failOAuthRotation(access.rotation);
@@ -316,6 +325,7 @@ export class JiraRuntimeService {
         expectedCursorRevision: snapshot.cursorRevision,
         expectedGeneration: snapshot.generation,
         page: result.value,
+        ...requestAudit,
       });
       return { status: "page_committed" as const };
     } catch (error) {

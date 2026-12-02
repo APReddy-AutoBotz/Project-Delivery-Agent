@@ -2,6 +2,7 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto
 import { z } from "zod";
 import { CredentialKeyRingVault } from "@pdaa/platform";
 import type { Prisma, PrismaClient as Database } from "./generated/prisma/client.js";
+import { connectorJobAudit } from "./connector-job-audit.js";
 
 type Tx = Prisma.TransactionClient;
 const uuidSchema = z.uuid();
@@ -118,9 +119,9 @@ export class DatabaseConnectorRuntimeRepository {
     event: string,
     detail: Record<string, unknown>,
     occurredAt = new Date(),
+    correlationId = `connector-${randomUUID()}`,
   ) {
     const id = randomUUID();
-    const correlationId = `connector-${randomUUID()}`;
     await tx.$executeRaw`
       INSERT INTO public."AuditEvent" (id,"customerId",actor,event,"correlationId",detail,"occurredAt")
       VALUES (${id}::uuid,${customerId}::uuid,${actor},${event},${correlationId},${JSON.stringify(detail)}::jsonb,${occurredAt})`;
@@ -421,7 +422,7 @@ export class DatabaseConnectorRuntimeRepository {
 
   async deferOAuthRotation(
     rotation: JiraCredentialRotation,
-    input: { jobId: string; claimGeneration: number; retryAfterMs?: number | null },
+    input: { jobId: string; claimGeneration: number; retryAfterMs?: number | null; requestCorrelationId?: string },
   ) {
     const jobId = safeUuid(input.jobId);
     const retryAfterMs = input.retryAfterMs ?? 0;
@@ -457,9 +458,10 @@ export class DatabaseConnectorRuntimeRepository {
           AND state='RUNNING' AND attempts=${input.claimGeneration} AND "leaseUntil">CURRENT_TIMESTAMP`;
       if (Number(deferredJob) !== 1) return false;
       const healthState = retryable ? "DEGRADED" : "FAILED";
+      const audit = connectorJobAudit(jobId, job.attempts, input.requestCorrelationId);
       const healthEventId = await this.audit(tx, rotation.customerId, runtimeActor, "ingestion.health.updated", {
         sourceId: source.id, state: healthState, code: "RATE_LIMITED",
-      }, databaseNow);
+      }, databaseNow, audit.correlationId);
       void healthEventId;
       await tx.$executeRaw`
         UPDATE public."IngestionSource" SET "healthState"=${healthState},"healthCode"='RATE_LIMITED',"healthCheckedAt"=${databaseNow}
@@ -468,13 +470,17 @@ export class DatabaseConnectorRuntimeRepository {
       const auditEventId = await this.audit(tx, rotation.customerId, runtimeActor, "ingestion.connector_credential.rotation_deferred", {
         sourceId: rotation.sourceId, purpose: "jira_oauth", state: "ACTIVE", revision, rotationOperationId: null,
         reason: "RATE_LIMITED",
-      }, databaseNow);
+      }, databaseNow, audit.correlationId);
       const changed = await tx.$executeRaw`
         UPDATE public."ConnectorCredential" SET state='ACTIVE',revision=${revision},"rotationOperationId"=NULL,"rotationDeadline"=NULL,
           "auditEventId"=${auditEventId}::uuid,"changedBy"=${runtimeActor}
         WHERE id=${row.id}::uuid AND revision=${rotation.revision} AND state='ROTATING'
           AND "rotationOperationId"=${rotation.operationId}::uuid AND "rotationDeadline">CURRENT_TIMESTAMP`;
       if (Number(changed) !== 1) throw new ConnectorRuntimeError("CONFLICT");
+      await this.audit(tx, rotation.customerId, runtimeActor, "ingestion.connector_job.outcome", {
+        sourceId: source.id, outcome: "ROTATION_DEFERRED", code: "RATE_LIMITED",
+        jobState: retryable ? "READY" : "FAILED", ...audit.detail,
+      }, databaseNow, audit.correlationId);
       return true;
     }, { isolationLevel: "ReadCommitted", maxWait: 5000, timeout: 30000 });
   }
@@ -683,6 +689,7 @@ export class DatabaseConnectorRuntimeRepository {
     claimGeneration: number;
     code: "INVALID_CREDENTIALS" | "EXPIRED_CREDENTIALS" | "PERMISSION_DENIED" | "RATE_LIMITED" | "TEMPORARILY_UNAVAILABLE" | "INVALID_RESPONSE" | "NOT_FOUND" | "UNKNOWN_OUTCOME" | "INTEGRITY_CONFLICT" | "CURSOR_CONFLICT";
     retryAfterMs?: number | null;
+    requestCorrelationId?: string;
   }, _now?: Date) {
     const customerId = safeUuid(input.customerId);
     const jobId = safeUuid(input.jobId);
@@ -734,9 +741,10 @@ export class DatabaseConnectorRuntimeRepository {
       const failedCredential = input.code === "INVALID_CREDENTIALS" || input.code === "EXPIRED_CREDENTIALS";
       const healthState = retryable ? "DEGRADED" : "FAILED";
       const healthCode = input.code;
+      const audit = connectorJobAudit(jobId, job.attempts, input.requestCorrelationId);
       const auditEventId = await this.audit(tx, customerId, runtimeActor, "ingestion.health.updated", {
         sourceId: source.id, state: healthState, code: healthCode,
-      }, databaseNow);
+      }, databaseNow, audit.correlationId);
       void auditEventId;
       await tx.$executeRaw`
         UPDATE public."IngestionSource" SET "healthState"=${healthState},"healthCode"=${healthCode},"healthCheckedAt"=${databaseNow}
@@ -747,12 +755,15 @@ export class DatabaseConnectorRuntimeRepository {
           const revision = row.revision + 1;
           const credentialAuditId = await this.audit(tx, customerId, runtimeActor, "ingestion.connector_credential.reauth_required", {
             sourceId: source.id, purpose: "jira_oauth", state: "REAUTH_REQUIRED", revision, rotationOperationId: null,
-          }, databaseNow);
+          }, databaseNow, audit.correlationId);
           await tx.$executeRaw`
             UPDATE public."ConnectorCredential" SET state='REAUTH_REQUIRED',revision=${revision},"auditEventId"=${credentialAuditId}::uuid,"changedBy"=${runtimeActor}
             WHERE id=${row.id}::uuid AND revision=${row.revision} AND state='ACTIVE'`;
         }
       }
+      await this.audit(tx, customerId, runtimeActor, "ingestion.connector_job.outcome", {
+        sourceId: source.id, outcome: "FAILED", code: healthCode, jobState: nextState, ...audit.detail,
+      }, databaseNow, audit.correlationId);
       return { state: nextState, availableAt, healthState, healthCode };
     }, { isolationLevel: "ReadCommitted", maxWait: 5000, timeout: 30000 });
   }

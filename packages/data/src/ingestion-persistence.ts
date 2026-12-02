@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { connectorJobAudit } from "./connector-job-audit.js";
 import {
   connectorBindingSchema,
   connectorChangePageSchema,
@@ -1030,11 +1031,12 @@ export class DatabaseIngestionRepository implements IngestionRepository {
     event: string,
     detail: Record<string, unknown>,
     occurredAt: Date,
+    correlationId: string,
   ) {
     const id = randomUUID();
     await tx.$executeRaw`
       INSERT INTO public."AuditEvent" (id,"customerId",actor,event,"correlationId",detail,"occurredAt")
-      VALUES (${id}::uuid,${customerId}::uuid,'connector:jira-runtime',${event},${`connector-${randomUUID()}`},${JSON.stringify(detail)}::jsonb,${occurredAt})`;
+      VALUES (${id}::uuid,${customerId}::uuid,'connector:jira-runtime',${event},${correlationId},${JSON.stringify(detail)}::jsonb,${occurredAt})`;
     return id;
   }
 
@@ -1043,6 +1045,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
     source: MappingRow,
     input: {
       jobId: string;
+      audit: ReturnType<typeof connectorJobAudit>;
       kind: "CONNECTOR_PAGE" | "SYNC_RESET";
       commandKey: string;
       requestHash: string;
@@ -1069,7 +1072,12 @@ export class DatabaseIngestionRepository implements IngestionRepository {
       scopeProjectIds: projectIds,
       requestHash: input.requestHash,
       outcomeCount: input.outcomes.length,
-    }, input.createdAt);
+    }, input.createdAt, input.audit.correlationId);
+    await this.serviceAudit(tx, source.customerId, "ingestion.connector_job.outcome", {
+      sourceId: source.id, receiptId: id,
+      outcome: input.kind === "CONNECTOR_PAGE" ? "PAGE_COMMITTED" : "CURSOR_RESET",
+      ...input.audit.detail,
+    }, input.createdAt, input.audit.correlationId);
     await tx.$executeRaw`
       INSERT INTO public."IngestionOperationReceipt" (id,"customerId","sourceId",subject,kind,"commandKey","requestHash","eventId","configRevision","mappingRevision","generationBefore","generationAfter","cursorRevisionBefore","cursorRevisionAfter","outcomeCount","auditEventId","createdAt","executionMode","syncJobId")
       VALUES (${id}::uuid,${source.customerId}::uuid,${source.id}::uuid,'connector:jira-runtime',${input.kind},${input.commandKey},${input.requestHash},NULL,${input.configRevision},${input.mappingRevision},${input.generationBefore},${input.generationAfter},${input.cursorRevisionBefore},${input.cursorRevisionAfter},${input.outcomes.length},${auditEventId}::uuid,${input.createdAt},'CONNECTOR_SYNC',${input.jobId}::uuid)`;
@@ -1161,7 +1169,9 @@ export class DatabaseIngestionRepository implements IngestionRepository {
     }, { isolationLevel: "ReadCommitted", maxWait: 5000, timeout: 30000 });
   }
 
-  async resetConnectorCursorForJob(customerIdInput: string, jobIdInput: string, claimGeneration: number, now = new Date()) {
+  async resetConnectorCursorForJob(
+    customerIdInput: string, jobIdInput: string, claimGeneration: number, now = new Date(), requestCorrelationId?: string,
+  ) {
     const customerId = uuid(customerIdInput);
     const jobId = uuid(jobIdInput);
     return this.db.$transaction(async (tx) => {
@@ -1188,6 +1198,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
       const requestHash = sha256(boundedJson({ jobId, configRevision: job.configRevision, mappingRevision: job.mappingRevision, generation: source.syncGeneration.toString(), cursorRevision: source.cursorRevision.toString(), reset: true }));
       const receiptId = await this.createSyncReceipt(tx, source, {
         jobId,
+        audit: connectorJobAudit(jobId, job.attempts, requestCorrelationId),
         kind: "SYNC_RESET",
         commandKey: `sync_reset_${jobId.replaceAll("-", "")}`,
         requestHash,
@@ -1222,6 +1233,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
     expectedCursorRevision: number;
     expectedGeneration: number;
     page: unknown;
+    requestCorrelationId?: string;
   }, now = new Date()) {
     const customerId = uuid(input.customerId);
     const jobId = uuid(input.jobId);
@@ -1302,8 +1314,10 @@ export class DatabaseIngestionRepository implements IngestionRepository {
         generation: input.expectedGeneration,
         page: pageInput,
       }));
+      const audit = connectorJobAudit(jobId, job.attempts, input.requestCorrelationId);
       const receiptId = await this.createSyncReceipt(tx, source, {
         jobId,
+        audit,
         kind: "CONNECTOR_PAGE",
         commandKey: `sync_page_${jobId.replaceAll("-", "")}`,
         requestHash,
@@ -1323,7 +1337,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
       });
       const healthAuditId = await this.serviceAudit(tx, customerId, "ingestion.health.updated", {
         sourceId: source.id, state: "HEALTHY", code: "NONE",
-      }, now);
+      }, now, audit.correlationId);
       void healthAuditId;
       await tx.$executeRaw`
         UPDATE public."IngestionSource" SET "cursorRevision"=${nextCursorRevision},"cursorEnvelope"=${cursorEnvelope},
