@@ -14,6 +14,7 @@ it("reports database unready and stale worker without exposing infrastructure er
     SESSION_SECRET: randomBytes(48).toString("base64url"),
   });
   const repository: ProjectRepository = {
+    recordSignIn: async () => {},
     listProjects: async () => [],
     getProject: async () => null,
     setGrant: async () => {},

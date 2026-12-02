@@ -97,6 +97,21 @@ export class DatabaseProjectRepository implements ProjectRepository {
       select: projectSelect,
     });
   }
+  async recordSignIn(
+    actor: Pick<Actor, "customerId" | "subject">,
+    mode: "oidc" | "development",
+    correlationId: string,
+  ) {
+    await this.db.auditEvent.create({
+      data: {
+        customerId: actor.customerId,
+        actor: actor.subject,
+        event: mode === "oidc" ? "auth.oidc.verified" : "auth.development.issued",
+        correlationId,
+        detail: { actorKind: "human" },
+      },
+    });
+  }
   private checkAdministrator(actor: Actor) {
     if (
       !actor.roles.includes("system_admin") &&

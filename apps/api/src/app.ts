@@ -233,11 +233,33 @@ class FoundationController {
   }
   @Post("auth/development")
   @HttpCode(200)
-  async development(@Body() body: unknown) {
+  async development(@Body() body: unknown, @Req() req: Request) {
     if (this.config.AUTH_MODE !== "development") throw new NotFoundException();
     const input = developmentSchema.safeParse(body);
     if (!input.success) throw new BadRequestException("Invalid persona");
-    return { token: await this.identity.developmentToken(input.data.persona) };
+    const subject = input.data.persona;
+    const token = await this.identity.developmentToken(subject);
+    await this.recordSignIn({ subject, customerId: this.config.CUSTOMER_ID }, "development", req.correlationId);
+    return { token };
+  }
+  @Post("auth/session")
+  @HttpCode(204)
+  async verifySession(@Req() req: Request) {
+    if (this.config.AUTH_MODE !== "oidc") throw new NotFoundException();
+    const actor = await this.actor(req).catch((error: unknown) => {
+      operationalLog("auth.oidc.rejected", { correlationId: req.correlationId });
+      throw error;
+    });
+    await this.recordSignIn(actor, "oidc", req.correlationId);
+  }
+  private async recordSignIn(
+    actor: Pick<Actor, "customerId" | "subject">,
+    mode: "oidc" | "development",
+    correlationId: string,
+  ) {
+    await this.repository.recordSignIn(actor, mode, correlationId).catch(() => {
+      throw new HttpException("Sign-in unavailable", 503);
+    });
   }
   @Get("me") async me(@Req() req: Request) {
     return this.actor(req);

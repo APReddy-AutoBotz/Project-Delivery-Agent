@@ -128,6 +128,7 @@ const canonical: CanonicalProjectRepository = {
   })),
 };
 const repository: ProjectRepository = {
+  recordSignIn: vi.fn(async () => {}),
   listProjects: vi.fn(async () => [project]),
   getProject: vi.fn(async (_actor, id) => (id === project.id ? project : null)),
   setGrant: vi.fn(async (_actor, value) => {

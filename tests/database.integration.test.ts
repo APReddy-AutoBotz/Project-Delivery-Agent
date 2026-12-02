@@ -1,5 +1,6 @@
-import { beforeAll, afterAll, describe, expect, it } from "vitest";
+import { beforeAll, afterAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { generateKeyPair, SignJWT } from "jose";
 import {
   createDatabase,
   DatabaseProjectRepository,
@@ -69,6 +70,73 @@ const api = (path: string, token?: string, method = "GET", body?: unknown) =>
   });
 
 describe("Real database and HTTP foundation boundaries", () => {
+  it("records verified sign-in before returning success and keeps reads and denials out of the ledger", async () => {
+    const development = await api("/auth/development", undefined, "POST", { persona: "pm-atlas" });
+    expect(development.status).toBe(200);
+    const assertRecorded = async (response: Response, actor: string, event: string) => {
+      const correlationId = response.headers.get("x-request-id");
+      expect(correlationId).toMatch(/^[a-f0-9-]{36}$/);
+      const rows = await db.auditEvent.findMany({
+        where: { correlationId: correlationId! },
+        select: { customerId: true, actor: true, event: true, detail: true },
+      });
+      expect(rows).toEqual([{ customerId, actor, event, detail: { actorKind: "human" } }]);
+    };
+    await assertRecorded(development, "pm-atlas", "auth.development.issued");
+
+    const issuer = "https://sign-in.audit.example.test";
+    const oidc = loadConfig({
+      ...process.env,
+      AUTH_MODE: "oidc",
+      OIDC_ISSUER: issuer,
+      OIDC_JWKS_URI: issuer + "/keys",
+      OIDC_AUDIENCE: "pdaa-audit-api",
+      OIDC_CLIENT_ID: "pdaa-audit-web",
+    });
+    const { privateKey, publicKey } = await generateKeyPair("RS256");
+    const oidcApp = (await createApp(oidc, repository, new IdentityService(oidc, async () => publicKey))).app;
+    try {
+      await oidcApp.listen(0, "127.0.0.1");
+      const origin = await oidcApp.getUrl();
+      const subject = "synthetic-sign-in-audit";
+      const token = await new SignJWT({ email: "private-fixture@example.test" })
+        .setProtectedHeader({ alg: "RS256" })
+        .setSubject(subject)
+        .setIssuer(issuer)
+        .setAudience("pdaa-audit-api")
+        .setIssuedAt()
+        .setExpirationTime("5m")
+        .sign(privateKey);
+      const call = (path: string, method: string, credential: string) =>
+        fetch(origin + path, { method, headers: { Authorization: "Bearer " + credential } });
+      const accepted = await call("/api/auth/session", "POST", token);
+      expect(accepted.status).toBe(204);
+      await assertRecorded(accepted, subject, "auth.oidc.verified");
+      const refresh = await call("/api/me", "GET", token);
+      expect(refresh.status).toBe(200);
+      const denied = await call("/api/auth/session", "POST", "invalid-fixture-bearer");
+      expect(denied.status).toBe(401);
+      for (const response of [refresh, denied]) {
+        const correlationId = response.headers.get("x-request-id");
+        expect(correlationId).toMatch(/^[a-f0-9-]{36}$/);
+        expect(await db.auditEvent.count({ where: { correlationId: correlationId! } })).toBe(0);
+      }
+      const unavailable = vi.spyOn(repository, "recordSignIn").mockRejectedValue(new Error("private-audit-storage-fixture"));
+      try {
+        const failedOidc = await call("/api/auth/session", "POST", token);
+        const failedDevelopment = await api("/auth/development", undefined, "POST", { persona: "pm-atlas" });
+        for (const response of [failedOidc, failedDevelopment]) {
+          expect(response.status).toBe(503);
+          expect(await response.json()).toEqual({ statusCode: 503, message: "Service unavailable" });
+        }
+      } finally {
+        unavailable.mockRestore();
+      }
+    } finally {
+      await oidcApp.close();
+    }
+  });
+
   it("bounds cooperating search transactions with real advisory locks", async () => {
     const customer = randomUUID();
     await db.customer.create({ data: { id: customer, name: "Synthetic search admission" } });
