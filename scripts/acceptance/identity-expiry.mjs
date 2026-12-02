@@ -221,7 +221,9 @@ export async function checkIdentityExpiry(browser) {
     assert.equal(me.body.subject, claims.sub);
     assert.equal(me.body.customerId, process.env.CUSTOMER_ID);
     assert.deepEqual(me.body.roles, ["project_manager"]);
-    baseline = verifySignInAudit(baseline, await projection(), await signIn, me.body.customerId, claims.sub);
+    const signedInProjection = await projection();
+    verifySignInAudit(baseline, signedInProjection, await signIn, me.body.customerId, claims.sub);
+    baseline = signedInProjection;
     const projects = await request("/api/projects");
     assert.equal(projects.status, 200);
     assert.deepEqual(

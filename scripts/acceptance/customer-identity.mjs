@@ -178,7 +178,9 @@ async function main() {
       Number.isFinite(expires) && expires * 1000 > input.deadlineAt + 60000,
     );
     await page.getByText("No projects are shared with this account").waitFor();
-    baseline = verifySignInAudit(baseline, await projection(), await signIn, env.CUSTOMER_ID, claims.sub);
+    const signedInProjection = await projection();
+    const signInAudit = verifySignInAudit(baseline, signedInProjection, await signIn, env.CUSTOMER_ID, claims.sub);
+    baseline = signedInProjection;
     await capture(page);
     await capture.close();
     await browser.close();
@@ -262,6 +264,7 @@ async function main() {
           databaseUnchanged: true,
           metadataMatched: true,
           deniedWrites: 2,
+          signInAudit,
           channels,
         },
         null,
