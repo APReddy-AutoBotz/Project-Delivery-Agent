@@ -40,7 +40,7 @@ import {
   projectReportVersionSchema, projectReportDeliverySchema, projectReportEvents,
   projectReportAuditSearchSchema, projectReportAuditPageSchema, projectReportAuditPageSize, type ProjectReportAuditSearch,
   projectDispatchAuditEvents, projectWorkflowAuditEvents, projectWorkflowAuditPageSchema, projectWorkflowAuditSearchSchema,
-  scheduledReassessmentAuditEvents,
+  scheduledReassessmentAuditEvents, workflowJobIdSchema,
   type ProjectWorkflowAuditSearch,
   type ProjectManagementDraft, type ProjectManagementSnapshot, type ProjectReportApproval, type ProjectReportDecision, type ProjectReportVersion,
   atlasReportApprovalRequestSchema, atlasReportDecisionSchema,
@@ -128,7 +128,10 @@ const projectDelayClarificationEvent = "project_delay.clarification_requested";
 const projectDelayCauseConfirmedEvent = "project_delay.cause_confirmed";
 const scheduledReportDraftEvent = "project_report.scheduled_draft.frozen";
 const scheduledReportRenderedEvent = "project_report.scheduled_draft.rendered";
-const storedScheduledReportReceipt = projectReportRenderReceiptSchema.extend({ actorKind: z.literal("service") });
+const storedScheduledReportReceipt = projectReportRenderReceiptSchema.extend({
+  actorKind: z.enum(["service", "worker"]),
+  jobId: workflowJobIdSchema.optional(),
+});
 const { draftSaved: projectReportSavedEvent, approvalRequested: projectReportRequestedEvent,
   decisionRecorded: projectReportDecidedEvent, delivered: projectReportDeliveredEvent } = projectReportEvents;
 const savedProjectReportDetail = z.strictObject({ projectId: z.uuid(), draft: projectManagementDraftSchema });
@@ -3309,7 +3312,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     return { snapshotId: saved.id, draft };
   }
 
-  async prepareScheduledProjectReport(schedule: ProjectReportSchedule, job: ProjectReportJob, correlationId: string) {
+  async prepareScheduledProjectReport(schedule: ProjectReportSchedule, job: ProjectReportJob, correlationId: string, jobId?: string) {
     return this.transaction(async (tx) => {
       const actor = await this.authorizeScheduledProjectReport(tx, schedule, job.projectId);
       await this.lockProjectCommand(tx, "scheduled-report", [actor.customerId, job.projectId, job.reportingPeriod]);
@@ -3320,12 +3323,12 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       const draft = await this.currentProjectManagementDraft(tx, actor, job.projectId);
       if (draft.reportingPeriod !== job.reportingPeriod) return null;
       const snapshot = await this.recordProjectAuditEvent(tx, actor, scheduledReportDraftEvent, correlationId,
-        { ...job, actorKind: "service", draft }, new Date(draft.asOf));
+        { ...job, actorKind: jobId ? "worker" : "service", jobId, draft }, new Date(draft.asOf));
       return { snapshotId: snapshot.id, draft };
     }, "ReadCommitted");
   }
 
-  async recordScheduledProjectReport(schedule: ProjectReportSchedule, result: ProjectReportRenderReceipt, correlationId: string) {
+  async recordScheduledProjectReport(schedule: ProjectReportSchedule, result: ProjectReportRenderReceipt, correlationId: string, jobId?: string) {
     return this.transaction(async (tx) => {
       const actor = await this.authorizeScheduledProjectReport(tx, schedule, result.projectId);
       await this.lockProjectCommand(tx, "scheduled-report", [actor.customerId, result.projectId, result.reportingPeriod]);
@@ -3341,7 +3344,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         return;
       }
       await this.recordProjectAuditEvent(tx, actor, scheduledReportRenderedEvent, correlationId,
-        { ...result, actorKind: "service" }, completedAt);
+        { ...result, actorKind: jobId ? "worker" : "service", jobId }, completedAt);
     }, "ReadCommitted");
   }
 

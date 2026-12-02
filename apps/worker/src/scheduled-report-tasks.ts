@@ -2,6 +2,7 @@ import {
   preparedProjectReportSchema, projectReportJobPlanSchema, projectReportJobSchema, scheduledProjectReportPaths,
   type PreparedProjectReport, type ProjectReportJob, type ProjectReportRenderReceipt,
 } from "@pdaa/domain";
+import type { WorkflowTaskHelpers } from "./tasks.js";
 
 type TaskHelpers = {
   addJob(name: "render_scheduled_project_report", job: ProjectReportJob, options: {
@@ -29,16 +30,17 @@ export function createScheduledReportTasks(ports: {
         throw new Error("scheduled_report_plan_failed");
       }
     },
-    render_scheduled_project_report: async (payload: unknown) => {
+    render_scheduled_project_report: async (payload: unknown, { job: workerJob }: WorkflowTaskHelpers) => {
       try {
         const job = projectReportJobSchema.parse(payload);
-        const prepared = preparedProjectReportSchema.nullable().parse(await (await ports.post(paths.prepare, job)).json());
+        const command = { ...job, jobId: workerJob.id };
+        const prepared = preparedProjectReportSchema.nullable().parse(await (await ports.post(paths.prepare, command)).json());
         if (!prepared) return;
         const { snapshotId, draft } = prepared;
         if (draft.projectId !== job.projectId || draft.reportingPeriod !== job.reportingPeriod)
           throw new Error("scheduled_report_scope_changed");
         const artifact = await ports.render(prepared);
-        const receipt = await ports.post(paths.complete, { ...job, snapshotId, ...artifact });
+        const receipt = await ports.post(paths.complete, { ...command, snapshotId, ...artifact });
         await receipt.body?.cancel();
       } catch {
         ports.onFailure("worker.scheduled_report_render_failed");

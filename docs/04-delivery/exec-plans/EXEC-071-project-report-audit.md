@@ -111,3 +111,15 @@ even when no assessment commits. The project
 workflow view shows the optional job ID. Existing entries keep their original
 metadata, and the API accepts earlier workers' empty commands. Deploy or roll
 back the bundled worker and API together so they agree on the signed command.
+
+## Scheduled report render correlation
+
+The signed report preparation and completion routes use the API request ID
+for the audit event. The replay nonce stays in the task receipt store. The
+render worker includes its Graphile job ID in both signed commands. The
+frozen draft and render receipt record that ID and the worker classification,
+with the configured report service subject as the actor. Retry matching
+continues to use the same project, reporting period, snapshot and receipt.
+Earlier command bodies and stored service receipts remain supported.
+Deploy or roll back the bundled worker and API together. The existing
+reference workload checks the stored job and request IDs during report rendering.
