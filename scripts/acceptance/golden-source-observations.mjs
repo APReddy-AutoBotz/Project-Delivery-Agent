@@ -380,7 +380,18 @@ async function ageReviewedWorkbook(pool, customerId, fixture, workbook) {
 export async function admitSyntheticSourceInputs(pool, customerId, projectId, actorSubject, inputs) {
   const tx = await pool.connect();
   try {
-    await tx.query("BEGIN; SET LOCAL ROLE pdaa_migrate");
+    await tx.query("BEGIN");
+    const localFixtureOwner = process.env.DATA_MODE === "synthetic" &&
+      process.env.NODE_ENV !== "production" &&
+      (await tx.query(`
+        SELECT to_regrole('pdaa_migrate') IS NULL
+          AND current_user = 'pdaa' AND current_database() ~ '^pdaa_test_[0-9]+$'
+          AND proowner = to_regrole('pdaa') AS allowed
+        FROM pg_proc
+        WHERE oid = 'public.approve_source_observation(uuid,uuid,uuid,uuid,uuid,text,jsonb,jsonb,text,integer,text,uuid)'::regprocedure
+      `)).rows[0]?.allowed === true;
+    // A fresh local fixture applies migrations as its database owner.
+    if (!localFixtureOwner) await tx.query("SET LOCAL ROLE pdaa_migrate");
     const approvals = [];
     for (const input of inputs) {
       const source = randomUUID();
