@@ -1259,7 +1259,7 @@ describe("durable Jira connector runtime", () => {
         kind: "SCHEDULED",
         state: "READY",
       },
-      select: { id: true, attempts: true },
+      select: { id: true, attempts: true, availableAt: true },
     });
     expect(unknownRetryJobs).toHaveLength(1);
     expect(unknownRetryJobs[0]?.attempts).toBe(2);
@@ -1397,6 +1397,17 @@ describe("durable Jira connector runtime", () => {
     expect(redactedAdminAction).not.toContain("invalid_grant");
     expect(redactedAdminAction).not.toContain("revoked");
 
+    const retryJob = unknownRetryJobs[0]!;
+    const waitForRetry = Math.max(0, retryJob.availableAt.getTime() - Date.now() + 100);
+    if (waitForRetry) await new Promise<void>((resolve) => setTimeout(resolve, waitForRetry));
+    const scopeNonce = randomUUID();
+    expect(await runtime.acceptTaskNonce({
+      nonce: scopeNonce, keyId: keyRing.currentKeyId, timestampSeconds: String(Math.floor(Date.now() / 1000)),
+      body: Buffer.from("{}"), dispatchCustomerId: isolatedCustomerId,
+    })).toBe(true);
+    const scopeClaim = await runtime.claimNextJob(isolatedCustomerId, scopeNonce);
+    expect(scopeClaim?.jobId).toBe(retryJob.id);
+
     // Change the live Jira scope while the stored parent and its fact grants remain valid.
     await asApi(async (tx) => {
       const grant = await tx.connectorSyncGrant.findFirstOrThrow({ where: { customerId: isolatedCustomerId, projectId, sourceId } });
@@ -1411,6 +1422,20 @@ describe("durable Jira connector runtime", () => {
         active: false, revision, changedAt, changedBy: pmo.subject, auditEventId: audit.id,
       } });
     });
+    const scopeRequestId = randomUUID();
+    const expire = {
+      customerId: isolatedCustomerId, jobId: retryJob.id, claimGeneration: scopeClaim!.claimGeneration,
+      code: "PERMISSION_DENIED" as const, requestCorrelationId: scopeRequestId,
+    };
+    expect(await runtime.failRunningJob(expire)).toEqual({ state: "EXPIRED" });
+    expect(await runtime.failRunningJob(expire)).toEqual({ state: "EXPIRED" });
+    expect(await db.auditEvent.findMany({
+      where: { customerId: isolatedCustomerId, correlationId: scopeRequestId },
+      select: { event: true, detail: true },
+    })).toEqual([{ event: "ingestion.connector_job.outcome", detail: {
+      sourceId, actorKind: "worker", jobId: retryJob.id, claimGeneration: scopeClaim!.claimGeneration,
+      outcome: "EXPIRED", code: "SERVICE_SCOPE_UNAVAILABLE", jobState: "EXPIRED",
+    } }]);
     expect(await readMilestone(workbookReader)).toMatchObject({ visibility: "restricted", revalidationRequired: true, result: null });
     expect(await requests.get(manager, requestScope)).toMatchObject({ assessment: { visibility: "restricted", result: null } });
     await expect(observe()).rejects.toMatchObject({ code: "UNAVAILABLE" });

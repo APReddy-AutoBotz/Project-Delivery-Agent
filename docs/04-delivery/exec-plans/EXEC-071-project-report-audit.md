@@ -66,5 +66,7 @@ request ID into page, cursor-reset, health and failed-job audit events. A
 linked outcome event records the job, claim generation and worker or service
 actor kind. Each existing receipt and health event keeps the detail shape
 required by the database. The outcome commits with its job transaction.
+A job that expires after a configuration or scope change records the bounded
+reason in that transaction. Repeating the expired attempt returns its state.
 A direct service call links its events by the job ID. The task nonce and
 connector credentials stay outside these audit rows.

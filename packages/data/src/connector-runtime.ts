@@ -714,18 +714,24 @@ export class DatabaseConnectorRuntimeRepository {
         SELECT date_trunc('milliseconds',CURRENT_TIMESTAMP) AS "databaseNow"`)[0]!.databaseNow;
       if (job.attempts !== input.claimGeneration || !job.leaseUntil || job.leaseUntil.getTime() <= databaseNow.getTime())
         return { state: "STALE_CLAIM" };
+      const audit = connectorJobAudit(jobId, job.attempts, input.requestCorrelationId);
+      let expiryCode: "STALE_CONFIGURATION" | "SERVICE_SCOPE_UNAVAILABLE" | undefined;
       if (source.currentConfigRevision !== job.configRevision || source.mappingRevision !== job.mappingRevision) {
-        await tx.$executeRaw`
-          UPDATE public."ConnectorSyncJob" SET state='EXPIRED',"leaseUntil"=NULL
-          WHERE "customerId"=${customerId}::uuid AND "sourceId"=${source.id}::uuid AND id=${jobId}::uuid AND state='RUNNING'`;
-        return { state: "EXPIRED" };
+        expiryCode = "STALE_CONFIGURATION";
+      } else {
+        try {
+          await this.lockCurrentServiceGrants(tx, source);
+        } catch {
+          expiryCode = "SERVICE_SCOPE_UNAVAILABLE";
+        }
       }
-      try {
-        await this.lockCurrentServiceGrants(tx, source);
-      } catch {
+      if (expiryCode) {
         await tx.$executeRaw`
           UPDATE public."ConnectorSyncJob" SET state='EXPIRED',"leaseUntil"=NULL
           WHERE "customerId"=${customerId}::uuid AND "sourceId"=${source.id}::uuid AND id=${jobId}::uuid AND state='RUNNING'`;
+        await this.audit(tx, customerId, runtimeActor, "ingestion.connector_job.outcome", {
+          sourceId: source.id, outcome: "EXPIRED", code: expiryCode, jobState: "EXPIRED", ...audit.detail,
+        }, databaseNow, audit.correlationId);
         return { state: "EXPIRED" };
       }
       const retryableFailure = ["RATE_LIMITED", "TEMPORARILY_UNAVAILABLE", "UNKNOWN_OUTCOME"].includes(input.code);
@@ -741,7 +747,6 @@ export class DatabaseConnectorRuntimeRepository {
       const failedCredential = input.code === "INVALID_CREDENTIALS" || input.code === "EXPIRED_CREDENTIALS";
       const healthState = retryable ? "DEGRADED" : "FAILED";
       const healthCode = input.code;
-      const audit = connectorJobAudit(jobId, job.attempts, input.requestCorrelationId);
       const auditEventId = await this.audit(tx, customerId, runtimeActor, "ingestion.health.updated", {
         sourceId: source.id, state: healthState, code: healthCode,
       }, databaseNow, audit.correlationId);
