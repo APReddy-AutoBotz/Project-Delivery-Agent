@@ -435,13 +435,21 @@ it("rolls assessment/preview/acknowledgement back together and retries only afte
   const f = await fixture(); await f.ingest();
   const fault = transactionFault((sql) => sql.includes('UPDATE public."IngestionProjectReassessment"') && sql.includes("SET state='COMPLETED'"));
   Reflect.set(f.updates, "db", fault.database);
-  await expect(f.updates.scanScheduledProjects(1)).rejects.toMatchObject({ code: "UNAVAILABLE" });
+  const scan = await f.invoke("/internal/project-updates/scan", Buffer.from('{"jobId":"4201"}'));
   Reflect.set(f.updates, "db", db);
+  expect(scan.status).toBe(503);
   expect(fault.reached).toBe(1);
   expect(await db.projectUpdateAssessment.count({ where: { projectId: f.projectId } })).toBe(0);
   expect(await db.projectUpdateObligation.count({ where: { projectId: f.projectId } })).toBe(0);
   expect(await db.projectUpdatePreview.count({ where: { projectId: f.projectId } })).toBe(0);
   expect(await db.ingestionProjectReassessment.findFirst({ where: { projectId: f.projectId } })).toMatchObject({ state: "READY", lastReason: "FAILED", attemptCount: 1 });
+  const failure = await db.auditEvent.findFirstOrThrow({ where: { customerId: f.customerId,
+    correlationId: scan.requestId, event: "ingestion.reassessment.failed" } });
+  expect(failure).toMatchObject({ actor: f.service, detail: { actorKind: "worker", jobId: "4201", reason: "FAILED" } });
+  const audit = await f.updates.projectWorkflowAudit(f.admin, f.projectId, { correlationId: scan.requestId });
+  expect(audit.entries.map(({ event, workerJobId }) => [event, workerJobId]).sort()).toEqual([
+    ["ingestion.reassessment.claimed", "4201"], ["ingestion.reassessment.failed", "4201"],
+  ]);
   expect(await f.updates.scanScheduledProjects(1)).toBe(0);
   await ageWaits(f);
   expect(await f.updates.scanScheduledProjects(1)).toBe(1);
@@ -472,9 +480,10 @@ it("INT-CON-004: signed webhook/task duplicates produce one cause, assessment an
   expect((await f.invoke("/webhooks/jira/" + f.sourceId, delivery.body, delivery.headers)).status).toBe(202);
   expect(await f.invoke("/internal/connectors/run")).toMatchObject({ status: 200, result: { status: "cursor_reset" } });
   expect(await f.invoke("/internal/connectors/run")).toMatchObject({ status: 200, result: { status: "page_committed" } });
-  const scan = await f.invoke("/internal/project-updates/scan");
+  const scanBody = Buffer.from('{"jobId":"4202"}');
+  const scan = await f.invoke("/internal/project-updates/scan", scanBody);
   expect(scan).toMatchObject({ status: 200, result: { processed: 1 } });
-  expect((await f.invoke("/internal/project-updates/scan", Buffer.from("{}"), scan.headers)).status).toBe(409);
+  expect((await f.invoke("/internal/project-updates/scan", scanBody, scan.headers)).status).toBe(409);
   expect(await f.updates.scanScheduledProjects(1)).toBe(0);
   const [cause] = await db.ingestionProjectReassessment.findMany({ where: { projectId: f.projectId } });
   expect(cause).toMatchObject({ state: "COMPLETED", attemptCount: 1, totalAttempts: 1 });
@@ -485,7 +494,12 @@ it("INT-CON-004: signed webhook/task duplicates produce one cause, assessment an
     { event: "ingestion.reassessment.claimed", actor: f.service },
     { event: "ingestion.reassessment.completed", actor: f.service },
   ]);
+  for (const entry of audit) expect(entry.detail).toMatchObject({ actorKind: "worker", jobId: "4202" });
   expect(audit[1]!.id).toBe(cause!.auditEventId);
+  const workflow = await f.updates.projectWorkflowAudit(f.admin, f.projectId, { correlationId: scan.requestId });
+  expect(workflow.entries.map(({ event, workerJobId }) => [event, workerJobId]).sort()).toEqual([
+    ["ingestion.reassessment.claimed", "4202"], ["ingestion.reassessment.completed", "4202"], ["project_update.assessed", "4202"],
+  ]);
   const completedHead = await db.projectUpdatePolicy.findFirstOrThrow({ where: { projectId: f.projectId } });
   expect(completedHead.scheduledScanNextEligibleAt!.getTime() - cause!.completedAt!.getTime()).toBe(3600000);
   const view = await f.updates.latest(f.admin, f.projectId);
@@ -602,9 +616,12 @@ it("charges crash attempts durably, fences stale completion/failure/refund and b
     previous = next;
   }
   await expireLease(f);
-  expect(await f.updates.scanScheduledProjects(1)).toBe(1);
+  const scan = await f.invoke("/internal/project-updates/scan", Buffer.from('{"jobId":"4203"}'));
+  expect(scan).toMatchObject({ status: 200, result: { processed: 1 } });
   expect(await db.ingestionProjectReassessment.findFirst({ where: { projectId: f.projectId } })).toMatchObject({ state: "BLOCKED", lastReason: "RETRY_EXHAUSTED", attemptCount: 5, totalAttempts: 5 });
   expect(await db.projectUpdateAssessment.count({ where: { projectId: f.projectId } })).toBe(0);
+  const audit = await f.updates.projectWorkflowAudit(f.admin, f.projectId, { correlationId: scan.requestId });
+  expect(audit.entries).toMatchObject([{ event: "ingestion.reassessment.blocked", actor: f.service, workerJobId: "4203" }]);
 });
 
 async function crashAfterCommittedClaim(f: Fixture) {
@@ -695,13 +712,17 @@ it("refunds repeated real source-lock contention without exhausting attempts and
       held(); await wait;
     });
     await ready;
-    try { expect(await coordinator(f).instance.scan()).toBe(1); }
+    const workerJobId = String(4210 + attempt);
+    const correlationId = randomUUID();
+    try { expect(await f.updates.scanScheduledProjects(1, correlationId, workerJobId)).toBe(1); }
     finally { release(); await locking; }
     const row = await db.ingestionProjectReassessment.findFirstOrThrow({ where: { projectId: f.projectId } });
     expect(row).toMatchObject({ state: "READY", attemptCount: 0, totalAttempts: attempt, lastReason: "LOCK_CONTENDED", claimedGeneration: null });
     expect(row.availableAt.getTime() - Date.now()).toBeGreaterThan(55000);
     const audit = await db.auditEvent.findUniqueOrThrow({ where: { id: row.auditEventId } });
     expect(row.availableAt.getTime() - audit.occurredAt.getTime()).toBe(60000);
+    const workflow = await f.updates.projectWorkflowAudit(f.admin, f.projectId, { correlationId, event: "ingestion.reassessment.contention" });
+    expect(workflow.entries).toMatchObject([{ id: audit.id, workerJobId }]);
     expect(await f.updates.scanScheduledProjects(1)).toBe(0);
     await ageWaits(f);
   }

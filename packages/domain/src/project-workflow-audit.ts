@@ -10,6 +10,14 @@ export const projectDispatchAuditEvents = [
   "project_update.stage.captured",
 ] as const;
 
+export const scheduledReassessmentAuditEvents = [
+  "ingestion.reassessment.claimed",
+  "ingestion.reassessment.completed",
+  "ingestion.reassessment.blocked",
+  "ingestion.reassessment.failed",
+  "ingestion.reassessment.contention",
+] as const;
+
 export const projectWorkflowAuditEvents = [
   "project_update.policy.changed",
   "project_update.assessed",
@@ -24,16 +32,16 @@ export const projectWorkflowAuditEvents = [
   "project_delay.clarification_requested",
   "project_delay.cause_confirmed",
   "ingestion.reassessment.queued",
-  "ingestion.reassessment.claimed",
-  "ingestion.reassessment.completed",
-  "ingestion.reassessment.blocked",
-  "ingestion.reassessment.failed",
-  "ingestion.reassessment.contention",
+  ...scheduledReassessmentAuditEvents,
   "ingestion.reassessment.retried",
   ...projectDispatchAuditEvents,
 ] as const;
 
 const workflowEvent = z.enum(projectWorkflowAuditEvents);
+export const workflowJobIdSchema = z.string().regex(/^[1-9][0-9]{0,18}$/);
+export const projectUpdateTaskCommandSchema = z.strictObject({
+  jobId: workflowJobIdSchema.optional(),
+});
 export const projectWorkflowAuditSearchSchema = z.strictObject({
   ...projectAuditFilters,
   actor: canonicalSubjectSchema.optional(),
@@ -48,6 +56,7 @@ export const projectWorkflowAuditPageSchema = z.strictObject({
   entries: z.array(z.strictObject({
     id: z.uuid(), actor: canonicalSubjectSchema, event: workflowEvent,
     occurredAt: z.iso.datetime({ precision: 3 }), correlationId: z.uuid(),
+    workerJobId: workflowJobIdSchema.optional(),
   })).max(projectReportAuditPageSize),
 });
 export type ProjectWorkflowAuditPage = z.infer<typeof projectWorkflowAuditPageSchema>;

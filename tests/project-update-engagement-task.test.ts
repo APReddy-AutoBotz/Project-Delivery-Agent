@@ -9,18 +9,21 @@ const path = "/internal/project-updates/process";
 const keyRing = { currentKeyId: "engagement", keys: { engagement: Buffer.alloc(32, 19).toString("base64url") } };
 describe("engagement task", () => {
   it.each([
-    ["project_update_engagement_dispatch", path],
-    ["project_update_content_retention", "/internal/project-updates/purge"],
-  ] as const)("%s sends only an empty signed command to %s", async (task, taskPath) => {
+    ["project_update_engagement_dispatch", path, '{"jobId":"25"}'],
+    ["project_update_scan_dispatch", "/internal/project-updates/scan", '{"jobId":"25"}'],
+    ["project_update_content_retention", "/internal/project-updates/purge", "{}"],
+  ] as const)("%s sends the bounded signed command to %s", async (task, taskPath, command) => {
     const network = vi.fn(async () => new Response("{}", { status: 200 })) as unknown as typeof fetch;
     const signer = vi.fn(signConnectorTaskRequest);
     const tasks = createTasks({ recordHeartbeat: async () => undefined }, {
       INTERNAL_API_URL: "https://customer-api.invalid", projectUpdateTaskKeys: keyRing,
     }, network, signer);
-    await tasks[task]();
-    expect(signer.mock.calls[0]![0]).toMatchObject({ method: "POST", path: taskPath, body: Buffer.from("{}"), keyRing });
+    const body = Buffer.from(command);
+    if (task === "project_update_content_retention") await tasks[task]();
+    else await tasks[task]({}, { job: { id: "25" } });
+    expect(signer.mock.calls[0]![0]).toMatchObject({ method: "POST", path: taskPath, body, keyRing });
     expect(network).toHaveBeenCalledWith(new URL(taskPath, "https://customer-api.invalid"), expect.objectContaining({
-      body: Buffer.from("{}"), method: "POST", redirect: "error",
+      body, method: "POST", redirect: "error",
     }));
   });
   it("retention remains inactive without authentication and uses a fixed error", async () => {
@@ -63,10 +66,10 @@ describe("signed engagement endpoint", () => {
   }
   it("verifies the path-bound signature and replay receipt before fixed-limit processing", async () => {
     const f = fixture();
-    const accepted = await f.invoke();
+    const accepted = await f.invoke('{"jobId":"25"}');
     expect(accepted.status).toBe(200);
     expect(f.runtime.acceptTaskNonce).toHaveBeenCalledTimes(1);
-    expect(f.updates.processEngagements).toHaveBeenCalledWith(1, accepted.requestId);
+    expect(f.updates.processEngagements).toHaveBeenCalledWith(1, accepted.requestId, "25");
     expect(f.updates.scanScheduledProjects).not.toHaveBeenCalled();
     f.runtime.acceptTaskNonce.mockResolvedValue(false);
     expect((await f.invoke()).status).toBe(409);
@@ -74,6 +77,7 @@ describe("signed engagement endpoint", () => {
   });
   it.each([
     ['{"limit":1000}', path, path, 400],
+    ['{"jobId":25}', path, path, 400],
     ["{}", "/internal/project-updates/scan", path, 401],
     ["{}", path, path + "?projectId=forged", 400],
   ])("rejects caller-selected work or another endpoint signature", async (body, signedPath, url, status) => {

@@ -537,8 +537,8 @@ const projectUpdateRepository: ProjectUpdateRepository = {
     occurredAt: projectReportDeliveredFixture.delivery.deliveredAt, correlationId: project.id, decision: null,
   }] })),
   projectWorkflowAudit: vi.fn(async () => ({ projectId: project.id, next: null, entries: [{
-    id: project.id, actor: "pm-atlas", event: "project_delay.cause_confirmed" as const,
-    occurredAt: "2026-10-21T11:00:00.000Z", correlationId: project.id,
+    id: project.id, actor: "update-service", event: "project_update.stage.claimed" as const,
+    occurredAt: "2026-10-21T11:00:00.000Z", correlationId: project.id, workerJobId: "25",
   }] })),
   atlasCommentAudit: vi.fn(async () => ({ projectId: project.id, next: null, entries: [{
     id: project.id, approvalId: project.id, decisionId: project.id, correlationId: project.id,
@@ -1142,8 +1142,9 @@ it("CI-FND-001: every actual serialized success matches its published schema and
   await request(reportAudit, 404, manager);
   await request(`${reportAudit}?from=2026-10-22T00:00:00.000Z&until=2026-10-21T00:00:00.000Z`, 400, pmoPortfolio);
   const workflowAudit = `/api/projects/${project.id}/workflow-audit`;
-  const workflowSearch = { actor: "pm-atlas", event: "project_delay.cause_confirmed", correlationId: project.id };
-  await request(`${workflowAudit}?${new URLSearchParams(workflowSearch)}`, 200, pmoPortfolio);
+  const workflowSearch = { actor: "update-service", event: "project_update.stage.claimed", correlationId: project.id };
+  const workflowPage = await request(`${workflowAudit}?${new URLSearchParams(workflowSearch)}`, 200, pmoPortfolio);
+  expect(workflowPage).toMatchObject({ entries: [{ workerJobId: "25" }] });
   expect(projectUpdateRepository.projectWorkflowAudit).toHaveBeenCalledWith(expect.anything(), project.id, workflowSearch);
   await request(workflowAudit, 404, manager);
   await request(`${workflowAudit}?correlationId=malformed`, 400, pmoPortfolio);

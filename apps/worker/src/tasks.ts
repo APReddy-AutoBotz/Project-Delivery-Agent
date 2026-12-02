@@ -20,6 +20,7 @@ type TaskSigner = (input: {
   body: Uint8Array;
   keyRing: ConnectorTaskKeyRing;
 }) => Record<string, string>;
+type WorkflowTaskHelpers = { job: { id: string } };
 
 export function createTasks(
   heartbeat: WorkerHeartbeatRepository,
@@ -50,10 +51,10 @@ export function createTasks(
       if (!purgeHealthAssessments) throw new Error("health_assessment_retention_unavailable");
       await purgeHealthAssessments();
     },
-    project_update_scan_dispatch: async () => {
+    project_update_scan_dispatch: async (_payload?: unknown, helpers?: WorkflowTaskHelpers) => {
       if (!config?.INTERNAL_API_URL || !config.projectUpdateTaskKeys) return;
       if (!signTaskRequest) throw new Error("project_update_scan_unavailable");
-      const body = Buffer.from("{}", "utf8");
+      const body = Buffer.from(JSON.stringify({ jobId: helpers?.job.id }), "utf8");
       const headers = signTaskRequest({
         method: "POST",
         path: projectUpdateScanPath,
@@ -75,10 +76,10 @@ export function createTasks(
       if (!response.ok) throw new Error("project_update_scan_unavailable");
       await response.body?.cancel();
     },
-    project_update_engagement_dispatch: async () => {
+    project_update_engagement_dispatch: async (_payload?: unknown, helpers?: WorkflowTaskHelpers) => {
       if (!config?.INTERNAL_API_URL || !config.projectUpdateTaskKeys) return;
       if (!signTaskRequest) throw new Error("project_update_engagement_unavailable");
-      const body = Buffer.from("{}", "utf8");
+      const body = Buffer.from(JSON.stringify({ jobId: helpers?.job.id }), "utf8");
       const headers = signTaskRequest({
         method: "POST",
         path: projectUpdateProcessPath,

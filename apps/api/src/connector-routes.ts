@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Config } from "@pdaa/platform";
 import { verifyConnectorTaskRequest } from "@pdaa/platform";
 import type { JiraRuntimeService } from "./jira-runtime.js";
-import type { ProjectUpdateRepository } from "@pdaa/domain";
+import { projectUpdateTaskCommandSchema, type ProjectUpdateRepository } from "@pdaa/domain";
 
 const eventIdSchema = z.string().min(1).max(256).regex(/^[\x21-\x7e]+$/);
 type ConnectorRequest = {
@@ -137,7 +137,8 @@ export function installConnectorRoutes(
       let body: unknown;
       try { body = JSON.parse(rawBody.toString("utf8")) as unknown; }
       catch { fixedError(response, 400, "Invalid request"); return; }
-      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 0) {
+      const command = projectUpdateTaskCommandSchema.safeParse(body);
+      if (!command.success || (pathname === "/internal/project-updates/purge" && command.data.jobId !== undefined)) {
         fixedError(response, 400, "Invalid request");
         return;
       }
@@ -150,10 +151,10 @@ export function installConnectorRoutes(
           return;
         }
         response.status(200).json({ processed: pathname === "/internal/project-updates/process"
-          ? await projectUpdates.processEngagements(1, req.correlationId)
+          ? await projectUpdates.processEngagements(1, req.correlationId, command.data.jobId)
           : pathname === "/internal/project-updates/purge"
             ? await projectUpdates.purgeCaptureContent()
-            : await projectUpdates.scanScheduledProjects(1, req.correlationId) });
+            : await projectUpdates.scanScheduledProjects(1, req.correlationId, command.data.jobId) });
       } catch {
         fixedError(response, 503, "Service unavailable");
       }

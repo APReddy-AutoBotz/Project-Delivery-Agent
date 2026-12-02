@@ -28,10 +28,12 @@ export async function reassessmentAudit(
   detail: Record<string, string | number | null>,
   at: Date,
   correlationId: string = randomUUID(),
+  workerJobId?: string,
 ): Promise<string> {
   const id = randomUUID();
   const payload = JSON.stringify({
     ...detail,
+    ...(workerJobId ? { actorKind: "worker", jobId: workerJobId } : {}),
     causeId: cause.id, projectId: cause.projectId,
     sourceId: cause.sourceId, receiptId: cause.receiptId,
   });

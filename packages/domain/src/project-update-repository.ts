@@ -24,12 +24,12 @@ export interface ProjectUpdateRepository {
   assess(actor: Actor, projectId: string, correlationId: string): Promise<ProjectUpdateAssessmentView>;
   latest(actor: Actor, projectId: string): Promise<ProjectUpdateAssessmentView | null>;
   schedulePreview(actor: Actor, projectId: string): Promise<ProjectUpdateSchedulePreview>;
-  scanScheduledProjects(limit: number, correlationId?: string): Promise<number>;
+  scanScheduledProjects(limit: number, correlationId?: string, workerJobId?: string): Promise<number>;
   reassessments(actor: Actor, projectId: string, cursor?: string | null): Promise<IngestionReassessmentPage>;
   retryReassessment(actor: Actor, projectId: string, change: IngestionReassessmentRetry, correlationId: string): Promise<IngestionReassessmentItem>;
   activateEngagement(actor: Actor, projectId: string, expectedPolicyRevision: number, correlationId: string): Promise<ProjectUpdateEngagementView | null>;
   processShadowEngagements(limit: number): Promise<number>;
-  processEngagements(limit: number, correlationId?: string): Promise<number>;
+  processEngagements(limit: number, correlationId?: string, workerJobId?: string): Promise<number>;
   invitation(actor: Actor, locator: string): Promise<ProjectUpdateRecipientRequestView>;
   submitResponse(actor: Actor, locator: string, submission: unknown, correlationId: string): Promise<ProjectUpdateResponseReceipt>;
   requestCapturedStatusClarification(actor: Actor, projectId: string, request: unknown, correlationId: string): Promise<ProjectUpdateClarificationReceipt>;

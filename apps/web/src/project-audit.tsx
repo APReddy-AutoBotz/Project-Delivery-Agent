@@ -83,7 +83,8 @@ function validAuditPage(page: AuditPage, projectId: string, kind: AuditKind) {
     if ("snapshotId" in entry)
       return kind === "report" && Object.hasOwn(reportEvents, entry.event) && identifier(entry.snapshotId) &&
         (entry.decision === null || entry.decision === "APPROVED" || entry.decision === "REJECTED");
-    return kind === "workflow" && Object.hasOwn(workflowEvents, entry.event);
+    return kind === "workflow" && Object.hasOwn(workflowEvents, entry.event) &&
+      (entry.workerJobId === undefined || (typeof entry.workerJobId === "string" && /^[1-9][0-9]{0,18}$/.test(entry.workerJobId)));
   });
 }
 
@@ -189,7 +190,7 @@ function ProjectAuditSearch({ kind, projectId, request, isCurrent }: AuditScope 
             </> : "snapshotId" in entry ? <>
               <p>Snapshot {entry.snapshotId} · Request {entry.correlationId}</p>
               {entry.decision && <p>{entry.decision === "APPROVED" ? "Approved" : "Rejected"}</p>}
-            </> : <p>Request {entry.correlationId}</p>}
+            </> : <p>Request {entry.correlationId}{entry.workerJobId && <> · Worker job {entry.workerJobId}</>}</p>}
           </li>)}
         </ul>
         {result.page.next && <Button className="secondary"

@@ -99,3 +99,15 @@ and Atlas comment views keep their existing specialized search.
 Use the existing Atlas and signed worker cases to check an actual reply and
 dispatch attempt, exact correlation, and current project isolation. A code
 revert removes the workflow search without changing the stored ledger.
+
+## Scheduled workflow job correlation
+
+Issue #14, STORY-034, FR-AUD-003 and AC-AUD-001. The scheduled scan and
+dispatch send their Graphile job ID in the existing path-bound signed request.
+The audit rows retain the configured service subject and server request ID,
+with the worker classification and job ID from that request. Reassessment
+claims, completions, blocks, failures and lock contention keep that link
+even when no assessment commits. The project
+workflow view shows the optional job ID. Existing entries keep their original
+metadata, and the API accepts earlier workers' empty commands. Deploy or roll
+back the bundled worker and API together so they agree on the signed command.
