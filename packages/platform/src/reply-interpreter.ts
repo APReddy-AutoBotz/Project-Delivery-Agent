@@ -29,6 +29,10 @@ export function customerReplyRuntime(config: ReplyRuntime) {
 const completion = z.object({
   choices: z.array(z.object({ finish_reason: z.literal("stop"), message: z.object({
     content: z.string().min(1).max(8192), refusal: z.null().optional(),
+    role: z.literal("assistant").optional(),
+    // Accept the empty metadata returned by some compatible endpoints.
+    tool_calls: z.tuple([]).nullish(),
+    function_call: z.null().optional(),
   }) })).length(1),
 });
 const prompt = [

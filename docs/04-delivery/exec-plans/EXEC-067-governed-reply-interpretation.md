@@ -120,3 +120,14 @@ reply and return the same grounded forecast. A controlled transport verifies
 which data would leave the API and injects a malformed result and a timeout.
 The capture remains available for manual review, fact versions stay intact,
 and the audit keeps the provider and contract versions with each outcome.
+
+## Completion boundary
+
+For AC-AI-001, the shared adapter accepts a completed text response for
+reply interpretation and leadership drafting. It rejects tool and function
+calls even when the response also carries usable JSON. Compatible providers
+may omit those fields or return empty tool metadata. A rejected completion
+leaves the reply available for manual review and records the existing
+unavailable outcome. The focused tests use an inert provider response and
+verify that the run leaves facts, approval decisions and dispatch attempts
+untouched.
