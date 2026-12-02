@@ -55,7 +55,7 @@ export class ProjectUpdateScanCoordinator {
       WHERE id=${cause.id}::uuid AND "customerId"=${cause.customerId}::uuid AND "projectId"=${cause.projectId}::uuid AND state='READY'`;
   }
 
-  private async claim(tx: ReassessmentTx, correlationId: string): Promise<Claim | null> {
+  private async claim(tx: ReassessmentTx, correlationId: string = randomUUID()): Promise<Claim | null> {
     const cutoff = await reassessmentNow(tx);
     const selected = await tx.$queryRaw<{ customerId: string; projectId: string }[]>`
       SELECT h."customerId",h."projectId" FROM public."ProjectUpdatePolicy" h
@@ -187,7 +187,7 @@ export class ProjectUpdateScanCoordinator {
     }
   }
 
-  async scan(correlationId: string = randomUUID()): Promise<number> {
+  async scan(correlationId?: string): Promise<number> {
     const claim = await this.db.$transaction((tx) => this.claim(tx, correlationId), transactionOptions);
     if (!claim) return 0;
     try {
