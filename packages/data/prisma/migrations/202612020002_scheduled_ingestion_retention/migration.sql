@@ -88,6 +88,9 @@ END $$;
 REVOKE ALL ON FUNCTION public.purge_expired_ingestion_proposal_content(uuid,text) FROM PUBLIC;
 DO $ingestion_retention_acl$
 BEGIN
+  IF to_regrole('pdaa_migrate') IS NOT NULL THEN
+    ALTER FUNCTION public.purge_expired_ingestion_proposal_content(uuid,text) OWNER TO pdaa_migrate;
+  END IF;
   IF to_regrole('pdaa_worker') IS NOT NULL THEN
     GRANT EXECUTE ON FUNCTION public.purge_expired_ingestion_proposal_content(uuid,text) TO pdaa_worker;
   END IF;
