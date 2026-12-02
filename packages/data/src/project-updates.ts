@@ -40,7 +40,7 @@ import {
   projectReportVersionSchema, projectReportDeliverySchema, projectReportEvents,
   projectReportAuditSearchSchema, projectReportAuditPageSchema, projectReportAuditPageSize, type ProjectReportAuditSearch,
   projectDispatchAuditEvents, projectWorkflowAuditEvents, projectWorkflowAuditPageSchema, projectWorkflowAuditSearchSchema,
-  scheduledReassessmentAuditEvents, workflowJobIdSchema,
+  scheduledReassessmentAuditEvents, scheduledReportAuditEvents, workflowJobIdSchema,
   type ProjectWorkflowAuditSearch,
   type ProjectManagementDraft, type ProjectManagementSnapshot, type ProjectReportApproval, type ProjectReportDecision, type ProjectReportVersion,
   atlasReportApprovalRequestSchema, atlasReportDecisionSchema,
@@ -126,8 +126,7 @@ const atlasReportDecidedEvent = "atlas_demo.report_approval.decided";
 const atlasReportDistributedEvent = "atlas_demo.report.distributed";
 const projectDelayClarificationEvent = "project_delay.clarification_requested";
 const projectDelayCauseConfirmedEvent = "project_delay.cause_confirmed";
-const scheduledReportDraftEvent = "project_report.scheduled_draft.frozen";
-const scheduledReportRenderedEvent = "project_report.scheduled_draft.rendered";
+const { frozen: scheduledReportDraftEvent, rendered: scheduledReportRenderedEvent } = scheduledReportAuditEvents;
 const storedScheduledReportReceipt = projectReportRenderReceiptSchema.extend({
   actorKind: z.enum(["service", "worker"]),
   jobId: workflowJobIdSchema.optional(),
@@ -3609,8 +3608,16 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     return this.transaction(async (tx) => {
       await this.authorize(tx, current, projectId, false);
       const correlation = parsed.data.correlationId?.toLowerCase();
-      const filter = correlation ? Prisma.sql`AND lower(audit."correlationId")=${correlation}` : Prisma.empty;
-      // These events use foreign records for the authoritative project association.
+      const { workerJobId } = parsed.data;
+      const reportEvents = Object.values(scheduledReportAuditEvents);
+      const hasWorkerJob = Prisma.sql`detail->>'actorKind'='worker' AND jsonb_typeof(detail->'jobId')='string'
+        AND detail->>'jobId' ~ '^[1-9][0-9]{0,18}$'`;
+      const workerJob = Prisma.sql`CASE WHEN event IN ('project_update.assessed',
+        ${Prisma.join([...projectDispatchAuditEvents, ...scheduledReassessmentAuditEvents, ...reportEvents])})
+        AND (${hasWorkerJob}) THEN detail->>'jobId' END`;
+      const filter = Prisma.sql`
+        ${correlation ? Prisma.sql`AND lower(audit."correlationId")=${correlation}` : Prisma.empty}
+        ${workerJobId ? Prisma.sql`AND (${workerJob})=${workerJobId}` : Prisma.empty}`;
       const projectScope = Prisma.sql`
         CASE
           WHEN event IN (${Prisma.join([...projectDispatchAuditEvents])}) THEN EXISTS (
@@ -3623,17 +3630,14 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
             WHERE reply."customerId"=audit."customerId" AND reply."projectId"=${projectId}::uuid
               AND reply."auditEventId"=audit.id
           )
+          -- Earlier scheduled report service rows may use the replay nonce as the correlation ID.
+          WHEN event IN (${Prisma.join(reportEvents)}) THEN detail->>'projectId'=${projectId} AND (${hasWorkerJob})
           ELSE detail->>'projectId'=${projectId}
         END`;
       type AuditRow = Omit<z.input<typeof projectWorkflowAuditPageSchema.shape.entries.element>, "occurredAt" | "workerJobId"> &
         { occurredAt: Date; workerJobId: string | null };
       const page = await this.readProjectAuditPage<AuditRow>(tx, current.customerId, projectId,
-        parsed.data, [...projectWorkflowAuditEvents], { filter, projectScope, projection: Prisma.sql`
-          CASE WHEN event IN ('project_update.assessed', ${Prisma.join([...projectDispatchAuditEvents, ...scheduledReassessmentAuditEvents])})
-            AND detail->>'actorKind'='worker' AND jsonb_typeof(detail->'jobId')='string'
-            AND detail->>'jobId' ~ '^[1-9][0-9]{0,18}$'
-          THEN detail->>'jobId' END AS "workerJobId"
-        ` });
+        parsed.data, [...projectWorkflowAuditEvents], { filter, projectScope, projection: Prisma.sql`${workerJob} AS "workerJobId"` });
       return projectWorkflowAuditPageSchema.parse({
         ...page, entries: page.entries.map(({ workerJobId, ...entry }) =>
           workerJobId === null ? entry : { ...entry, workerJobId }),
