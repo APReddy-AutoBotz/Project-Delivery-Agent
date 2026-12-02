@@ -2,7 +2,7 @@ import {
   preparedProjectReportSchema, projectReportJobPlanSchema, projectReportJobSchema, scheduledProjectReportPaths,
   type PreparedProjectReport, type ProjectReportJob, type ProjectReportRenderReceipt,
 } from "@pdaa/domain";
-import type { JobHelpers } from "graphile-worker";
+import type { WorkflowTaskHelpers } from "./tasks.js";
 
 type TaskHelpers = {
   addJob(name: "render_scheduled_project_report", job: ProjectReportJob, options: {
@@ -30,7 +30,7 @@ export function createScheduledReportTasks(ports: {
         throw new Error("scheduled_report_plan_failed");
       }
     },
-    render_scheduled_project_report: async (payload: unknown, { job: workerJob }: Pick<JobHelpers, "job">) => {
+    render_scheduled_project_report: async (payload: unknown, { job: workerJob }: WorkflowTaskHelpers) => {
       try {
         const job = projectReportJobSchema.parse(payload);
         const command = { ...job, jobId: workerJob.id };

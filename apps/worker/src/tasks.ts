@@ -20,7 +20,7 @@ type TaskSigner = (input: {
   body: Uint8Array;
   keyRing: ConnectorTaskKeyRing;
 }) => Record<string, string>;
-type WorkflowTaskHelpers = { job: { id: string } };
+export type WorkflowTaskHelpers = { job: { id: string } };
 
 export function createTasks(
   heartbeat: WorkerHeartbeatRepository,
