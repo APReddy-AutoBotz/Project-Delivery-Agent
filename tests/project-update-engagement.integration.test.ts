@@ -1222,8 +1222,14 @@ it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagemen
       .toEqual(["CLAIMED", "ENQUEUED", weekend ? "RELEASED" : "CAPTURED"].sort());
     const dispatchAudit = await db.auditEvent.findMany({ where: {
       id: { in: attempts.filter((row) => row.event !== "ENQUEUED").map((row) => row.auditEventId) },
-    }, select: { correlationId: true } });
-    expect(dispatchAudit).toEqual([{ correlationId: dispatched.requestId }, { correlationId: dispatched.requestId }]);
+    }, select: { correlationId: true, detail: true } });
+    const [dispatchJob] = await db.$queryRaw<{ id: string }[]>`
+      SELECT id::text FROM graphile_worker.jobs WHERE key=${taskKey("before-ack")}`;
+    expect(dispatchJob?.id).toMatch(/^[1-9][0-9]{0,18}$/);
+    expect(dispatchAudit).toHaveLength(2);
+    for (const event of dispatchAudit) expect(event).toMatchObject({
+      correlationId: dispatched.requestId, detail: { actorKind: "worker", jobId: dispatchJob!.id },
+    });
     const workflow = await f.capture.projectWorkflowAudit(f.admin, f.projectId,
       { correlationId: String(dispatched.requestId).toUpperCase() });
     const auditedAttempts = workflow.entries.filter((entry) => entry.event.startsWith("project_update.stage."));
@@ -1231,6 +1237,7 @@ it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagemen
       "project_update.stage.claimed", weekend ? "project_update.stage.deferred" : "project_update.stage.captured",
     ].sort());
     expect(auditedAttempts.map((entry) => entry.correlationId)).toEqual([dispatched.requestId, dispatched.requestId]);
+    expect(auditedAttempts.map((entry) => entry.workerJobId)).toEqual([dispatchJob!.id, dispatchJob!.id]);
     const orphaned = await queued();
     expect(orphaned).toEqual(["before-dispatch", "before-ack"].map((phase) => ({
       key: `${keyId}:${phase}`, lockedBy: expect.any(String),

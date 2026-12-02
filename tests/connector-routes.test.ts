@@ -47,9 +47,10 @@ describe("connector webhook route authentication order", () => {
 
   const scheduledRequestId = "69f95d34-1588-4d31-8f2e-40a213d37c92";
   it.each([
-    ["scan", "scanScheduledProjects", [1, scheduledRequestId]],
-    ["purge", "purgeCaptureContent", []],
-  ] as const)("dispatches the signed scheduled %s task once", async (task, operation, expectedArguments) => {
+    ["scan", "scanScheduledProjects", '{"jobId":"25"}', [1, scheduledRequestId, "25"]],
+    ["scan", "scanScheduledProjects", "{}", [1, scheduledRequestId, undefined]],
+    ["purge", "purgeCaptureContent", "{}", []],
+  ] as const)("dispatches the signed scheduled %s task once", async (task, operation, command, expectedArguments) => {
     const handlers: unknown[] = [];
     const app = { use: (handler: unknown) => handlers.push(handler) } as unknown as NestExpressApplication;
     const runtime = {
@@ -64,7 +65,7 @@ describe("connector webhook route authentication order", () => {
     installConnectorRoutes(app, { projectUpdateTaskKeys: keyRing } as Config, runtime,
       {} as never, { [operation]: dispatch } as never);
     const path = "/internal/project-updates/" + task;
-    const rawBody = Buffer.from("{}");
+    const rawBody = Buffer.from(command);
     const headers: Record<string, string> = { "content-type": "application/json", "x-request-id": "untrusted" };
     const req = { method: "POST", path, url: path, rawBody, headers,
       correlationId: scheduledRequestId, get: (name: string) => headers[name] };

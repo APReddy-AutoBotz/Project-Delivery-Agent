@@ -94,6 +94,7 @@ import type { DatabaseIngestionRepository } from "./ingestion-persistence.js";
 import type { DatabaseOutboundShadow } from "./outbound-shadow.js";
 
 type Tx = Prisma.TransactionClient;
+type WorkflowAuditActor = Actor & { workerJobId?: string };
 
 const atlasConfirmedEvent = "atlas_demo.reply.confirmed";
 const atlasDecisionReasonEvent = "atlas_demo.approval.reason_recorded";
@@ -1177,7 +1178,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         latestValidUpdateAt, freshnessThresholdAt, freshnessAssessment };
   }
 
-  private async assessInTransaction(tx: Tx, current: Actor, id: string, correlationId: string, scheduled: boolean): Promise<PreparedUpdate> {
+  private async assessInTransaction(tx: Tx, current: WorkflowAuditActor, id: string, correlationId: string, scheduled: boolean): Promise<PreparedUpdate> {
       // Match source append/configuration lock order before taking shared fact locks.
       const locked = await tx.$queryRawUnsafe<{ id: string }[]>(
         'SELECT id FROM public."Project" WHERE "customerId"=$1::uuid AND id=$2::uuid FOR UPDATE',
@@ -1308,6 +1309,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           obligationId,
           freshnessState: freshnessAssessment.freshness.state,
           completenessState: completeness.state,
+          ...(current.workerJobId ? { actorKind: "worker", jobId: current.workerJobId } : {}),
         }), asOf,
       );
       await tx.$executeRawUnsafe(
@@ -1377,12 +1379,13 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     );
   }
 
-  private async engagementAudit(tx: Tx, current: Actor, projectId: string, correlationId: string, event: string, detail: unknown,
+  private async engagementAudit(tx: Tx, current: WorkflowAuditActor, projectId: string, correlationId: string, event: string, detail: unknown,
     captureFence?: { expiresAt: Date; generation: string }) {
     const auditId = randomUUID();
     const capture = this.captureConfiguration(current.customerId);
-    const recordedDetail = capture && typeof detail === "object" && detail !== null
-      ? { ...detail, captureIssuanceEpoch: capture.issuanceEpoch } : detail;
+    const recordedDetail = (capture || current.workerJobId) && typeof detail === "object" && detail !== null
+      ? { ...detail, ...(capture ? { captureIssuanceEpoch: capture.issuanceEpoch } : {}),
+          ...(current.workerJobId ? { actorKind: "worker", jobId: current.workerJobId } : {}) } : detail;
     const occurredAt = await this.now(tx);
     if (captureFence && (capture?.issuanceEpoch !== captureFence.generation || occurredAt >= captureFence.expiresAt))
       throw new ProjectUpdateError("CONFLICT");
@@ -1768,15 +1771,17 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     return Date.parse(plan.scheduledAt) > asOf.getTime() ? plan.scheduledAt : null;
   }
 
-  async processEngagements(limit: number, correlationId?: string) { return this.processEngagementBatch(limit, true, correlationId); }
+  async processEngagements(limit: number, correlationId?: string, workerJobId?: string) {
+    return this.processEngagementBatch(limit, true, correlationId, workerJobId);
+  }
   async processShadowEngagements(limit: number) { return this.processEngagementBatch(limit, false); }
 
-  private async processEngagementBatch(limit: number, allowCapture: boolean, correlationValue?: string) {
+  private async processEngagementBatch(limit: number, allowCapture: boolean, correlationValue?: string, workerJobId?: string) {
     if (limit !== 1) throw new ProjectUpdateError("INVALID_REQUEST");
     const correlationId = correlationValue === undefined ? randomUUID() : parseCorrelation(correlationValue);
     if (!this.zones || !this.serviceSubject) return 0;
     const customerId = this.zones.customerId;
-    const current: Actor = { customerId, subject: this.serviceSubject, roles: [] };
+    const current: WorkflowAuditActor = { customerId, subject: this.serviceSubject, roles: [], workerJobId };
     const projectId = await this.transaction(async (tx) => {
       // Pick and lock the project first. Other workers skip this project and
       // source/configuration writers use the same project-first lock order.
@@ -3616,10 +3621,19 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           )
           ELSE detail->>'projectId'=${projectId}
         END`;
-      type AuditRow = Omit<z.input<typeof projectWorkflowAuditPageSchema.shape.entries.element>, "occurredAt"> & { occurredAt: Date };
+      type AuditRow = Omit<z.input<typeof projectWorkflowAuditPageSchema.shape.entries.element>, "occurredAt" | "workerJobId"> &
+        { occurredAt: Date; workerJobId: string | null };
       const page = await this.readProjectAuditPage<AuditRow>(tx, current.customerId, projectId,
-        parsed.data, [...projectWorkflowAuditEvents], { filter, projectScope });
-      return projectWorkflowAuditPageSchema.parse(page);
+        parsed.data, [...projectWorkflowAuditEvents], { filter, projectScope, projection: Prisma.sql`
+          CASE WHEN event IN ('project_update.assessed', ${Prisma.join([...projectDispatchAuditEvents])})
+            AND detail->>'actorKind'='worker' AND jsonb_typeof(detail->'jobId')='string'
+            AND detail->>'jobId' ~ '^[1-9][0-9]{0,18}$'
+          THEN detail->>'jobId' END AS "workerJobId"
+        ` });
+      return projectWorkflowAuditPageSchema.parse({
+        ...page, entries: page.entries.map(({ workerJobId, ...entry }) =>
+          workerJobId === null ? entry : { ...entry, workerJobId }),
+      });
     }, "ReadCommitted");
   }
 
@@ -4695,7 +4709,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     });
   }
 
-  async scanScheduledProjects(limitValue: number, correlationValue?: string) {
+  async scanScheduledProjects(limitValue: number, correlationValue?: string, workerJobId?: string) {
     if (!this.serviceSubject) throw new ProjectUpdateError("UNAVAILABLE");
     const limit = z.number().int().min(1).max(1).safeParse(limitValue);
     if (!limit.success) throw new ProjectUpdateError("INVALID_REQUEST");
@@ -4703,7 +4717,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     try {
       return await new ProjectUpdateScanCoordinator(
         this.db, this.serviceSubject,
-        (tx, actor, projectId, correlationId) => this.assessInTransaction(tx, actor, projectId, correlationId, true),
+        (tx, actor, projectId, correlationId) =>
+          this.assessInTransaction(tx, { ...actor, workerJobId }, projectId, correlationId, true),
       ).scan(correlationId);
     } catch (error) { mapError(error); }
   }

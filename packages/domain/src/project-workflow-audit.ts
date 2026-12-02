@@ -34,6 +34,10 @@ export const projectWorkflowAuditEvents = [
 ] as const;
 
 const workflowEvent = z.enum(projectWorkflowAuditEvents);
+export const workflowJobIdSchema = z.string().regex(/^[1-9][0-9]{0,18}$/);
+export const projectUpdateTaskCommandSchema = z.strictObject({
+  jobId: workflowJobIdSchema.optional(),
+});
 export const projectWorkflowAuditSearchSchema = z.strictObject({
   ...projectAuditFilters,
   actor: canonicalSubjectSchema.optional(),
@@ -48,6 +52,7 @@ export const projectWorkflowAuditPageSchema = z.strictObject({
   entries: z.array(z.strictObject({
     id: z.uuid(), actor: canonicalSubjectSchema, event: workflowEvent,
     occurredAt: z.iso.datetime({ precision: 3 }), correlationId: z.uuid(),
+    workerJobId: workflowJobIdSchema.optional(),
   })).max(projectReportAuditPageSize),
 });
 export type ProjectWorkflowAuditPage = z.infer<typeof projectWorkflowAuditPageSchema>;
