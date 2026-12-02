@@ -35,15 +35,24 @@ RUN --network=none node scripts/package-node-notices.mjs package /node-sources /
 FROM scratch AS node-notices
 COPY --from=node-notice-build /out-node-notices/ /
 
+# Bookworm security updates for the shipped Linux amd64 application images.
+FROM scratch AS bookworm-security-packages
+ADD --checksum=sha256:2cc3411d70739d7f09ee8f1dd145903320294e36bf6bda3cb56dd25eb9a8505f https://deb.debian.org/debian-security/pool/updates/main/p/pam/libpam0g_1.5.2-6+deb12u3_amd64.deb /packages/
+ADD --checksum=sha256:70df6c0f65623896680c3b1199b980fdac9f2274bdfcb24685eca1100644db1d https://deb.debian.org/debian-security/pool/updates/main/p/pam/libpam-modules_1.5.2-6+deb12u3_amd64.deb /packages/
+ADD --checksum=sha256:085074025fc11242d320d0aea861f614e075cf80a273024666b950ffe0411f51 https://deb.debian.org/debian-security/pool/updates/main/p/pam/libpam-modules-bin_1.5.2-6+deb12u3_amd64.deb /packages/
+ADD --checksum=sha256:7781327aaebee1fc215eeb280385385122a424b964169ca48763f26390aba509 https://deb.debian.org/debian-security/pool/updates/main/p/pam/libpam-runtime_1.5.2-6+deb12u3_all.deb /packages/
+ADD --checksum=sha256:ad9f1ea0537a32c9eaecc619563a9db596a5dee33afce8393b1083f22d301e1d https://deb.debian.org/debian-security/pool/updates/main/z/zlib/zlib1g_1.2.13.dfsg-1+deb12u1_amd64.deb /packages/
+
 FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS runtime-files
+RUN --network=none --mount=type=bind,from=bookworm-security-packages,source=/packages,target=/security-packages \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --no-remove /security-packages/*.deb
 # These package managers are build tools. Keep Node's /usr/local/LICENSE intact.
 RUN rm -rf /usr/local/lib/node_modules /opt/yarn-v1.22.22 && \
     rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
           /usr/local/bin/yarn /usr/local/bin/yarnpkg /usr/local/bin/pnpm /usr/local/bin/pnpx
 COPY --from=node-notices / /usr/local/share/doc/node/supplements/
 
-# Copy the cleaned filesystem into a new layer graph: removed tools must not
-# remain in inherited lower layers of the customer API/worker images.
+# Keep replaced packages and removed tools out of the customer API/worker layers.
 FROM scratch AS runtime
 COPY --from=runtime-files / /
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -81,7 +90,18 @@ HEALTHCHECK --interval=10s --timeout=5s CMD ["node", "-e", "process.kill(1,0)"]
 CMD ["node", "dist/main.js"]
 
 # Reuse pinned Node and PostgreSQL clients without Prisma CLI/Studio or new npm tools.
-FROM pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd AS operations
+FROM pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd AS operations-files
+RUN --network=none --mount=type=bind,from=bookworm-security-packages,source=/packages,target=/security-packages \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --no-remove /security-packages/*.deb
+
+# Preserve the PostgreSQL base configuration while excluding the replaced package layers.
+FROM scratch AS operations
+COPY --from=operations-files / /
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/17/bin
+ENV GOSU_VERSION=1.19 LANG=en_US.utf8 PG_MAJOR=17 PG_VERSION=17.12-1.pgdg12+1 PGDATA=/var/lib/postgresql/data
+EXPOSE 5432
+VOLUME ["/var/lib/postgresql/data"]
+STOPSIGNAL SIGINT
 COPY --from=runtime /usr/local/bin/node /usr/local/bin/node
 COPY --from=runtime /usr/local/LICENSE /usr/local/share/doc/node/LICENSE
 COPY --from=runtime /usr/local/share/doc/node/supplements/ /usr/local/share/doc/node/supplements/

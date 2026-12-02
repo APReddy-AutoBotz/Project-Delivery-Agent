@@ -57,3 +57,21 @@ In the updated components, the scan comparison removed 10 distinct Critical
 and 31 distinct High findings. Nine High findings remain in those components.
 Customer release review still requires inventory, licenses and notices,
 vulnerability dispositions, distributed layer review and trusted signing.
+
+### Bookworm PAM and zlib follow-up
+
+Pin Debian's signed Bookworm security packages for Linux amd64 and install
+them offline in the repository-built API, worker, and operations images.
+Debian publishes PAM `1.5.2-6+deb12u3` and zlib
+`1:1.2.13.dfsg-1+deb12u1` as the fixed versions. Copy the patched operations
+filesystem into a fresh layer graph, as for API and worker, to exclude the
+superseded package bytes. Preserve the PostgreSQL client configuration and
+operations entrypoint.
+[Debian PAM advisory](https://security-tracker.debian.org/tracker/CVE-2025-6020) ·
+[Debian zlib advisory](https://security-tracker.debian.org/tracker/CVE-2026-85091)
+
+Verify the installed versions, packaged operations behavior, and both scanned
+layer scopes. The separate bundled database uses the vendor's published image
+directly and still carries these findings at its current digest. Keep its
+findings open in the distribution review. Revert this change to recover the
+previous image definitions and record the package exposures that would return.
