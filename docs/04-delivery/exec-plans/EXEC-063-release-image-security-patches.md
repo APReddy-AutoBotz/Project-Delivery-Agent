@@ -98,3 +98,19 @@ versions, startup, TLS, backup and restore, original notices and both image
 scan scopes. Recovery restores the prior image configuration and retains the
 existing database volume. The external customer profile continues to use its
 separately configured PostgreSQL host.
+
+### Alpine OpenSSL and BusyBox follow-up
+
+The merged web image in the December 2 scan contains OpenSSL 3.5.9-r1
+and BusyBox 1.37.0-r31 in both scan scopes. Use Alpine's signed OpenSSL
+3.5.10-r0 and BusyBox 1.37.0-r32 packages for the five installed copies.
+The OpenSSL update includes the fixes in 3.5.9-r2. The BusyBox packages
+keep the shell and SSL helper on the same version as BusyBox.
+[Baseline image evidence](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/46911683861/artifacts/15626395125) ·
+[Alpine security database](https://secdb.alpinelinux.org/v3.24/main.json)
+
+Build with the existing checksum pins and offline package installation.
+Verify the installed versions, shell and health probe, customer TLS
+behavior and both post-build scan scopes. The existing scratch stage
+copies the patched filesystem into the shipped web image. Reverting to
+the prior reviewed web image restores the older OpenSSL and BusyBox copies.

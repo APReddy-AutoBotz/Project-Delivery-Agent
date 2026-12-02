@@ -146,13 +146,18 @@ RUN mkdir -p /out/notices/go && \
 FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 AS web-files
 # Apply the Alpine security updates published after the selected Caddy image.
 ADD --checksum=sha256:7b05bc778b8b25cd880835b40114182bd4d1581717504d0129c810c0a14291cb https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/zlib-1.4-r0.apk /tmp/zlib-1.4-r0.apk
-ADD --checksum=sha256:042026082cc9bc7872d1baa81755c50efa70b05f03b5369fdc5f0a1303009720 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libcrypto3-3.5.9-r1.apk /tmp/libcrypto3-3.5.9-r1.apk
-ADD --checksum=sha256:18c5778cbe52e1991303f8531970b05d4e6e036ea08349322f7422f42a689dc7 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libssl3-3.5.9-r1.apk /tmp/libssl3-3.5.9-r1.apk
+ADD --checksum=sha256:4d83ddbbfb98473a7a203abcef0388a1ded210d9e08d9605cc3efb1f5904c817 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libcrypto3-3.5.10-r0.apk /tmp/libcrypto3-3.5.10-r0.apk
+ADD --checksum=sha256:f854b75592662f5cf4057386deda2af70b88cf24c688ab516c45bb08039534a4 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libssl3-3.5.10-r0.apk /tmp/libssl3-3.5.10-r0.apk
+ADD --checksum=sha256:5aa726009dd00e4b0f07cc78b8ed7310c02dd628e2cc093cd8d2af577538b88b https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-1.37.0-r32.apk /tmp/busybox-1.37.0-r32.apk
+ADD --checksum=sha256:d07c503fd58968b3246c37a03084f053e58aaa81e7317a89983e603e93c30b8b https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-binsh-1.37.0-r32.apk /tmp/busybox-binsh-1.37.0-r32.apk
+ADD --checksum=sha256:4e3079af6bfb7ff406283fca446100744543defdbae4baa61b1787028e4d7739 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/ssl_client-1.37.0-r32.apk /tmp/ssl_client-1.37.0-r32.apk
 # NFR-SEC-010 / AC-MNT-004: Caddy and the BusyBox health probe do not use curl.
 # Resolve orphan libraries offline, preserving the installed-package inventory.
-RUN apk add --no-network /tmp/zlib-1.4-r0.apk /tmp/libcrypto3-3.5.9-r1.apk /tmp/libssl3-3.5.9-r1.apk && \
+RUN apk add --no-network /tmp/zlib-1.4-r0.apk /tmp/libcrypto3-3.5.10-r0.apk /tmp/libssl3-3.5.10-r0.apk \
+      /tmp/busybox-1.37.0-r32.apk /tmp/busybox-binsh-1.37.0-r32.apk /tmp/ssl_client-1.37.0-r32.apk && \
     apk del --no-network curl && \
-    rm /tmp/zlib-1.4-r0.apk /tmp/libcrypto3-3.5.9-r1.apk /tmp/libssl3-3.5.9-r1.apk /usr/bin/caddy
+    rm /tmp/zlib-1.4-r0.apk /tmp/libcrypto3-3.5.10-r0.apk /tmp/libssl3-3.5.10-r0.apk \
+      /tmp/busybox-1.37.0-r32.apk /tmp/busybox-binsh-1.37.0-r32.apk /tmp/ssl_client-1.37.0-r32.apk /usr/bin/caddy
 COPY --from=web-build /out/caddy /usr/bin/caddy
 COPY --from=web-build /out/notices/ /usr/share/caddy/
 
