@@ -37,6 +37,12 @@ export async function customerProfiles({
       const fixture = resolve(root, "tmp", name);
       const evidence = join(output, "customer-" + profile);
       mkdirSync(fixture, { mode: 0o700 });
+      // Prepare the disposable migration before the container takes ownership.
+      const failureFixture = join(fixture, "failed-upgrade-migration");
+      mkdirSync(failureFixture, { mode: 0o755 });
+      writeFileSync(join(failureFixture, "migration.sql"),
+        "CREATE TABLE pdaa_acceptance_failed_migration (id integer);\n" +
+        "SELECT pdaa_acceptance_missing_migration_probe();\n", { mode: 0o644 });
       mkdirSync(evidence);
       const dbHost = profile === "bundled" ? "database" : "external-database";
       const settings = {
@@ -358,12 +364,7 @@ export async function customerProfiles({
           PDAA_DB_USER: "pdaa_migrate",
           PDAA_DB_PASSWORD_FILE: "/run/secrets/migration-password",
         };
-        // Add a disposable migration only to the failed one-shot container.
-        const failureFixture = join(fixture, "failed-upgrade-migration");
-        mkdirSync(failureFixture);
-        writeFileSync(join(failureFixture, "migration.sql"),
-          "CREATE TABLE pdaa_acceptance_failed_migration (id integer);\n" +
-          "SELECT pdaa_acceptance_missing_migration_probe();\n");
+        // Mount the disposable migration only in the failed one-shot container.
         assert.throws(() => run(
           service("operations", ["migrate"], migrationCredentials, [
             "-v", `${failureFixture.replaceAll("\\", "/")}:/app/migrations/20990101010101_acceptance_failure:ro`,
