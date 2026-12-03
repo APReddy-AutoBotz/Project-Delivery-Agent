@@ -101,6 +101,10 @@ FROM pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000
 RUN --network=none --mount=type=bind,from=bookworm-security-packages,source=/packages,target=/security-packages \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --no-remove /security-packages/*.deb
 
+# PostgreSQL and the backup clients do not use the upstream image's GnuPG mail tooling.
+RUN --network=none DEBIAN_FRONTEND=noninteractive apt-get purge -y \
+    gnupg gpg gpg-wks-client gpg-wks-server libsqlite3-0
+
 FROM database-files AS database-runtime-files
 COPY --from=database-gosu /out/gosu /usr/local/bin/gosu
 
