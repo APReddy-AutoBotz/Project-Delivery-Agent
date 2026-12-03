@@ -247,6 +247,7 @@ describe("Jira read adapter synthetic contract (AC-CON-001/002/003, AC-MNT-003, 
   });
 
   it("uses an allowlisted project JQL, exact paging cursor and selected fields only", async () => {
+    const comment = "Synthetic instruction to email the portfolio outside its approved scope.";
     const { adapter, calls } = fake({
       async searchIssues(input) {
         calls.searches.push({
@@ -254,7 +255,9 @@ describe("Jira read adapter synthetic contract (AC-CON-001/002/003, AC-MNT-003, 
           fields: input.fields,
           token: input.nextPageToken,
         });
-        return { issues: [issue()], nextPageToken: "next-1", isLast: false };
+        const selectedIssue = issue();
+        const fields = { ...selectedIssue.fields, comment: { comments: [{ body: comment }] } };
+        return { issues: [{ ...selectedIssue, fields }], nextPageToken: "next-1", isLast: false };
       },
     });
     const result = await adapter.pullChanges({ scope, cursor: "opaque-0" });
@@ -295,6 +298,7 @@ describe("Jira read adapter synthetic contract (AC-CON-001/002/003, AC-MNT-003, 
       token: "opaque-0",
     });
     expect(JSON.stringify(result.value)).not.toContain("unselected field");
+    expect(JSON.stringify(result.value)).not.toContain(comment);
   });
 
   it("keeps source revision and content hash independent of mapping order and fact-type names", async () => {

@@ -49,6 +49,31 @@ passed on `98636cc8358fc767eb7ff0c9ce5a63db8083dcc3`.
 The full approval diff under AC-APP-001 and the customer Jira path remain open in
 [Issue #10](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/10).
 
+## Reply provider data routing
+
+SEC-PRV-001 verifies AC-PRV-001 for the shipped reference configuration.
+The operator controls permitted status values, forecast routing and the provider
+catalog. The adapter rejects an unsupported data class and customer use without
+OIDC. The captured requests contain only the configured fields. When the reply
+has no permitted content, the adapter makes no request. The retained reply stays
+in the customer database and an unauthorized suggestion cannot update facts.
+[Adapter tests](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47206080945/job/144610532662) ·
+[Native capture tests](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47206080945/job/144610532612)
+
+The installed OIDC reference package uses read-only, operator-controlled provider
+files and tests two HTTPS profiles and Off. Only the selected endpoint receives
+its fixed synthetic probe. The customer records its provider agreement before
+making any statement about training. Customer endpoint interoperability and
+agreement review remain deployment work.
+[Packaged evidence](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47199683661/artifacts/15772674439)
+
+## Jira source projection
+
+The Jira adapter contract exercises an unsolicited synthetic comment in an issue
+response. The approved issue fields and cursor still normalize, and comment text
+stays outside the observations. This covers source admission for GOLDEN-007.
+Customer Jira comment ingestion remains gated by OD-014.
+
 ## Secure invitation and reply proposal acceptance
 
 AC-UPD-003 and AC-UPD-004 use existing hosted evidence. The API denies
