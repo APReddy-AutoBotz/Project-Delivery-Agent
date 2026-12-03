@@ -140,6 +140,22 @@ describe("Real database and HTTP foundation boundaries", () => {
       } finally {
         unavailable.mockRestore();
       }
+      const failedSignOutAudit = vi.spyOn(repository, "recordSignOut").mockRejectedValue(new Error("private-sign-out-storage-fixture"));
+      const logs = vi.spyOn(console, "log").mockImplementation(() => {});
+      try {
+        const failed = await call("/api/auth/sign-out", "POST", token);
+        expect(failed.status).toBe(503);
+        expect(await failed.json()).toEqual({ statusCode: 503, message: "Service unavailable" });
+        expect(logs.mock.calls.map(([entry]) => JSON.parse(entry))).toContainEqual({
+          timestamp: expect.any(String),
+          event: "auth.application.sign_out_audit_unavailable",
+          correlationId: failed.headers.get("x-request-id"),
+        });
+        expect(JSON.stringify(logs.mock.calls)).not.toContain("private-sign-out-storage-fixture");
+      } finally {
+        logs.mockRestore();
+        failedSignOutAudit.mockRestore();
+      }
     } finally {
       await oidcApp.close();
     }
