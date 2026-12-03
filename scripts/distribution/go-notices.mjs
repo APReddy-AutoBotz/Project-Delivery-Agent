@@ -466,6 +466,11 @@ export function verifyGoNoticeReports(directory, report) {
   // Earlier evidence archives have no separate gosu original-notice file.
   if (!Object.hasOwn(report.files ?? {}, gosuOriginalNoticeFile)) {
     assert.notEqual(runtimePolicy.databaseGosuRebuilt, true, "Rebuilt gosu notices are missing");
+    const { binary } = readGosuOriginalNotices();
+    for (const suffix of ["", ".layers"]) {
+      const sbom = JSON.parse(readFileSync(join(directory, `database${suffix}.syft.json`), "utf8"));
+      validateGosuNoticeSubject("database", sbom, binary);
+    }
     return;
   }
   const { bytes: original, binary } = readGosuOriginalNotices(runtimePolicy);

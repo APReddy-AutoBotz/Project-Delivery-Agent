@@ -449,6 +449,7 @@ describe("compiled Go source notice evidence", () => {
       for (const name of ["database.syft.json", "database.layers.syft.json"])
         writeFileSync(join(directory, name), JSON.stringify(rebuiltSbom));
       expect(() => verifyGoNoticeReports(directory, report)).not.toThrow();
+      expect(() => verifyGoNoticeReports(directory, { ...report, files: {} })).toThrow(/installed binary size/);
 
       report.images.web.allLayers.goNotices.noticeFiles = 0;
       expect(() => verifyGoNoticeReports(directory, report)).toThrow(
