@@ -54,6 +54,22 @@ receipt and continued proposal after suppression. Before reverting, carry any
 active application restrictions into the operator's deployment settings.
 Live delivery retains its release gates.
 
+## Restore quarantine
+
+AC-DEP-003 and FR-APP-010 require outbound actions to stay suppressed during
+recovery. The dispatcher checks the PostgreSQL restore marker when it acquires
+the existing installation policy lock. A quarantined database blocks both
+supported action classes even when the saved application policy permits them.
+Keep the existing connection restrictions and issuance checks as separate
+controls.
+
+Extend the packaged restore drill to call the production guard on the
+restored database through the fixture's maintenance connection. Check that
+the default unshadowed application policy cannot enable either action while
+the marker is present. This change uses existing database metadata and
+requires no migration. Reverting the dispatcher change restores the earlier
+policy check. The customer still reconciles external actions before promotion.
+
 ## Project-scoped PMO controls
 
 A PMO administrator with a current project or owning portfolio grant can

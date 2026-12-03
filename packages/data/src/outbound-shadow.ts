@@ -40,7 +40,14 @@ export class DatabaseOutboundShadow {
     const key = "outbound-shadow:" + this.customerId;
     // Dispatch transactions use Read Committed so the read after acquiring the
     // shared lock sees any administrator change that committed while waiting.
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${key},0)) IS NULL AS locked`;
+    const [database] = await tx.$queryRaw<{ quarantined: boolean }[]>`
+      SELECT pg_advisory_xact_lock_shared(hashtextextended(${key},0)) IS NULL AS locked,
+        COALESCE(pg_catalog.shobj_description(
+          (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database()),
+          'pg_database'
+        ), '') LIKE 'pdaa.restore.quarantine.%' AS quarantined
+    `;
+    if (database?.quarantined !== false) return true;
     const blocksAction = (policy: OutboundShadowPolicy) => outboundShadowed({
       SHADOW_MODE: policy.global ? "true" : "false",
       PDAA_SHADOW_CONNECTORS: policy.connectors,

@@ -14,7 +14,12 @@ import {
   verifyScalarProjectWithdrawal,
 } from "./scalar-reconciliation-workflow.mjs";
 import { Pool, secret } from "./common.mjs";
-import { createDatabase, DatabaseIngestionRepository, DatabaseProjectUpdateRepository } from "../../packages/data/dist/index.js";
+import {
+  createDatabase,
+  DatabaseIngestionRepository,
+  DatabaseOutboundShadow,
+  DatabaseProjectUpdateRepository,
+} from "../../packages/data/dist/index.js";
 import { randomUUID } from "node:crypto";
 import { verifyScalarCommandRaces } from "./scalar-reconciliation-races.mjs";
 import { verifyScalarAccessRaces } from "./scalar-access-races.mjs";
@@ -1107,6 +1112,12 @@ try {
       const restoredEngagementDb = createDatabase({ ...connection, database: "pdaa_restore" });
       try {
         await verifyRestoredEngagementStorage(restoredEngagementDb, receipt.engagementStorage);
+        const outbound = new DatabaseOutboundShadow(restoredEngagementDb, env.CUSTOMER_ID);
+        assert.deepEqual(await outbound.read(), { global: false, connectors: [], actions: [], revision: 0 });
+        await restoredEngagementDb.$transaction(async (tx) => {
+          for (const action of ["jira-comment", "update-notification"])
+            assert.equal(await outbound.blocks(tx, env.CUSTOMER_ID, projectId, action), true);
+        });
       } finally { await restoredEngagementDb.$disconnect(); }
       receipt.restore = {
         csvComparisonPrivileges,

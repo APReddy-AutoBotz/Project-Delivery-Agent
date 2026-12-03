@@ -452,6 +452,8 @@ release metadata, rejects existing target objects, revokes PUBLIC/API/worker CON
 and checks for surviving sessions. It never terminates another client's session.
 Restoration uses one pg_restore transaction, repairs table/function/type ownership
 and grants, verifies customer/history, and keeps application connections denied.
+The outbound guard also checks the database's quarantine marker and suppresses
+dispatch while the marker is present.
 If a single PostgreSQL autovacuum worker remains after the bounded final wait,
 restore rolls back ownership and integrity validation, waits for zero other
 sessions and retries that validation once. The already restored archive stays
