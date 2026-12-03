@@ -4452,13 +4452,23 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     });
   }
 
-  async purgeCaptureContent() {
-    if (!this.zones || !this.serviceSubject) return 0;
+  async purgeCaptureContent(correlationValue?: string, workerJobId?: string) {
+    const customerId = this.zones?.customerId;
+    const actor = this.serviceSubject;
+    if (!customerId || !actor) return 0;
+    const correlationId = correlationValue === undefined ? undefined : parseCorrelation(correlationValue);
     return this.transaction(async (tx) => {
-      const rows = await tx.$queryRawUnsafe<{ count: number }[]>(
-        "SELECT public.purge_update_capture_content($1::uuid) AS count", this.zones!.customerId,
-      );
-      return rows[0]?.count ?? 0;
+      const [result] = await tx.$queryRaw<{ count: number }[]>`
+        SELECT public.purge_update_capture_content(${customerId}::uuid) AS count`;
+      const count = result?.count ?? 0;
+      if (count > 0 && correlationId) {
+        await tx.auditEvent.create({ data: {
+          customerId, actor, event: "project_update.content.retention_batch", correlationId,
+          detail: { purgedCount: count, actorKind: workerJobId ? "worker" : "service",
+            ...(workerJobId && { jobId: workerJobId }) },
+        } });
+      }
+      return count;
     });
   }
 

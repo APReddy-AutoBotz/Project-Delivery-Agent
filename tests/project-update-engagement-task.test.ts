@@ -11,7 +11,7 @@ describe("engagement task", () => {
   it.each([
     ["project_update_engagement_dispatch", path, '{"jobId":"25"}'],
     ["project_update_scan_dispatch", "/internal/project-updates/scan", '{"jobId":"25"}'],
-    ["project_update_content_retention", "/internal/project-updates/purge", "{}"],
+    ["project_update_content_retention", "/internal/project-updates/purge", '{"jobId":"25"}'],
   ] as const)("%s sends the bounded signed command to %s", async (task, taskPath, command) => {
     const network = vi.fn(async () => new Response("{}", { status: 200 })) as unknown as typeof fetch;
     const signer = vi.fn(signConnectorTaskRequest);
@@ -19,8 +19,7 @@ describe("engagement task", () => {
       INTERNAL_API_URL: "https://customer-api.invalid", projectUpdateTaskKeys: keyRing,
     }, network, signer);
     const body = Buffer.from(command);
-    if (task === "project_update_content_retention") await tasks[task]();
-    else await tasks[task]({}, { job: { id: "25" } });
+    await tasks[task]({}, { job: { id: "25" } });
     expect(signer.mock.calls[0]![0]).toMatchObject({ method: "POST", path: taskPath, body, keyRing });
     expect(network).toHaveBeenCalledWith(new URL(taskPath, "https://customer-api.invalid"), expect.objectContaining({
       body, method: "POST", redirect: "error",

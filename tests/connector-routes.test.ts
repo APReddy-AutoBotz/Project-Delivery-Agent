@@ -102,7 +102,8 @@ describe("connector webhook route authentication order", () => {
   it.each([
     ["scan", "scanScheduledProjects", '{"jobId":"25"}', [1, scheduledRequestId, "25"]],
     ["scan", "scanScheduledProjects", "{}", [1, scheduledRequestId, undefined]],
-    ["purge", "purgeCaptureContent", "{}", []],
+    ["purge", "purgeCaptureContent", '{"jobId":"25"}', [scheduledRequestId, "25"]],
+    ["purge", "purgeCaptureContent", "{}", [scheduledRequestId, undefined]],
   ] as const)("dispatches the signed scheduled %s task once", async (task, operation, command, expectedArguments) => {
     const handlers: unknown[] = [];
     const app = { use: (handler: unknown) => handlers.push(handler) } as unknown as NestExpressApplication;

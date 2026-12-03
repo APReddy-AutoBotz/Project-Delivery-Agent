@@ -68,6 +68,6 @@ export interface ProjectUpdateRepository {
   distributeAtlasReport(actor: Actor, projectId: string, command: unknown, correlationId: string): Promise<AtlasReportDistributionReceipt>;
   atlasDistributedReport(actor: Actor, projectId: string): Promise<{ snapshot: AtlasManagementSnapshot; distribution: AtlasReportDistributionReceipt } | null>;
   captureHistory(actor: Actor, projectId: string, cursor?: string | null): Promise<ProjectUpdateCaptureHistory>;
-  purgeCaptureContent(): Promise<number>;
+  purgeCaptureContent(correlationId?: string, workerJobId?: string): Promise<number>;
   beginCaptureGeneration(actor: Actor, projectId: string, change: unknown, correlationId: string): Promise<ProjectUpdateEngagementView>;
 }
