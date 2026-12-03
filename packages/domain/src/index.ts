@@ -75,6 +75,7 @@ export interface ProjectRepository {
     mode: "oidc" | "development",
     correlationId: string,
   ): Promise<void>;
+  recordSignOut(actor: Pick<Actor, "customerId" | "subject">, correlationId: string): Promise<void>;
   setGrant(actor: Actor, grant: Grant, correlationId: string): Promise<void>;
   revokeGrant(
     actor: Actor,

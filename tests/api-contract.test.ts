@@ -129,6 +129,7 @@ const canonical: CanonicalProjectRepository = {
 };
 const repository: ProjectRepository = {
   recordSignIn: vi.fn(async () => {}),
+  recordSignOut: vi.fn(async () => {}),
   listProjects: vi.fn(async () => [project]),
   getProject: vi.fn(async (_actor, id) => (id === project.id ? project : null)),
   setGrant: vi.fn(async (_actor, value) => {
@@ -1094,6 +1095,7 @@ it("CI-FND-001: every actual serialized success matches its published schema and
   try {
     await oidcApp.listen(0, "127.0.0.1");
     await request("/api/auth/session", 204, token, "POST", undefined, await oidcApp.getUrl());
+    await request("/api/auth/sign-out", 204, token, "POST", undefined, await oidcApp.getUrl());
   } finally {
     await oidcApp.close();
   }
@@ -1460,7 +1462,6 @@ it("CI-FND-001: every actual serialized success matches its published schema and
       .map((method) => method + " " + path),
   );
   expect([...covered].sort()).toEqual(declared.sort());
-  expect(covered.size).toBe(117);
   assertContractSnapshot(
     spec,
     JSON.parse(

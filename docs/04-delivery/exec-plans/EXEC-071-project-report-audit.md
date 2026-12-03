@@ -65,6 +65,22 @@ against the browser response's request ID before continuing their permission
 and expiry checks. The invitation browser fixture holds the sign-in response
 and verifies that protected reads wait for it.
 
+## Application sign-out audit
+
+FR-AUD-001, FR-AUD-003 and AC-AUD-001 cover the authenticated application
+sign-out request. The browser clears protected state immediately and sends the
+audit request using the access token it held at sign-out. The server uses the
+existing identity service and append-only ledger to record the verified human
+actor, tenant and request ID. The event records the application request. The
+OIDC redirect follows audit completion or the two-second request timeout.
+Local sign-out and provider sign-out also work when audit storage fails.
+
+Extend the existing HTTP/database case to verify the exact row in both identity
+modes and denial without a valid token. The existing browser sign-out case
+checks the endpoint response and protected-state teardown. The change uses the
+existing table and privileges, with no migration or connector change. Revert
+the route and browser call to restore the earlier sign-out flow.
+
 ## Jira sync job audit
 
 For FR-AUD-001 and FR-AUD-003, the signed connector dispatch carries the API's

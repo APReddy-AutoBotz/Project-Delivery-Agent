@@ -896,6 +896,10 @@ export const contracts: Record<string, RouteContract> = {
     status: 204,
     errors: [404, 503],
   },
+  "post /api/auth/sign-out": {
+    status: 204,
+    errors: [503],
+  },
   "get /api/me": {
     status: 200,
     response: z.strictObject({

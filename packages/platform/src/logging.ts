@@ -4,6 +4,7 @@ const events = new Set([
   "api.start_failed",
   "api.fatal",
   "auth.oidc.rejected",
+  "auth.application.sign_out_audit_unavailable",
   "ai.reply_provider_check.available",
   "ai.reply_provider_check.unavailable",
   "worker.started",
