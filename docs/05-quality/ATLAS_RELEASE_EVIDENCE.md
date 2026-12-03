@@ -257,10 +257,11 @@ completed the workflows using only the local installation settings and
 operator-controlled credentials.
 
 The bundled profile used the installed API and an administrator's browser
-session to select two approved catalog entries in sequence. Each selection
-contacted its own configured HTTPS endpoint and model using the mounted
-customer credential. Both selections used the same image and domain code.
-Choosing Off caused no provider call. The existing
+session to select two approved catalog entries in sequence. After each
+selection, **Check reply provider** contacted that profile's configured
+HTTPS endpoint and model using the mounted customer credential. Both checks
+used the same image and domain code. The check with Off made no provider call.
+The existing
 native reply scenario also switches to an alternate endpoint for an
 authorized captured reply and confirms that disabling the provider leaves
 the reply available for manual review. The packaged no-AI workflow above
