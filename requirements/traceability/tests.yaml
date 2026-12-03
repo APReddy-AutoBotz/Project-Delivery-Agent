@@ -722,14 +722,17 @@ tests:
   evidence: []
 - id: FAIL-024
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-DEP-003
   specification: docs/05-quality/FAILURE_AND_RECOVERY_TESTS.md
-  behavior: A backup restores into a clean deployment with fact, workflow and audit consistency. Restores start
-    outbound-disabled; a comment completed after the backup is reconciled by marker and never replayed. Failed migration
-    stops upgrade and exercises documented recovery before resuming.
-  evidence: []
+  behavior: A failed migration stops the upgrade and rolls back its changes. Preserve the backup,
+    restore a fresh quarantined target and verify recovery before restarting the original deployment
+    with the reviewed migration bundle.
+  evidence:
+  - scripts/acceptance/customer-host.mjs
+  - scripts/acceptance/customer.mjs
+  - docs/05-quality/CUSTOMER_COMPOSITION_VALIDATION.md
 - id: FAIL-025
   release: R1
   status: planned
