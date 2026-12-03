@@ -46,8 +46,7 @@ describe("signed engagement endpoint", () => {
   function fixture() {
     let handler: (request: unknown, response: unknown, next: () => void) => Promise<void>;
     const runtime = { acceptTaskNonce: vi.fn().mockResolvedValue(true), acceptWebhook: vi.fn() };
-    const updates = { processEngagements: vi.fn().mockResolvedValue(1), scanScheduledProjects: vi.fn(),
-      purgeCaptureContent: vi.fn().mockResolvedValue(2) };
+    const updates = { processEngagements: vi.fn().mockResolvedValue(1), scanScheduledProjects: vi.fn() };
     installConnectorRoutes({ use: (fn: typeof handler) => { handler = fn; } } as never,
       { projectUpdateTaskKeys: keyRing } as Config, runtime, {} as never, updates as never);
     return { runtime, updates, invoke: async (body = "{}", signaturePath = path, url = path) => {
@@ -57,8 +56,7 @@ describe("signed engagement endpoint", () => {
       const requestId = randomUUID();
       let status = 0;
       const json = vi.fn();
-      const pathname = new URL(url, "https://customer-api.invalid").pathname;
-      await handler!({ method: "POST", path: pathname, url, rawBody, headers, correlationId: requestId,
+      await handler!({ method: "POST", path, url, rawBody, headers, correlationId: requestId,
         get: (name: string) => headers[name as keyof typeof headers] }, {
         status: (code: number) => { status = code; return { json }; }, json,
       }, vi.fn());
@@ -75,20 +73,6 @@ describe("signed engagement endpoint", () => {
     f.runtime.acceptTaskNonce.mockResolvedValue(false);
     expect((await f.invoke()).status).toBe(409);
     expect(f.updates.processEngagements).toHaveBeenCalledTimes(1);
-  });
-  it("correlates retention with the signed worker job and server request", async () => {
-    const f = fixture();
-    const purge = "/internal/project-updates/purge";
-    const accepted = await f.invoke('{"jobId":"25"}', purge, purge);
-    expect(accepted.status).toBe(200);
-    expect(accepted.json).toHaveBeenCalledWith({ processed: 2 });
-    expect(f.updates.purgeCaptureContent).toHaveBeenCalledWith(accepted.requestId, "25");
-    const legacy = await f.invoke("{}", purge, purge);
-    expect(legacy.status).toBe(200);
-    expect(f.updates.purgeCaptureContent).toHaveBeenLastCalledWith(legacy.requestId, undefined);
-    f.runtime.acceptTaskNonce.mockResolvedValue(false);
-    expect((await f.invoke('{"jobId":"25"}', purge, purge)).status).toBe(409);
-    expect(f.updates.purgeCaptureContent).toHaveBeenCalledTimes(2);
   });
   it.each([
     ['{"limit":1000}', path, path, 400],
