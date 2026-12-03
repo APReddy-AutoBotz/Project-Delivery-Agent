@@ -844,3 +844,19 @@ storage build tags, proxy configuration and Go toolchain. Check the exact
 compiled binary and original notice inventory offline, then verify packaged
 TLS, OIDC and both release scan scopes. Revert the Docker build, lockfiles and
 notice inventory together to recover the prior binary.
+
+## Remove unused SQLite from database and operations images
+
+For Issue #5, NFR-SEC-010 and AC-MNT-004, remove the inherited Debian
+SQLite package and the GnuPG packages that require it from the shared database
+build stage. The package solver identifies five removals and the existing
+PostgreSQL server and backup clients do not link SQLite. Keep the PostgreSQL,
+pgvector and Node pins and preserve Node's separately inventoried SQLite.
+Applying the removal before the scratch copies keeps the removed files out of
+both distributed image layers.
+
+Verify PostgreSQL startup and the backup clients, then use the existing
+packaged profile and encrypted recovery checks. Both native scan scopes must
+show that the targeted OS package and its advisory observations are absent.
+Revert the removal before rebuilding and rerunning packaged checks to restore
+the earlier database and operations package set.
