@@ -66,6 +66,7 @@ export const atlasCommentAuditPageSchema = z.strictObject({
   entries: z.array(z.strictObject({
     id: z.uuid(), approvalId: z.uuid(), decisionId: z.uuid(), correlationId: z.uuid(), attemptId: z.uuid().nullable(),
     actor: canonicalSubjectSchema, event: atlasCommentAuditEvent, occurredAt: z.iso.datetime({ precision: 3 }),
+    actorKind: z.literal("human").optional(),
     outcome: z.enum(["APPROVED", "REJECTED", "ATTEMPT_STARTED", "SHADOWED", "UNVERIFIED", "SIMULATED"]),
     errorClass: z.union([atlasCommentAuditError, z.null()]),
     sourceRevision: z.int().nonnegative().nullable(), fixtureRevision: z.int().min(1).nullable(),

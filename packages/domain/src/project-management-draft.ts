@@ -54,6 +54,7 @@ export const projectReportAuditPageSchema = z.strictObject({
     id: z.uuid(), snapshotId: z.uuid(), actor: canonicalSubjectSchema, event: reportAuditEvent,
     occurredAt: z.iso.datetime({ precision: 3 }), correlationId: z.uuid(),
     decision: z.union([projectReportDecisionSchema.shape.decision, z.null()]),
+    actorKind: z.literal("human").optional(),
   })).max(projectReportAuditPageSize),
 });
 export type ProjectReportAuditPage = z.infer<typeof projectReportAuditPageSchema>;

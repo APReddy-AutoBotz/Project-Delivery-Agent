@@ -273,9 +273,9 @@ it("loads core portfolio data during scheduled Jira synchronization and report g
     expect(entries).toHaveLength(2);
     expect(entries).toEqual(expect.arrayContaining([
       expect.objectContaining({ actor: reportScope.actor, event: scheduledReportAuditEvents.frozen,
-        correlationId: frozen.correlationId, workerJobId: jobId }),
+        correlationId: frozen.correlationId, workerJobId: jobId, actorKind: "worker" }),
       expect.objectContaining({ actor: reportScope.actor, event: scheduledReportAuditEvents.rendered,
-        correlationId: rendered.correlationId, workerJobId: jobId }),
+        correlationId: rendered.correlationId, workerJobId: jobId, actorKind: "worker" }),
     ]));
     for (const query of [`correlationId=${legacyCorrelation}`, `after=${legacy.id}`]) {
       const legacyLookup = await fetch(`${auditUrl}?${query}`, { headers: headers[0] });

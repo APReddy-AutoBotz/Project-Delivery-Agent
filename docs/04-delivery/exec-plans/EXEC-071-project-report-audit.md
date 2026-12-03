@@ -149,3 +149,19 @@ apply before displaying results. Existing leadership start records can still
 be read when recording a linked finish. Reverting the application change
 stops writing the extra fields and retains the append-only history. Reuse the
 native reply provider and leadership audit cases to check the stored details.
+
+## Actor attribution in project audit
+
+For FR-AUD-003 and AC-AUD-001, project audit results identify scheduled workers
+when the record has a validated job ID. They identify human actors for events
+written by interactive configuration, reply, approval and report commands.
+Reply interpretation and leadership drafting also show the AI-assisted action
+alongside the human initiator. A historical record whose event can come from
+more than one kind of actor needs a recorded job ID to receive a worker label.
+The project views derive these labels without updating past audit records or
+adding fields to the stored configuration and approval records. Those records
+keep their existing shape for rollout and rollback.
+
+Verify the classifications through the existing Atlas approval browser
+journey, captured reply provider case and scheduled report reference workload.
+Reverting the API and web change removes the labels from the search results.
