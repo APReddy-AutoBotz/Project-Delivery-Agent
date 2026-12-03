@@ -67,6 +67,9 @@ describe("Jira runtime OAuth retry handling", () => {
     );
     await expect(service.runOne()).resolves.toEqual({ status: "deferred" });
 
+    expect(runtime.accessOrBeginRotation).toHaveBeenCalledWith(
+      customerId, sourceId, undefined, job.jobId,
+    );
     expect(runtime.deferOAuthRotation).toHaveBeenCalledWith(rotation, {
       jobId: job.jobId,
       claimGeneration: 1,

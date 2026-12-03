@@ -441,7 +441,9 @@ describe("durable Jira connector runtime", () => {
     let rateLimitedJob = await runtime.claimNextJob(customerId);
     expect(rateLimitedJob?.jobId).toBe(rateLimitedWebhook.jobId);
     if (!rateLimitedJob) throw new Error("Expected rate-limited job claim");
-    const retryableRotation = await runtime.accessOrBeginRotation(customerId, sourceId);
+    const retryableRotation = await runtime.accessOrBeginRotation(
+      customerId, sourceId, undefined, rateLimitedJob.jobId,
+    );
     expect(retryableRotation.kind).toBe("rotate");
     if (retryableRotation.kind !== "rotate") throw new Error("Expected retryable refresh lease");
     expect(await runtime.deferOAuthRotation(retryableRotation.rotation, {
@@ -462,9 +464,10 @@ describe("durable Jira connector runtime", () => {
       orderBy: { event: "asc" },
     });
     expect(retryAudit.map((row) => row.event)).toEqual([
-      "ingestion.connector_credential.rotation_deferred", "ingestion.connector_job.outcome", "ingestion.health.updated",
+      "ingestion.connector_credential.rotation_deferred", "ingestion.connector_credential.rotation_started",
+      "ingestion.connector_job.outcome", "ingestion.health.updated",
     ]);
-    expect(retryAudit[1]!.detail).toMatchObject({
+    expect(retryAudit.find((row) => row.event === "ingestion.connector_job.outcome")?.detail).toMatchObject({
       actorKind: "service", jobId: rateLimitedJob.jobId, claimGeneration: rateLimitedJob.claimGeneration,
       outcome: "ROTATION_DEFERRED", code: "RATE_LIMITED", jobState: "READY",
     });
@@ -641,7 +644,7 @@ describe("durable Jira connector runtime", () => {
         selectedUrl: binding.origin,
         accessToken: "synthetic-reconciliation-access",
         refreshToken: "synthetic-reconciliation-refresh",
-        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+        expiresAt: new Date(Date.now() - 60_000).toISOString(),
         scopes: ["read:jira-work", "offline_access"],
       },
     });
@@ -677,7 +680,11 @@ describe("durable Jira connector runtime", () => {
       },
     };
     let resourceLookups = 0;
-    const fetchImpl: typeof fetch = async () => {
+    const refreshedAccess = "synthetic-reconciliation-access-new";
+    const refreshedRefresh = "synthetic-reconciliation-refresh-new";
+    const fetchImpl: typeof fetch = async (url) => {
+      if (String(url) === "https://auth.atlassian.com/oauth/token")
+        return Response.json({ access_token: refreshedAccess, refresh_token: refreshedRefresh, expires_in: 3600 });
       resourceLookups++;
       return new Response(
         JSON.stringify([
@@ -740,7 +747,11 @@ describe("durable Jira connector runtime", () => {
       },
     });
     const service = new JiraRuntimeService(
-      { CUSTOMER_ID: isolatedCustomerId } as never,
+      {
+        CUSTOMER_ID: isolatedCustomerId,
+        JIRA_OAUTH_CLIENT_ID: "synthetic-client",
+        JIRA_OAUTH_CLIENT_SECRET: "synthetic-client-secret",
+      } as never,
       observedRuntime,
       observedIngestion,
       fetchImpl,
@@ -805,14 +816,19 @@ describe("durable Jira connector runtime", () => {
       orderBy: { event: "asc" },
     });
     expect(workerAudit.map((row) => row.event)).toEqual([
+      "ingestion.connector_credential.rotation_completed", "ingestion.connector_credential.rotation_started",
       "ingestion.connector_job.outcome", "ingestion.connector_page.persisted", "ingestion.health.updated",
     ]);
-    expect(workerAudit[0]!.detail).toMatchObject({
+    expect(workerAudit[0]!.detail).toMatchObject({ sourceId, state: "ACTIVE", rotationOperationId: null });
+    expect(workerAudit[1]!.detail).toMatchObject({ sourceId, state: "ROTATING" });
+    expect(workerAudit[2]!.detail).toMatchObject({
       actorKind: "worker", jobId: job.id, claimGeneration: job.attempts, outcome: "PAGE_COMMITTED",
     });
     for (const row of workerAudit) {
       expect(row.actor).toBe("connector:jira-runtime");
-      expect(JSON.stringify(row.detail)).not.toContain(dispatchNonce);
+      const detail = JSON.stringify(row.detail);
+      for (const restricted of [dispatchNonce, refreshedAccess, refreshedRefresh])
+        expect(detail).not.toContain(restricted);
     }
     const pageReceipt = await db.ingestionOperationReceipt.findFirstOrThrow({
       where: { customerId: isolatedCustomerId, sourceId, syncJobId: job.id, kind: "CONNECTOR_PAGE" },
@@ -1365,6 +1381,27 @@ describe("durable Jira connector runtime", () => {
     expect(revokedAction).toEqual({ status: "reauthorization_required" });
     expect(observedRefreshToken).toBe(revokedRefreshToken);
     expect(observedFailures).toContain("INVALID_CREDENTIALS");
+    const failedJobAudit = await db.auditEvent.findFirstOrThrow({
+      where: { customerId: isolatedCustomerId, event: "ingestion.connector_job.outcome", AND: [
+        { detail: { path: ["sourceId"], equals: revokedSourceId } },
+        { detail: { path: ["code"], equals: "INVALID_CREDENTIALS" } },
+      ] },
+    });
+    expect(failedJobAudit.detail).toMatchObject({ actorKind: "service", jobId: failedJobAudit.correlationId });
+    const revokedAudit = await db.auditEvent.findMany({
+      where: { customerId: isolatedCustomerId, correlationId: failedJobAudit.correlationId, event: { in: [
+        "ingestion.connector_credential.rotation_started", "ingestion.connector_credential.reauth_required",
+      ] } },
+      orderBy: { event: "asc" },
+    });
+    expect(revokedAudit.map((row) => row.event)).toEqual([
+      "ingestion.connector_credential.reauth_required", "ingestion.connector_credential.rotation_started",
+    ]);
+    for (const row of revokedAudit) {
+      expect(row.actor).toBe("connector:jira-runtime");
+      expect(row.detail).toMatchObject({ sourceId: revokedSourceId, purpose: "jira_oauth" });
+      expect(JSON.stringify(row.detail)).not.toContain(revokedRefreshToken);
+    }
 
     const revokedCredential = await db.connectorCredential.findFirstOrThrow({
       where: { customerId: isolatedCustomerId, sourceId: revokedSourceId, purpose: "jira_oauth" },

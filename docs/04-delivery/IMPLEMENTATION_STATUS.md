@@ -1,6 +1,6 @@
 # Implementation Status
 
-Updated: 2026-12-03
+Updated: 2026-12-04
 
 ## Accepted implementation completion
 
@@ -114,6 +114,26 @@ signature remain open under [Issue #5](https://github.com/APReddy-AutoBotz/Proje
 The next increment is applicability review of the remaining vulnerability
 findings against the packaged images and completion of the license and layer
 decisions for that exact evidence. AC-MNT-004 and STORY-004/005 stay open.
+
+### Client-only operations image
+
+For NFR-SEC-010, AC-MNT-004 and TR-DEP-004,
+[PR #325](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/325)
+removed seven server-only packages and pgvector server files from the
+operations image. Its compressed layers now total 116,549,938 bytes,
+89.5 MiB less than the preceding image. Both scanner scopes have the same
+pg_dump, pg_restore and psql checksums as before. The bundled database and
+external database profiles passed packaged acceptance. Operations no longer
+declares a database data volume.
+
+Three focused suites passed 110 tests. Post-merge
+[Foundation](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47169338951)
+and [Documentation](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47169339138)
+passed on [main](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/commit/5dd181c7b9568e40ee5338b58185498e8d6b560d).
+The [distribution archive](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47169338951/artifacts/15758254619)
+matched its published SHA-256 and all 88 manifest file hashes. Review the
+remaining findings, licenses and distributed layers against this evidence
+before signing the release. AC-MNT-004 and STORY-004/005 remain open.
 
 ### Validation that supports this sequence
 

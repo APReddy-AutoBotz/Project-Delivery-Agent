@@ -778,3 +778,19 @@ above; this proposal-only stage does not cancel it. STORY-009 stays unaccepted.
 
 The [STORY-009 acceptance record](../../05-quality/CSV_REVIEWED_IMPORT_ACCEPTANCE.md)
 supersedes this pending CSV checkpoint after its own review and merge gates.
+
+## Credential rotation audit correlation
+
+Issue #14, FR-AUD-001, FR-AUD-003, TR-API-003 and AC-AUD-001. Link Jira OAuth
+rotation starts, completions and reauthorization records to the connector
+job's existing audit correlation. Signed worker dispatch uses the API request
+ID. A service invocation without a signed request uses the durable connector
+job ID. Preserve the credential audit detail required by the database guard.
+The linked job outcome identifies the worker or service and the claim.
+
+Reuse the signed scheduled reconciliation and revoked-credential cases to
+verify successful rotation, invalid credentials and no token disclosure.
+Reuse the existing throttle case to check that a deferred rotation traces
+back to the same job. No migration, privilege change, Jira scope or live
+activation. Revert the connector and repository changes together to recover
+the previous audit correlation behavior.
