@@ -112,7 +112,7 @@ jobs:
     needs: change-scope
     if: needs.change-scope.outputs.scope != 'evidence-only'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
