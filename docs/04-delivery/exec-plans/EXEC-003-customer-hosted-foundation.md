@@ -835,3 +835,12 @@ upgrade and encrypted restore checkpoints. Reconcile the archived original
 notices to the rebuilt module inventory. Roll back the image build and its
 evidence policy together.
 [Distribution evidence](../../05-quality/DISTRIBUTION_EVIDENCE_VALIDATION.md#bundled-database-gosu-rebuild)
+
+## Caddy compiled dependency patches
+
+For Issue #5 and AC-MNT-004, build Caddy 2.11.9 with the two fixed module
+versions and their locked Go dependencies. Retain the existing Caddy modules,
+storage build tags, proxy configuration and Go toolchain. Check the exact
+compiled binary and original notice inventory offline, then verify packaged
+TLS, OIDC and both release scan scopes. Revert the Docker build, lockfiles and
+notice inventory together to recover the prior binary.
