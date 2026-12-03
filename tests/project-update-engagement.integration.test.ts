@@ -256,7 +256,7 @@ it.each(["service-readable", "reviewer-private"] as const)("AC-EVD-006 / AC-UPD-
 });
 
 it.skipIf([0, 6].includes(new Date().getUTCDay()))(
-  "INT-UPD-006 / INT-ADM-004 / INT-AUD-008 / FAIL-027 / AC-AI-002 / FAIL-007 / FAIL-008: reviews captured replies and preserves the audit trail after a failed Jira comment", async () => {
+  "INT-UPD-006 / INT-ADM-004 / INT-AUD-008 / FAIL-027 / AC-AI-002 / FAIL-007 / FAIL-008 / GOLDEN-014: reviews captured replies and preserves the audit trail after a failed Jira comment", async () => {
   const f = await captureFixture(true);
   const { projectId } = f, customerId = f.admin.customerId;
   const pm: Actor = { customerId, subject: f.change.escalationRecipientSubject, roles: ["project_manager"] };
@@ -395,6 +395,8 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   expect(await reader.interpretCapturedReply(f.admin, projectId, command, alternateRun)).toEqual(interpretation);
   expect(String(transport.mock.lastCall?.[0])).toBe(endpoint);
   const payload = JSON.parse(String(transport.mock.lastCall?.[1]?.body));
+  expect(payload).not.toHaveProperty("tools");
+  expect(payload).not.toHaveProperty("functions");
   expect(JSON.parse(payload.messages[1].content)).toEqual({
     allowedFactTypes: ["project.forecast"], reply: "Forecast: 2026-12-08",
   });
@@ -403,10 +405,16 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   } });
   expect(await outcome(alternateRun)).toMatchObject({ detail: { ...command, provider: "OPENAI_COMPATIBLE", model: "alternate-fixture",
     promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1", outcome: "PROPOSED", proposedFactTypes: ["project.forecast"] } });
+  const accessStatus = "ACCESS_PENDING";
+  const { approvalId } = await f.capture.confirmAtlasReply(f.owner, locator, { responseId, accessStatus }, randomUUID());
+  const approval = await f.capture.atlasApproval(pm, projectId);
+  expect(approval).toMatchObject({ approvalId, decision: "PENDING", receipt: null });
   transport.mockResolvedValueOnce(complete({ suggestions: "invalid shape" }))
     .mockRejectedValueOnce(new DOMException("Synthetic provider timeout", "TimeoutError"))
     .mockResolvedValueOnce(Response.json({ choices: [{ finish_reason: "stop",
-      message: { content: JSON.stringify({ suggestions: [proposed[1]] }), tool_calls: [{}] } }] }));
+      message: { content: JSON.stringify({ suggestions: [proposed[1]] }),
+        tool_calls: [{ id: "synthetic-approval", type: "function",
+          function: { name: "approve_jira_comment", arguments: "{}" } }] } }] }));
   for (const expected of ["MANUAL_REVIEW", "UNAVAILABLE", "UNAVAILABLE"]) {
     const failed = randomUUID();
     expect(await reader.interpretCapturedReply(f.admin, projectId, command, failed))
@@ -415,19 +423,23 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
     expect(recorded).toMatchObject({ detail: { ...command, outcome: expected, proposedFactTypes: [] } });
     expect(JSON.stringify(recorded.detail)).not.toContain(privateNote);
   }
-  expect(transport).toHaveBeenCalledTimes(4);
   expect(await content()).toEqual(original);
   expect((await reader.captureHistory(f.admin, projectId)).entries[0]?.forecastReview).toEqual(requested.forecastReview);
+  expect(await db.projectFactVersion.count({ where: scope })).toBe(2);
+  expect(await db.auditEvent.count({ where: { customerId, event: { in: Object.values(atlasCommentAuditEvents) },
+    detail: { path: ["projectId"], equals: projectId } } })).toBe(0);
+  await expect(reader.interpretCapturedReply(pm, projectId, command, randomUUID()))
+    .rejects.toMatchObject({ code: "DENIED" });
+  await expect(reader.interpretCapturedReply(pm, projectId, { ...command, approvalId, decision: "APPROVED" }, randomUUID()))
+    .rejects.toMatchObject({ code: "INVALID_REQUEST" });
+  expect(transport).toHaveBeenCalledTimes(4);
+  expect(await f.capture.atlasApproval(pm, projectId)).toEqual(approval);
   expect(await provider.choose(operator, { providerId: null, expectedRevision: initial.revision + 2 }, randomUUID()))
     .toMatchObject({ state: "SELECTED" });
   await expect(reader.interpretCapturedReply(f.admin, projectId, command, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
   expect((await reader.captureHistory(f.admin, projectId)).entries[0]?.interpretationAvailable).toBeUndefined();
-  expect(await db.projectFactVersion.count({ where: scope })).toBe(2);
-  expect(await db.auditEvent.count({ where: { customerId, event: { in: Object.values(atlasCommentAuditEvents) },
-    detail: { path: ["projectId"], equals: projectId } } })).toBe(0);
-  const accessStatus = "ACCESS_PENDING";
-  const { approvalId } = await f.capture.confirmAtlasReply(f.owner, locator, { responseId, accessStatus }, randomUUID());
-  await f.capture.decideAtlasApproval(pm, projectId, { approvalId, decision: "APPROVED" }, randomUUID());
+  expect(await f.capture.decideAtlasApproval(pm, projectId, { approvalId, decision: "APPROVED" }, randomUUID()))
+    .toMatchObject({ approvalId, decision: "APPROVED", receipt: null });
   const cutover = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
     () => ({ globalShadowMode: "false", configuration: f.configuration }), true,
     undefined, undefined, null, { blocks: vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true) });

@@ -67,6 +67,16 @@ making any statement about training. Customer endpoint interoperability and
 agreement review remain deployment work.
 [Packaged evidence](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47199683661/artifacts/15772674439)
 
+## Human approval boundary
+
+The existing Atlas interpretation case exercises GOLDEN-014 with an assigned
+PM and an approved provider fixture. The owner confirmation creates a pending
+review for the assigned PM. The completion request supplies grounded fact
+fields. A completion that asks to approve the Jira comment is rejected and
+records the bounded unavailable outcome. Interpretation rejects the PM's
+requests before dispatch. The review stays pending until the assigned PM
+uses the decision service.
+
 ## Jira source projection
 
 The Jira adapter contract exercises an unsolicited synthetic comment in an issue
