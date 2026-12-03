@@ -38,6 +38,7 @@ export type JiraCredentialRotation = {
   revision: number;
   configRevision: number;
   mappingRevision: number;
+  auditCorrelationId?: string;
   credentials: JiraOAuthCredential;
 };
 export type JiraOAuthAccess =
@@ -316,9 +317,12 @@ export class DatabaseConnectorRuntimeRepository {
     }, { isolationLevel: "ReadCommitted", maxWait: 5000, timeout: 15000 });
   }
 
-  async accessOrBeginRotation(customerIdInput: string, sourceIdInput: string, _now?: Date): Promise<JiraOAuthAccess> {
+  async accessOrBeginRotation(
+    customerIdInput: string, sourceIdInput: string, _now?: Date, auditCorrelationIdInput?: string,
+  ): Promise<JiraOAuthAccess> {
     const customerId = safeUuid(customerIdInput);
     const sourceId = safeUuid(sourceIdInput);
+    const auditCorrelationId = auditCorrelationIdInput === undefined ? undefined : safeUuid(auditCorrelationIdInput);
     return this.db.$transaction(async (tx) => {
       const databaseClock = (await tx.$queryRaw<{ databaseNow: Date; leaseDeadline: Date }[]>`
         SELECT date_trunc('milliseconds',CURRENT_TIMESTAMP) AS "databaseNow",
@@ -336,7 +340,7 @@ export class DatabaseConnectorRuntimeRepository {
         const changedAt = databaseClock.databaseNow;
         const auditEventId = await this.audit(tx, customerId, runtimeActor, "ingestion.connector_credential.reauth_required", {
           sourceId, purpose: "jira_oauth", state: "REAUTH_REQUIRED", revision, rotationOperationId: null,
-        }, changedAt);
+        }, changedAt, auditCorrelationId);
         await tx.$executeRaw`
           UPDATE public."ConnectorCredential" SET state='REAUTH_REQUIRED',revision=${revision},"rotationOperationId"=NULL,"rotationDeadline"=NULL,
             "auditEventId"=${auditEventId}::uuid,"changedBy"=${runtimeActor}
@@ -352,14 +356,18 @@ export class DatabaseConnectorRuntimeRepository {
       const changedAt = databaseClock.databaseNow;
       const auditEventId = await this.audit(tx, customerId, runtimeActor, "ingestion.connector_credential.rotation_started", {
         sourceId, purpose: "jira_oauth", state: "ROTATING", revision, rotationOperationId: operationId,
-      }, changedAt);
+      }, changedAt, auditCorrelationId);
       await tx.$executeRaw`
         UPDATE public."ConnectorCredential" SET state='ROTATING',revision=${revision},"rotationOperationId"=${operationId}::uuid,
           "rotationDeadline"=${deadline},"auditEventId"=${auditEventId}::uuid,"changedBy"=${runtimeActor}
         WHERE id=${row.id}::uuid AND revision=${row.revision} AND state='ACTIVE'`;
       return {
         kind: "rotate",
-        rotation: { customerId, sourceId, operationId, revision, configRevision: source.currentConfigRevision!, mappingRevision: source.mappingRevision, credentials },
+        rotation: {
+          customerId, sourceId, operationId, revision, configRevision: source.currentConfigRevision!,
+          mappingRevision: source.mappingRevision, credentials,
+          ...(auditCorrelationId !== undefined ? { auditCorrelationId } : {}),
+        },
       } as const;
     }, { isolationLevel: "ReadCommitted", maxWait: 5000, timeout: 15000 });
   }
@@ -381,7 +389,7 @@ export class DatabaseConnectorRuntimeRepository {
         const changedAt = databaseNow;
         const auditEventId = await this.audit(tx, rotation.customerId, runtimeActor, "ingestion.connector_credential.reauth_required", {
           sourceId: rotation.sourceId, purpose: "jira_oauth", state: "REAUTH_REQUIRED", revision, rotationOperationId: null,
-        }, changedAt);
+        }, changedAt, rotation.auditCorrelationId);
         await tx.$executeRaw`
           UPDATE public."ConnectorCredential" SET state='REAUTH_REQUIRED',revision=${revision},"rotationOperationId"=NULL,"rotationDeadline"=NULL,
             "auditEventId"=${auditEventId}::uuid,"changedBy"=${runtimeActor}
@@ -392,7 +400,7 @@ export class DatabaseConnectorRuntimeRepository {
       const changedAt = databaseNow;
       const auditEventId = await this.audit(tx, rotation.customerId, runtimeActor, "ingestion.connector_credential.rotation_completed", {
         sourceId: rotation.sourceId, purpose: "jira_oauth", state: "ACTIVE", revision, rotationOperationId: null,
-      }, changedAt);
+      }, changedAt, rotation.auditCorrelationId);
       const changed = await tx.$executeRaw`
         UPDATE public."ConnectorCredential" SET envelope=${encoded.envelope},"keyId"=${encoded.keyId},state='ACTIVE',revision=${revision},
           "rotationOperationId"=NULL,"rotationDeadline"=NULL,"auditEventId"=${auditEventId}::uuid,"changedBy"=${runtimeActor}
@@ -411,7 +419,7 @@ export class DatabaseConnectorRuntimeRepository {
       const revision = row.revision + 1;
       const auditEventId = await this.audit(tx, rotation.customerId, runtimeActor, "ingestion.connector_credential.reauth_required", {
         sourceId: rotation.sourceId, purpose: "jira_oauth", state: "REAUTH_REQUIRED", revision, rotationOperationId: null,
-      }, now);
+      }, now, rotation.auditCorrelationId);
       await tx.$executeRaw`
         UPDATE public."ConnectorCredential" SET state='REAUTH_REQUIRED',revision=${revision},"rotationOperationId"=NULL,"rotationDeadline"=NULL,
           "auditEventId"=${auditEventId}::uuid,"changedBy"=${runtimeActor}

@@ -63,6 +63,8 @@ type ConnectorRuntimePort = {
   accessOrBeginRotation(
     customerId: string,
     sourceId: string,
+    now?: Date,
+    auditCorrelationId?: string,
   ): Promise<JiraOAuthAccess>;
   completeOAuthRotation(
     rotation: JiraCredentialRotation,
@@ -161,7 +163,9 @@ export class JiraRuntimeService {
         );
         return { status: "cursor_reset" as const };
       }
-      const access = await this.runtime.accessOrBeginRotation(job.customerId, job.sourceId);
+      const access = await this.runtime.accessOrBeginRotation(
+        job.customerId, job.sourceId, undefined, requestAudit.requestCorrelationId ?? job.jobId,
+      );
       if (access.kind === "unavailable") {
         const code = access.reason === "ROTATION_IN_PROGRESS"
           ? "TEMPORARILY_UNAVAILABLE"
