@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
+import { mkdtemp, rmdir, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { Console } from "node:console";
 import { gzipSync } from "node:zlib";
@@ -18,6 +21,7 @@ import { completeContract, grantSchema } from "../apps/api/dist/contract.js";
 import {
   loadConfig,
   IdentityService,
+  loadLeadershipDraft,
 } from "../packages/platform/dist/index.js";
 import {
   buildScheduleAdviceSnapshot,
@@ -34,6 +38,7 @@ import { HealthAssessmentError, ProjectUpdateError } from "../packages/domain/di
 import type {
   ScheduleAdviceHealthRepository,
   IngestionRepository,
+  LeadershipDraft,
   Project,
   ProjectRepository,
   ProjectUpdateRepository,
@@ -649,9 +654,14 @@ const projectUpdateRepository: ProjectUpdateRepository = {
     obligationId: "40000000-0000-4000-8000-000000000111", policyRevision: 1,
     mode: "CAPTURE" as const, stageCount: 1, remainingFactTypes: ["project.forecast"], configurationActions: [] })),
 };
-const leadershipDraft = Object.assign(vi.fn(async (slots: readonly string[]): Promise<unknown> => ({ order: [...slots].reverse() })), {
-  metadata: { provider: "FIXTURE", model: "atlas-order-fixture", promptRevision: leadershipDraftRevision, schemaRevision: leadershipDraftRevision } as const,
-});
+const fixtureLeadershipMetadata: LeadershipDraft["metadata"] = {
+  provider: "FIXTURE", model: "atlas-order-fixture",
+  promptRevision: leadershipDraftRevision, schemaRevision: leadershipDraftRevision,
+};
+const leadershipDraft = Object.assign(
+  vi.fn(async (slots: readonly string[]): Promise<unknown> => ({ order: [...slots].reverse() })),
+  { metadata: fixtureLeadershipMetadata },
+);
 const replyProvider = {
   metadata: { provider: "FIXTURE", model: "fixture", promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1" } as const,
   interpret: vi.fn(async (): Promise<unknown> => ({
@@ -796,12 +806,47 @@ it("AI-QA-002 rejects unsupported model output before either leadership route st
       project.id, { outcome: "INVALID_ORDER" }, expect.any(String));
   }
 
-  leadershipDraft.mockRejectedValueOnce(new Error("Synthetic private provider diagnostic"));
-  const unavailable = await parse(await readAtlas());
-  expect(unavailable.claims.map(({ slot }) => slot)).toEqual(slots);
-  expect(unavailable.body).not.toContain("Synthetic private provider diagnostic");
-  expect(projectUpdateRepository.finishLeadershipDraft).toHaveBeenLastCalledWith(expect.anything(), project.id,
-    project.id, { outcome: "UNAVAILABLE" }, expect.any(String));
+  const directory = await mkdtemp(join(tmpdir(), "pdaa-leadership-contract-"));
+  const profile = join(directory, "provider.json");
+  const bearerFile = join(directory, "bearer");
+  const endpoint = "https://alternate-leadership.example.test/v1/chat/completions";
+  try {
+    await writeFile(bearerFile, "synthetic-leadership-credential\n", { mode: 0o600 });
+    await writeFile(profile, JSON.stringify({
+      dataClass: "SYNTHETIC_INTERNAL", endpoint, model: "alternate-order-fixture", bearerFile,
+    }));
+    const transport = vi.fn<typeof fetch>(async () => Response.json({
+      choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ order: [...slots].reverse() }) } }],
+    }));
+    const alternate = loadLeadershipDraft(profile, config, transport)!;
+    leadershipDraft.metadata = alternate.metadata;
+    leadershipDraft.mockImplementationOnce(alternate);
+    const alternateResponse = await readAtlas();
+    expect((await parse(alternateResponse)).claims).toEqual(ordered.claims);
+    const [target, init] = transport.mock.lastCall!;
+    expect(String(target)).toBe(endpoint);
+    const payload = JSON.parse(String(init?.body));
+    expect(JSON.parse(payload.messages[1].content)).toEqual({ slots });
+    expect(projectUpdateRepository.startLeadershipDraft).toHaveBeenLastCalledWith(
+      expect.objectContaining({ subject: "leader-atlas" }), project.id,
+      expect.objectContaining({ metadata: {
+        provider: "OPENAI_COMPATIBLE", model: "alternate-order-fixture",
+        promptRevision: leadershipDraftRevision, schemaRevision: leadershipDraftRevision,
+      } }), alternateResponse.headers.get("x-request-id"),
+    );
+
+    transport.mockRejectedValueOnce(new DOMException("Synthetic private provider diagnostic", "TimeoutError"));
+    leadershipDraft.mockImplementationOnce(alternate);
+    const unavailable = await parse(await readAtlas());
+    expect(unavailable.claims.map(({ slot }) => slot)).toEqual(slots);
+    expect(unavailable.body).not.toContain("Synthetic private provider diagnostic");
+    expect(projectUpdateRepository.finishLeadershipDraft).toHaveBeenLastCalledWith(expect.anything(), project.id,
+      project.id, { outcome: "UNAVAILABLE" }, expect.any(String));
+  } finally {
+    leadershipDraft.metadata = fixtureLeadershipMetadata;
+    await Promise.all([profile, bearerFile].map((file) => unlink(file).catch(() => {})));
+    await rmdir(directory);
+  }
 
   const calls = leadershipDraft.mock.calls.length;
   vi.mocked(projectUpdateRepository.startLeadershipDraft).mockRejectedValueOnce(new ProjectUpdateError("UNAVAILABLE"));

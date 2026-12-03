@@ -24,14 +24,17 @@ tests:
   - docs/05-quality/ATLAS_RELEASE_EVIDENCE.md
 - id: AI-PROVIDER-002
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-AI-002
   specification: docs/04-delivery/ACCEPTANCE_CRITERIA.md
   behavior: The same validated extraction/claim contract runs through mock and approved alternate provider adapters
     without domain changes. Invalid schema/timeouts preserve responses for manual structuring. Pin and record provider/prompt/schema
     versions; deterministic CI fixtures require no live keys.
-  evidence: []
+  evidence:
+  - tests/api-contract.test.ts
+  - tests/project-update-engagement.integration.test.ts
+  - docs/04-delivery/exec-plans/EXEC-056-project-leadership-answer.md
 - id: AI-QA-002
   release: R1
   status: implemented
