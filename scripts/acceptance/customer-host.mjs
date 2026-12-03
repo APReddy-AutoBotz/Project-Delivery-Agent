@@ -37,6 +37,12 @@ export async function customerProfiles({
       const fixture = resolve(root, "tmp", name);
       const evidence = join(output, "customer-" + profile);
       mkdirSync(fixture, { mode: 0o700 });
+      // Prepare the disposable migration before the container takes ownership.
+      const failureFixture = join(fixture, "failed-upgrade-migration");
+      mkdirSync(failureFixture, { mode: 0o755 });
+      writeFileSync(join(failureFixture, "migration.sql"),
+        "CREATE TABLE pdaa_acceptance_failed_migration (id integer);\n" +
+        "SELECT pdaa_acceptance_missing_migration_probe();\n", { mode: 0o644 });
       mkdirSync(evidence);
       const dbHost = profile === "bundled" ? "database" : "external-database";
       const settings = {
@@ -354,13 +360,46 @@ export async function customerProfiles({
             false,
             "Failed maintenance must leave runtime stopped",
           );
-        run(
-          service("operations", ["migrate"], {
-            PDAA_DB_USER: "pdaa_migrate",
-            PDAA_DB_PASSWORD_FILE: "/run/secrets/migration-password",
-          }),
-          "upgrade-migrate",
-        );
+        const migrationCredentials = {
+          PDAA_DB_USER: "pdaa_migrate",
+          PDAA_DB_PASSWORD_FILE: "/run/secrets/migration-password",
+        };
+        // Mount the disposable migration only in the failed one-shot container.
+        assert.throws(() => run(
+          service("operations", ["migrate"], migrationCredentials, [
+            "-v", `${failureFixture.replaceAll("\\", "/")}:/app/migrations/20990101010101_acceptance_failure:ro`,
+          ]),
+          "upgrade-sql-failure",
+        ));
+        assert(readFileSync(join(output, `customer-${profile}-upgrade-sql-failure.log`), "utf8")
+          .includes('"event":"operations.failed"'));
+        assert(run(compose("logs", "--no-color", "--tail", "40", dbHost), "upgrade-sql-failure-database", "capture")
+          .includes("function pdaa_acceptance_missing_migration_probe() does not exist"));
+        check("failed-upgrade");
+        check("restore-target");
+        try {
+          run(
+            service("operations", ["restore", backupName], {
+              PDAA_DB_NAME: "pdaa_restore",
+              PDAA_OPS_TARGET: `${dbHost}:5432/pdaa_restore`,
+            }),
+            "restore",
+          );
+        } catch (error) {
+          try {
+            reportRestoreFailure(
+              join(output, `customer-${profile}-restore.log`),
+              profile,
+            );
+          } catch {
+            // Preserve the original failed gate even if diagnostic output fails.
+          }
+          throw error;
+        }
+        for (const target of ["api", "worker"])
+          assert.equal(container(target).State.Running, false, "Recovery must leave runtime stopped");
+
+        run(service("operations", ["migrate"], migrationCredentials), "upgrade-migrate");
         captureLogs();
         run(
           compose(
@@ -383,26 +422,6 @@ export async function customerProfiles({
           assert.equal(actual.Image, record.images[target]);
         }
         check("after-upgrade");
-        check("restore-target");
-        try {
-          run(
-            service("operations", ["restore", backupName], {
-              PDAA_DB_NAME: "pdaa_restore",
-              PDAA_OPS_TARGET: `${dbHost}:5432/pdaa_restore`,
-            }),
-            "restore",
-          );
-        } catch (error) {
-          try {
-            reportRestoreFailure(
-              join(output, `customer-${profile}-restore.log`),
-              profile,
-            );
-          } catch {
-            // Preserve the original failed gate even if diagnostic output fails.
-          }
-          throw error;
-        }
         check("restored");
         const projectFactPersistence = JSON.parse(
           readFileSync(join(evidence, "project-fact-persistence.json"), "utf8"),
@@ -548,8 +567,9 @@ export async function customerProfiles({
           checks: [
             "installed",
             "before-upgrade",
-            "after-upgrade",
+            "failed-upgrade",
             "restore-target",
+            "after-upgrade",
             "restored",
           ],
         });

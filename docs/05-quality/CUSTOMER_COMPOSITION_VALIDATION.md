@@ -30,14 +30,17 @@ code is mounted into application or test containers. No host trust store changes
    scope. Only after the empty installation check, a guarded fixture adds synthetic
    project data. Operator grant/revoke creates audit records and controls a real
    project manager's browser view. Provider logout crosses the configured origin.
-3. The actual least-privilege backup service creates an encrypted archive. Stop
-   API/worker; a wrong target confirmation fails and leaves them stopped. Apply the
-   current release as the migration account, recreate runtime containers using the
-   same images, and verify preserved customer/data/grants/audit/history plus fresh
-   worker progress. The database container remains unchanged.
-4. Restore through the shipped operations service into a new same-cluster database.
-   Compare restored state to the pre-backup snapshot, deny API/worker CONNECT and
-   verify that the running source retains its later revocation and audit records.
+3. The least-privilege backup service creates an encrypted archive. Stop API
+   and worker and verify the wrong-target denial. Use a disposable SQL migration
+   in the one-shot operations service to exercise FAIL-024. Verify that PostgreSQL
+   rejected the migration, its table rolled back, and the source data and
+   migration ledger still match the backup snapshot.
+4. Restore the encrypted archive into a fresh same-cluster target while source
+   API and worker remain stopped. The restore applies runtime quarantine.
+   Apply the reviewed migration bundle to the original source and recreate the
+   runtime containers with the same images. Verify the restored snapshot and
+   runtime denial, the source's later revocation and audit records, and fresh
+   worker progress after recreation.
 
 ## Verified acceptance, 2026-09-06
 
@@ -78,7 +81,7 @@ This host incident does not replace or invalidate the independent CI result.
 ## Evidence and limits
 
 The successful production artifact contains both customer profiles, their immutable
-application image IDs and all five phase receipts for each profile. Only successful teardown of every owned
+application image IDs and the phase receipts for each profile. Only successful teardown of every owned
 project permits publication of the canonical artifact. Raw diagnostics, private
 fixtures and operator env files are not uploaded. Existing 11 production groups
 remain, with two additional customer-composition groups.

@@ -171,8 +171,9 @@ assert(
   [
     "installed",
     "before-upgrade",
-    "after-upgrade",
+    "failed-upgrade",
     "restore-target",
+    "after-upgrade",
     "restored",
   ].includes(phase),
 );
@@ -993,6 +994,13 @@ try {
     csvComparison.storageBeforeBackup=await snapshotCsvComparisonBeforeBackup(db,csvComparison);
     save("csv-comparison-workflow-fixture",csvComparison);
     save("backup-state", await projection(db));
+  } else if (phase === "failed-upgrade") {
+    const { rows: [probe] } = await db.query(
+      "SELECT to_regclass('public.pdaa_acceptance_failed_migration') AS relation",
+    );
+    assert.equal(probe.relation, null, "Failed migration must roll back its table");
+    assert.deepEqual(await projection(db), expectedBackupState(),
+      "Failed migration must preserve the original data and migration history");
   } else if (phase === "after-upgrade") {
     // This phase starts after recreation; an old worker heartbeat cannot satisfy it.
     await ready(Date.now());
