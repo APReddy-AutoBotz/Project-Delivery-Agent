@@ -212,11 +212,13 @@ target remains quarantined. A new restore uses an empty target.
 ## Authorized PM request history
 
 An existing named PM escalation invitation can show its current request cycle.
-This is a read-time projection of historical request text, with reviewer names
-withheld and delivery impact explicitly unknown. Current invitation, project,
-owner and source permissions remain required; each origin has its own retention
-deadline. A restricted or expired body stays hidden, and whole-view gate/grant
-loss makes the invitation unavailable. No owner raw-response access is added.
+The view shows historical request text with reviewer names withheld. It shows
+saved schedule movement when both baseline and forecast are available, with a
+reviewed receipt when the schedule uses that Atlas evidence. Missing or
+inaccessible schedule evidence leaves impact unknown. Current invitation,
+project, owner and source permissions remain required. Each historical body has
+its own retention deadline, and permission loss can make the invitation
+unavailable. The view adds no owner raw-response access.
 
 No new configuration, database migration or privilege is needed. Restore
 quarantine continues to deny invitations until the existing issuance gate is

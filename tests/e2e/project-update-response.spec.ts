@@ -205,10 +205,21 @@ test("escaped source/reply text, explicit unconfirmed receipt, retry key and sig
   await expect(input).toHaveValue("");
   expect(await page.evaluate(() => (window as unknown as { replyExecuted?: unknown }).replyExecuted)).toBeUndefined();
   await input.fill("Private draft removed on sign-out");
-  await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("textbox", { name: "Your update (unconfirmed)" })).toHaveCount(0);
-  await expect(page.getByText(f.body, { exact: true })).toHaveCount(0);
-  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain("Private draft");
+  const audit = Promise.withResolvers<void>();
+  await page.route("**/api/auth/sign-out", async (route) => {
+    await audit.promise;
+    await route.fulfill({ status: 503, json: { statusCode: 503, message: "Service unavailable" } });
+  });
+  const signOut = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/auth/sign-out");
+  try {
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByRole("textbox", { name: "Your update (unconfirmed)" })).toHaveCount(0);
+    await expect(page.getByText(f.body, { exact: true })).toHaveCount(0);
+    expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain("Private draft");
+  } finally {
+    audit.resolve();
+  }
+  expect((await signOut).status()).toBe(503);
 });
 
 test("invitation expiry clears the body and draft before another submit", async ({ page }) => {

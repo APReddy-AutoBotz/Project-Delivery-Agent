@@ -252,6 +252,15 @@ class FoundationController {
     });
     await this.recordSignIn(actor, "oidc", req.correlationId);
   }
+  @Post("auth/sign-out")
+  @HttpCode(204)
+  async recordSignOut(@Req() req: Request) {
+    const actor = await this.actor(req);
+    await this.repository.recordSignOut(actor, req.correlationId).catch(() => {
+      operationalLog("auth.application.sign_out_audit_unavailable", { correlationId: req.correlationId });
+      throw new HttpException("Sign-out audit unavailable", 503);
+    });
+  }
   private async recordSignIn(
     actor: Pick<Actor, "customerId" | "subject">,
     mode: "oidc" | "development",
