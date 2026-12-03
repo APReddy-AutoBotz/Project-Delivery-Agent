@@ -153,6 +153,14 @@ deterministic. The CI provider returns synthetic drafts so the HTTP case can
 verify that unsupported claims never leave the server and that authorization
 withdrawn during drafting produces a JSON denial before streaming.
 
+For AC-AI-002, exercise the existing leadership HTTP route with both its
+mock and the configured OpenAI-compatible adapter. Compare the emitted
+claims and citations, verify that the provider receives only the slot names,
+and check the recorded provider and contract revisions. A simulated
+provider timeout must preserve the deterministic answer and record an
+unavailable audit outcome. This extends an existing contract case. It uses
+synthetic data and a controlled transport.
+
 For FR-AUD-004 and the leadership drafting portion of AC-AUD-001, the server
 records the draft input under the existing project answer authorization before
 calling the provider. The input record contains the model and contract
