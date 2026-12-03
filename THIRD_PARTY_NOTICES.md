@@ -52,6 +52,10 @@ Published packages are used without modification. Their original license and cop
 
 PostgreSQL is used as a separate service under the PostgreSQL License. No enterprise-only code, source repositories or copyleft application dependencies have been vendored.
 
+The bundled database builds gosu 1.20 (Apache-2.0) with Go 1.26.11.
+The release evidence records its compiled component inventory and original
+license and patent notices. [Gosu attribution](docs/05-quality/DISTRIBUTION_EVIDENCE_VALIDATION.md#bundled-database-gosu-rebuild)
+
 Browser builds now include original component license files in `THIRD_PARTY_NOTICES.txt` with a corresponding `third-party-components.json` inventory. CI retains observed image notice bytes in its distribution-review evidence. These artifacts supplement this direct development inventory; complete OS/binary/transitive legal review remains required before distribution. See `docs/05-quality/DISTRIBUTION_EVIDENCE_VALIDATION.md`.
 
 Node 24.22.3's original bundled notice remains at `/usr/local/LICENSE` in API/worker
@@ -60,13 +64,14 @@ Its exact publisher source and checksum are recorded in the foundation image
 register and enforced by the distribution runtime policy. npm/Corepack/Yarn are
 development tools and are removed from the API/worker distribution layer graph.
 
-The web image builds Caddy 2.11.4 (Apache-2.0) with Go 1.26.8 (BSD-3-Clause).
+The web image builds Caddy 2.11.9 (Apache-2.0) with Go 1.26.11 (BSD-3-Clause).
 Their original LICENSE files are retained at `/usr/share/caddy/LICENSE` and
 `/usr/share/caddy/go/LICENSE`; the distribution runtime policy verifies both
 hashes. The complete module and OS attribution review remains a release gate.
 
-The web build also preserves 197 original attribution files from its 144 compiled
-non-stdlib Go modules under `/usr/share/caddy/modules/`, together with `index.json`.
+The web build also preserves 201 original attribution files in the inventory of
+147 compiled non-stdlib Go modules under `/usr/share/caddy/modules/`, together
+with `index.json`.
 The [pinned module inventory](scripts/distribution/caddy-modules.json) records exact
 versions, h1 values and original file paths/sizes/hashes. The build independently
 verifies cached ZIP contents, and distribution checks reconcile the actual files
