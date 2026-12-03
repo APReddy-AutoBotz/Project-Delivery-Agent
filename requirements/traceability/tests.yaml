@@ -171,14 +171,18 @@ tests:
   evidence: []
 - id: DEP-CONTROL-001
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-PRO-002
   specification: docs/04-delivery/ACCEPTANCE_CRITERIA.md
   behavior: A single-tenant customer-hosted install uses its configured OIDC and approved AI endpoint, owns its
     data/secrets and operates without vendor control-plane credentials. Swap the approved endpoint without domain-code
     changes; no-AI mode remains useful.
-  evidence: []
+  evidence:
+  - scripts/acceptance/customer-reply-provider.mjs
+  - scripts/acceptance/customer-host.mjs
+  - tests/project-update-engagement.integration.test.ts
+  - docs/05-quality/ATLAS_RELEASE_EVIDENCE.md
 - id: E2E-ACC-005
   release: R1
   status: implemented

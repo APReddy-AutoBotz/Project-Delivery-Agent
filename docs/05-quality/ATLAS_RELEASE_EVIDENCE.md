@@ -244,10 +244,37 @@ against synthetic responses, and the existing reviewed Excel import adds
 its evidence for that project. The PMO measures stale update freshness
 and runs a health assessment that can be reopened. Leadership generates a
 manual draft with the same saved freshness and an editable PowerPoint.
-Endpoint switching and backup reconciliation retain their own criteria
-under STORY-036.
+Backup reconciliation retains its own criterion under STORY-036.
 [Implementation PR](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/265) ·
 [Main packaged evidence](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/46084578730/artifacts/15238782453).
+
+## Customer-hosted identity and AI endpoint portability
+
+AC-PRO-002 and DEP-CONTROL-001 use the shipped single-tenant Compose
+configuration. Both reference profiles ran with their configured OIDC issuer,
+customer database and operator-provided secret files. The product services
+completed the workflows using only the local installation settings and
+operator-controlled credentials.
+
+The bundled profile used the installed API and an administrator's browser
+session to select two approved catalog entries in sequence. Each selection
+contacted its own configured HTTPS endpoint and model using the mounted
+customer credential. Both selections used the same image and domain code.
+Choosing Off caused no provider call. The existing
+native reply scenario also switches to an alternate endpoint for an
+authorized captured reply and confirms that disabling the provider leaves
+the reply available for manual review. The packaged no-AI workflow above
+covers ongoing monitoring and reporting.
+
+The reference providers and identity tenant are disposable customer fixtures.
+A customer still supplies its own issuer, endpoint and credentials at
+deployment. Customer activation and backup reconciliation under STORY-036
+have separate gates.
+
+[Production archive for main 12da425](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47182140486/artifacts/15765696965) ·
+[Main native and browser checks](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47182140486) ·
+[Provider check and selection](../../scripts/acceptance/customer-reply-provider.mjs) ·
+[Customer composition](../../deploy/customer/compose.yaml).
 
 ## Packaged configuration variance
 
