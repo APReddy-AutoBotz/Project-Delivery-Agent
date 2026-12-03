@@ -417,7 +417,7 @@ export function deriveReviewedPerlRows({
   return result;
 }
 
-export function buildPerlDispositionReport(directory, report) {
+export function buildPerlDispositionReport(directory, report, now) {
   const pins = JSON.parse(
     readFileSync(new URL("./tools.json", import.meta.url)),
   );
@@ -457,6 +457,7 @@ export function buildPerlDispositionReport(directory, report) {
         spdx: read(`${stem}.spdx.json`),
         pins,
         scope,
+        now,
       });
       const recorded = suffix
         ? report.images[target].allLayers

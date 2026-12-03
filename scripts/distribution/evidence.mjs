@@ -29,6 +29,47 @@ const severityNames = new Set([
   "Critical",
 ]);
 
+export function validateProductionAcceptance(
+  acceptance,
+  { sourceRevision, sourceTree },
+) {
+  assert.equal(
+    acceptance.status,
+    "passed",
+    "Production acceptance is not successful",
+  );
+  assert.equal(
+    acceptance.workingTreeDirty,
+    false,
+    "Production acceptance source was dirty",
+  );
+  assert.equal(
+    acceptance.sourceRevision,
+    sourceRevision,
+    "Stale acceptance source",
+  );
+  assert.equal(acceptance.sourceTree, sourceTree, "Stale acceptance tree");
+  assert.equal(
+    acceptance.customerProfiles?.length,
+    2,
+    "Customer acceptance incomplete",
+  );
+  assert.deepEqual(acceptance.customerProfiles.map((p) => p.profile).sort(), [
+    "bundled",
+    "external",
+  ]);
+  for (const profile of acceptance.customerProfiles) {
+    assert.equal(profile.status, "passed");
+    assert.equal(
+      profile.databaseImage,
+      acceptance.databaseImage,
+      "Customer DB acceptance identity differs",
+    );
+    for (const target of customerTargets.filter((t) => t !== "database"))
+      assert.equal(profile.images[target], acceptance.images[target]);
+  }
+}
+
 export function validateImageReports({
   inspection,
   sbom,
