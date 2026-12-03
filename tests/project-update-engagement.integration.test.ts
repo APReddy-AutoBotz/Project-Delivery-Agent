@@ -370,6 +370,10 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
       proposedFactTypes: proposed.map(({ factType }) => factType) } });
   expect(JSON.stringify(audit)).not.toContain(privateNote);
   expect(JSON.stringify(audit)).not.toContain(status.value);
+  const providerAudit = await reader.projectWorkflowAudit(f.admin, projectId, { correlationId });
+  expect(providerAudit.entries).toHaveLength(2);
+  expect(providerAudit.entries).toMatchObject(audit.map(() => ({ actorKind: "human", aiAssisted: true })));
+  expect(JSON.stringify(providerAudit)).not.toContain(privateNote);
   interpret.mockRejectedValueOnce(new Error("Synthetic provider unavailable"));
   expect((await reader.interpretCapturedReply(f.admin, projectId, command, randomUUID())).suggestions).toEqual([]);
   const grant = await db.accessGrant.findFirstOrThrow({ where: { customerId, subject: f.admin.subject } });

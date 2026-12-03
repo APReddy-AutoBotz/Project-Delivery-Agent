@@ -131,6 +131,22 @@ const atlasReportDecidedEvent = "atlas_demo.report_approval.decided";
 const atlasReportDistributedEvent = "atlas_demo.report.distributed";
 const projectDelayClarificationEvent = "project_delay.clarification_requested";
 const projectDelayCauseConfirmedEvent = "project_delay.cause_confirmed";
+// These event types are recorded only by authorized interactive commands.
+const humanWorkflowAuditEvents = new Set<string>([
+  "project_update.policy.changed",
+  "outbound.project_shadow.changed",
+  "project_update.response.recorded",
+  "project_update.response.status_confirmed",
+  "project_update.response.forecast_confirmed",
+  projectDelayClarificationEvent,
+  projectDelayCauseConfirmedEvent,
+]);
+const aiAssistedWorkflowAuditEvents = new Set<string>([
+  "project_update.response.interpretation_started",
+  "project_update.response.interpreted",
+  leadershipDraftStartedEvent,
+  leadershipDraftFinishedEvent,
+]);
 const { frozen: scheduledReportDraftEvent, rendered: scheduledReportRenderedEvent } = scheduledReportAuditEvents;
 const storedScheduledReportReceipt = projectReportRenderReceiptSchema.extend({
   actorKind: z.enum(["service", "worker"]),
@@ -3602,7 +3618,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       const page = await this.readProjectAuditPage<AuditRow>(tx, current.customerId, projectId,
         parsed.data, Object.values(projectReportEvents), { projection: Prisma.sql`
           CASE WHEN event=${projectReportSavedEvent} THEN id::text ELSE detail->>'snapshotId' END AS "snapshotId",
-          CASE WHEN event=${projectReportDecidedEvent} THEN detail->>'decision' END AS decision
+          CASE WHEN event=${projectReportDecidedEvent} THEN detail->>'decision' END AS decision,
+          'human' AS "actorKind"
         ` });
       return projectReportAuditPageSchema.parse(page);
     }, "ReadCommitted");
@@ -3647,8 +3664,12 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       const page = await this.readProjectAuditPage<AuditRow>(tx, current.customerId, projectId,
         parsed.data, [...projectWorkflowAuditEvents], { filter, projectScope, projection: Prisma.sql`${workerJob} AS "workerJobId"` });
       return projectWorkflowAuditPageSchema.parse({
-        ...page, entries: page.entries.map(({ workerJobId, ...entry }) =>
-          workerJobId === null ? entry : { ...entry, workerJobId }),
+        ...page, entries: page.entries.map(({ workerJobId, ...entry }) => {
+          if (workerJobId !== null) return { ...entry, actorKind: "worker", workerJobId };
+          if (aiAssistedWorkflowAuditEvents.has(entry.event)) return { ...entry, actorKind: "human", aiAssisted: true };
+          if (humanWorkflowAuditEvents.has(entry.event)) return { ...entry, actorKind: "human" };
+          return entry;
+        }),
       });
     }, "ReadCommitted");
   }
@@ -3665,6 +3686,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       const approvalId = parsed.data.approvalId?.toLowerCase();
       const page = await this.readProjectAuditPage<AuditRow>(tx, current.customerId, projectId,
         parsed.data, Object.values(atlasCommentAuditEvents), { projection: Prisma.sql`
+          'human' AS "actorKind",
           detail->>'approvalId' AS "approvalId",
           CASE WHEN event=${atlasDecidedEvent} THEN id::text ELSE detail->>'decisionId' END AS "decisionId",
           CASE

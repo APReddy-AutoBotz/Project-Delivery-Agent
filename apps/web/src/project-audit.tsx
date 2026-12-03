@@ -68,6 +68,7 @@ const errorLabels = {
 };
 const identifier = (value: unknown) => typeof value === "string" && uuid.test(value);
 const workerJobIdPattern = /^[1-9][0-9]{0,18}$/;
+const actorKinds = { human: "Human", worker: "Scheduled worker" } as const;
 const revision = (value: unknown) => value === null || Number.isSafeInteger(value);
 
 function validAuditPage(page: AuditPage, projectId: string, kind: AuditKind) {
@@ -76,7 +77,9 @@ function validAuditPage(page: AuditPage, projectId: string, kind: AuditKind) {
   return page.entries.every((entry) => {
     if (!entry || typeof entry !== "object" || !identifier(entry.id) || !identifier(entry.correlationId) ||
         typeof entry.actor !== "string" || !entry.actor.length || entry.actor.length > 200 ||
-        typeof entry.occurredAt !== "string" || !Number.isFinite(Date.parse(entry.occurredAt))) return false;
+        typeof entry.occurredAt !== "string" || !Number.isFinite(Date.parse(entry.occurredAt)) ||
+        (entry.actorKind !== undefined && !Object.hasOwn(actorKinds, entry.actorKind)) ||
+        ("aiAssisted" in entry && (kind !== "workflow" || entry.aiAssisted !== true))) return false;
     if ("approvalId" in entry) {
       return kind === "comment" && Object.hasOwn(commentEvents, entry.event) && Object.hasOwn(outcomes, entry.outcome) &&
         identifier(entry.approvalId) && (entry.attemptId === null || identifier(entry.attemptId)) &&
@@ -186,6 +189,8 @@ function ProjectAuditSearch({ kind, projectId, request, isCurrent }: AuditScope 
           {result.page.entries.map((entry) => <li key={entry.id}>
             <strong>{"approvalId" in entry ? outcomes[entry.outcome]
               : "snapshotId" in entry ? reportEvents[entry.event] : workflowEvents[entry.event]}</strong> by {entry.actor}{" · "}
+            {entry.actorKind && <>{actorKinds[entry.actorKind]}{" · "}</>}
+            {"aiAssisted" in entry && entry.aiAssisted && <>AI-assisted{" · "}</>}
             <time dateTime={entry.occurredAt}>{new Date(entry.occurredAt).toLocaleString()}</time>
             {"approvalId" in entry ? <>
               <p>Approval {entry.approvalId} · Request {entry.correlationId}</p>

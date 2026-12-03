@@ -832,7 +832,7 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   const attemptEvent = auditView.entries.find((entry: { outcome: string }) => entry.outcome === "ATTEMPT_STARTED");
   expect(attemptEvent?.attemptId).toMatch(/^[0-9a-f-]{36}$/u);
   expect(auditView.entries).toEqual(expect.arrayContaining([
-    expect.objectContaining({ outcome: "APPROVED", approvalId: newComparison.approvalId }),
+    expect.objectContaining({ outcome: "APPROVED", approvalId: newComparison.approvalId, actorKind: "human" }),
     expect.objectContaining({ outcome: "ATTEMPT_STARTED", sourceRevision: 2 }),
     expect.objectContaining({ outcome: "UNVERIFIED", errorClass: "MATCH_NOT_FOUND", attemptId: attemptEvent.attemptId }),
     expect.objectContaining({ outcome: "SIMULATED", fixtureRevision: 3, attemptId: attemptEvent.attemptId, correlationId: expect.any(String) }),
@@ -859,6 +859,7 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
     const workflowResult = workflowPanel.getByRole("listitem");
     await expect(workflowResult).toHaveCount(1);
     await expect(workflowResult).toContainText("Reply recorded by owner-atlas");
+    await expect(workflowResult).toContainText("Human");
     await expect(workflowResult).toContainText(retained.correlationId);
     await expect(workflowPanel).not.toContainText(text);
     await auditTab.getByLabel("Audit history").selectOption("comment");
@@ -874,6 +875,10 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
     expect(updated.status()).toBe(200);
     const saved = await updated.json();
     expect(saved).toMatchObject({ actions: ["update-notification"], revision: 1 });
+    const shadowAudit = await request.get(projectPath + "/workflow-audit?event=outbound.project_shadow.changed",
+      { headers: reviewerHeaders });
+    expect(shadowAudit.status()).toBe(200);
+    expect((await shadowAudit.json()).entries).toMatchObject([{ actorKind: "human" }]);
     expect((await request.get(shadowPath, { headers: managerHeaders })).status()).toBe(404);
     expect((await request.get(`/api/projects/${randomUUID()}/outbound-shadow`, { headers: reviewerHeaders })).status()).toBe(404);
     expect((await request.post(shadowPath, {
@@ -1348,14 +1353,15 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   expect((await audit.json()).entries).toEqual(expect.arrayContaining([
     expect.objectContaining({ snapshotId: savedReport.snapshotId, event: "project_report.draft.saved", actor: "leader-atlas" }),
     expect.objectContaining({ snapshotId: savedReport.snapshotId, event: "project_report.approval.requested", actor: "leader-atlas" }),
-    expect.objectContaining({ snapshotId: savedReport.snapshotId, event: "project_report.approval.decided", actor: "pm-atlas", decision: "APPROVED" }),
+    expect.objectContaining({ snapshotId: savedReport.snapshotId, event: "project_report.approval.decided", actor: "pm-atlas",
+      actorKind: "human", decision: "APPROVED" }),
   ]));
   const auditFilters = new URLSearchParams({ event: "project_report.delivered", actor: "pm-atlas", from: deliveredReport.delivery.deliveredAt });
   const filtered = await request.get(`${reportAudit}?${auditFilters}`, { headers: reviewerHeaders });
   expect(filtered.status()).toBe(200);
   expect(await filtered.json()).toEqual({ projectId: allowedProjectId, next: null, entries: [{
     id: deliveredReport.delivery.id, snapshotId: savedReport.snapshotId, actor: "pm-atlas", event: "project_report.delivered",
-    occurredAt: deliveredReport.delivery.deliveredAt, correlationId: expect.any(String), decision: null,
+    occurredAt: deliveredReport.delivery.deliveredAt, correlationId: expect.any(String), decision: null, actorKind: "human",
   }] });
   const after = await request.get(`${reportAudit}?${auditFilters}&after=${deliveredReport.delivery.id}`, { headers: reviewerHeaders });
   expect(after.status()).toBe(200);

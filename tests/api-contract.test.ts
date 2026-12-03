@@ -533,17 +533,18 @@ const projectUpdateRepository: ProjectUpdateRepository = {
   decideProjectReportApproval: vi.fn(async () => projectReportApprovedFixture),
   deliverProjectReport: vi.fn(async () => projectReportDeliveredFixture),
   projectReportAudit: vi.fn(async () => ({ projectId: project.id, next: null, entries: [{
-    id: project.id, snapshotId: project.id, actor: "pm-atlas", event: "project_report.delivered" as const,
+    id: project.id, snapshotId: project.id, actor: "pm-atlas", actorKind: "human" as const, event: "project_report.delivered" as const,
     occurredAt: projectReportDeliveredFixture.delivery.deliveredAt, correlationId: project.id, decision: null,
   }] })),
   projectWorkflowAudit: vi.fn(async () => ({ projectId: project.id, next: null, entries: [{
     id: project.id, actor: "update-service", event: "project_update.stage.claimed" as const,
-    occurredAt: "2026-10-21T11:00:00.000Z", correlationId: project.id, workerJobId: "25",
+    occurredAt: "2026-10-21T11:00:00.000Z", correlationId: project.id, actorKind: "worker" as const, workerJobId: "25",
   }] })),
   atlasCommentAudit: vi.fn(async () => ({ projectId: project.id, next: null, entries: [{
     id: project.id, approvalId: project.id, decisionId: project.id, correlationId: project.id,
     attemptId: project.id, errorClass: null,
-    actor: "pm-atlas", event: "atlas_demo.comment.recorded" as const, occurredAt: "2026-10-21T11:00:00.000Z",
+    actor: "pm-atlas", actorKind: "human" as const, event: "atlas_demo.comment.recorded" as const,
+    occurredAt: "2026-10-21T11:00:00.000Z",
     outcome: "SIMULATED" as const, sourceRevision: null, fixtureRevision: 3,
   }] })),
   atlasDelayClarification: vi.fn(async () => null),
@@ -1144,7 +1145,7 @@ it("CI-FND-001: every actual serialized success matches its published schema and
   const workflowAudit = `/api/projects/${project.id}/workflow-audit`;
   const workflowSearch = { actor: "update-service", event: "project_update.stage.claimed", correlationId: project.id };
   const workflowPage = await request(`${workflowAudit}?${new URLSearchParams(workflowSearch)}`, 200, pmoPortfolio);
-  expect(workflowPage).toMatchObject({ entries: [{ workerJobId: "25" }] });
+  expect(workflowPage).toMatchObject({ entries: [{ actorKind: "worker", workerJobId: "25" }] });
   expect(projectUpdateRepository.projectWorkflowAudit).toHaveBeenCalledWith(expect.anything(), project.id, workflowSearch);
   await request(workflowAudit, 404, manager);
   await request(`${workflowAudit}?correlationId=malformed`, 400, pmoPortfolio);

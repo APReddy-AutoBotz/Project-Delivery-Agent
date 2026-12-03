@@ -64,6 +64,8 @@ export const projectWorkflowAuditPageSchema = z.strictObject({
     id: z.uuid(), actor: canonicalSubjectSchema, event: workflowEvent,
     occurredAt: z.iso.datetime({ precision: 3 }), correlationId: z.uuid(),
     workerJobId: workflowJobIdSchema.optional(),
+    actorKind: z.enum(["human", "worker"]).optional(),
+    aiAssisted: z.literal(true).optional(),
   })).max(projectReportAuditPageSize),
 });
 export type ProjectWorkflowAuditPage = z.infer<typeof projectWorkflowAuditPageSchema>;
