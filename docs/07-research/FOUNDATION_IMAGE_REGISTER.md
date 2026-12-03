@@ -9,7 +9,7 @@ certify every operating-system package license. No images are pushed by this wor
 | node:24.22.3-bookworm-slim | 873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 | Build, API, worker, operations and XLSX images | [Node official image](https://github.com/nodejs/docker-node), Node MIT and bundled notices |
 | pgvector/pgvector:0.8.7-pg17-bookworm | b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd | Bundled PostgreSQL 17.12, external profile fixture and operations clients | [pgvector](https://github.com/pgvector/pgvector); PostgreSQL license |
 | caddy:2.11.9-alpine | 003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 | TLS ingress and static web | [Caddy](https://github.com/caddyserver/caddy); Apache-2.0 |
-| golang:1.26.11-alpine3.23 | 23f198931d4bd83b4f5a613bd75656257ae8bf832dcbc2db80e1050b5219ca2a | Build-only toolchain for Caddy 2.11.9 | [Go official image](https://github.com/docker-library/golang); Go BSD-3-Clause |
+| golang:1.26.11-alpine3.23 | 23f198931d4bd83b4f5a613bd75656257ae8bf832dcbc2db80e1050b5219ca2a | Build-only toolchain for Caddy 2.11.9 and gosu 1.20 | [Go official image](https://github.com/docker-library/golang); Go BSD-3-Clause |
 | quay.io/keycloak/keycloak:26.7.3 | ff4257d0d64efbe99ed1ddfaf07765cc3c36dc7518bf8324d41961327f441c54 | Controlled test identity provider only | [Keycloak](https://www.keycloak.org/server/containers); Apache-2.0 |
 
 Replace Node behind the documented Node 24 interface, Caddy behind standard HTTPS
