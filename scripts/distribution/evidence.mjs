@@ -512,6 +512,53 @@ export function validateRuntimeTooling(target, sbom, policy) {
       "Package manager payload or command remains in customer image: " + path,
     );
   }
+
+  if (target === "operations") {
+    const debPackages = new Set(
+      sbom.artifacts.filter((p) => p.type === "deb").map((p) => p.name),
+    );
+    assert(
+      debPackages.has("postgresql-client-17"),
+      "Operations PostgreSQL clients absent",
+    );
+    for (const name of [
+      "postgresql-17",
+      "postgresql-common",
+      "libllvm19",
+      "libxml2",
+      "libxslt1.1",
+      "libicu72",
+      "libz3-4",
+    ])
+      assert(
+        !debPackages.has(name),
+        "Unused operations server package remains: " + name,
+      );
+
+    const paths = new Set(sbom.files.map((file) => file.location.path));
+    for (const command of ["pg_dump", "pg_restore", "psql"])
+      assert(
+        paths.has("/usr/lib/postgresql/17/bin/" + command),
+        "Operations PostgreSQL client payload absent: " + command,
+      );
+    const serverFiles =
+      /^(?:postgres|pg_ctl|initdb|docker-entrypoint\.sh|vector\.so|vector\.control|vector--.+\.sql|vector\.index\.bc)$/u;
+    const serverLibraries =
+      /^lib(?:LLVM|icu|xml2|xslt|exslt|z3)[\w.-]*\.so(?:\..*)?$/u;
+    for (const path of paths) {
+      const filename = posix.basename(path);
+      assert(
+        !serverFiles.test(filename) &&
+          !serverLibraries.test(filename) &&
+          !path.startsWith(
+            "/usr/include/postgresql/17/server/extension/vector/",
+          ) &&
+          !path.startsWith("/usr/lib/postgresql/17/lib/bitcode/vector/") &&
+          !path.startsWith("/usr/share/doc/pgvector/"),
+        "Unused operations server payload remains: " + path,
+      );
+    }
+  }
 }
 
 export function reconcileApplicationPackages(packages, expected, locked) {

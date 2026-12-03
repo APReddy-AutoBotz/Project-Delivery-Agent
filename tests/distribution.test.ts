@@ -407,6 +407,51 @@ describe("runtime tooling and Node attribution", () => {
       ],
     };
   }
+  function operationsRuntime() {
+    const f = runtime(policy.nodeNoticePaths.operations);
+    f.artifacts.push({
+      name: "postgresql-client-17",
+      version: "17.12",
+      type: "deb",
+    });
+    for (const name of ["pg_dump", "pg_restore", "psql"])
+      f.files.push({
+        location: { path: "/usr/lib/postgresql/17/bin/" + name },
+        contents: "",
+      });
+    return f;
+  }
+  it("requires operations clients and rejects server packages and relocated server files", () => {
+    const clientOnly = operationsRuntime();
+    expect(() =>
+      validateRuntimeTooling("operations", clientOnly, policy),
+    ).not.toThrow();
+
+    const withoutRestore = operationsRuntime();
+    withoutRestore.files = withoutRestore.files.filter(
+      (file) => !file.location.path.endsWith("/pg_restore"),
+    );
+    expect(() =>
+      validateRuntimeTooling("operations", withoutRestore, policy),
+    ).toThrow(/client payload absent: pg_restore/u);
+
+    const withServer = operationsRuntime();
+    withServer.artifacts.push({ name: "libxml2", version: "2.9", type: "deb" });
+    expect(() =>
+      validateRuntimeTooling("operations", withServer, policy),
+    ).toThrow(/server package remains/u);
+
+    for (const path of [
+      "/opt/retained/libxml2.so.2.9.14",
+      "/opt/retained/vector.so",
+    ]) {
+      const withPayload = operationsRuntime();
+      withPayload.files.push({ location: { path }, contents: "" });
+      expect(() =>
+        validateRuntimeTooling("operations", withPayload, policy),
+      ).toThrow(/server payload remains/u);
+    }
+  });
   it("rejects removed or empty protected-target policy and missing version/digest pins", () => {
     for (const target of ["api", "worker", "operations"] as const) {
       const paths: Record<string, string> = { ...policy.nodeNoticePaths };
@@ -439,11 +484,7 @@ describe("runtime tooling and Node attribution", () => {
       validateRuntimeTooling("api", runtime(), policy),
     ).not.toThrow();
     expect(() =>
-      validateRuntimeTooling(
-        "operations",
-        runtime(policy.nodeNoticePaths.operations),
-        policy,
-      ),
+      validateRuntimeTooling("operations", operationsRuntime(), policy),
     ).not.toThrow();
     const wrong = runtime();
     wrong.files[0]!.contents = Buffer.from("Changed notice").toString("base64");
