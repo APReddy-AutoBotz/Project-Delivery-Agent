@@ -281,6 +281,25 @@ function captureArchiveReaders(db, evidence, issuanceEpoch) {
   return { api, updates };
 }
 
+export async function verifyCaptureArchiveRetention(connection, evidence) {
+  guardCaptureArchiveConnection(connection, "restored");
+  const db = createDatabase(connection);
+  try {
+    const { updates } = captureArchiveReaders(db, evidence, evidence.issuanceEpoch);
+    const correlationId = randomUUID(), retryCorrelationId = randomUUID(), jobId = "25";
+    const purged = await updates.purgeCaptureContent(correlationId, jobId);
+    const repeated = await updates.purgeCaptureContent(retryCorrelationId, jobId);
+    assert.equal(purged, 2);
+    assert.equal(repeated, 0);
+    const events = await db.auditEvent.findMany({ where: {
+      customerId: evidence.customerId, event: "project_update.content.retention_batch",
+    }, select: { actor: true, correlationId: true, detail: true } });
+    assert.deepEqual(events, [{ actor: "archive-service", correlationId,
+      detail: { purgedCount: purged, actorKind: "worker", jobId } }]);
+    return { subsequentApiPurge: purged, repeatApiPurge: repeated, retentionBatchCorrelated: true };
+  } finally { await db.$disconnect(); }
+}
+
 // Run the real invitation controller in the isolated verifier. The fixture
 // session assumes pdaa_api inside transactions while runtime CONNECT stays revoked.
 export async function verifyCaptureInvitationHttp(connection, evidence) {

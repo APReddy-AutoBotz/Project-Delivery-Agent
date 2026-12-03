@@ -29,11 +29,11 @@ export function createTasks(
   signTaskRequest?: TaskSigner,
   purgeHealthAssessments?: () => Promise<void>,
 ) {
-  async function dispatchUpdateRetention() {
+  async function dispatchUpdateRetention(_payload?: unknown, helpers?: WorkflowTaskHelpers) {
     if (!config?.INTERNAL_API_URL || !config.projectUpdateTaskKeys) return;
     if (!signTaskRequest) throw new Error("project_update_retention_unavailable");
     try {
-      const body = Buffer.from("{}");
+      const body = Buffer.from(JSON.stringify({ jobId: helpers?.job.id }), "utf8");
       const headers = signTaskRequest({ method: "POST", path: projectUpdatePurgePath, body,
         keyRing: config.projectUpdateTaskKeys });
       const response = await fetchImpl(new URL(projectUpdatePurgePath, config.INTERNAL_API_URL), {

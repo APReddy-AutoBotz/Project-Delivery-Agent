@@ -138,7 +138,7 @@ export function installConnectorRoutes(
       try { body = JSON.parse(rawBody.toString("utf8")) as unknown; }
       catch { fixedError(response, 400, "Invalid request"); return; }
       const command = projectUpdateTaskCommandSchema.safeParse(body);
-      if (!command.success || (pathname === "/internal/project-updates/purge" && command.data.jobId !== undefined)) {
+      if (!command.success) {
         fixedError(response, 400, "Invalid request");
         return;
       }
@@ -153,7 +153,7 @@ export function installConnectorRoutes(
         response.status(200).json({ processed: pathname === "/internal/project-updates/process"
           ? await projectUpdates.processEngagements(1, req.correlationId, command.data.jobId)
           : pathname === "/internal/project-updates/purge"
-            ? await projectUpdates.purgeCaptureContent()
+            ? await projectUpdates.purgeCaptureContent(req.correlationId, command.data.jobId)
             : await projectUpdates.scanScheduledProjects(1, req.correlationId, command.data.jobId) });
       } catch {
         fixedError(response, 503, "Service unavailable");

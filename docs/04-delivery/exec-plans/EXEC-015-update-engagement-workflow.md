@@ -157,6 +157,21 @@ Candidate implementation (review and validation pending):
 
 - 2026-10-01: ee106 passed 1,663 unit tests and all 14 new native engagement cases. Native verification then found six pre-existing broad disclosure checks whose private forecast value equalled today's real as-of/audit date. Choose a private synthetic forecast date ten years beyond the current UTC year in the two fixtures, and retain the exact same whole-payload nondisclosure assertions. Fixed historical effective/validity inputs remain unchanged. This is a fixture correction, not a privacy exception; fresh exact-SHA review and all hosted gates remain required.
 
+## Scheduled retention audit correlation
+
+For AC-AUD-001 and AC-PRV-002 in Issue #14, the scheduled capture purge
+carries the Graphile job ID in the existing signed command. The API supplies
+its request correlation ID. A nonempty purge writes a batch audit event for
+the configured installation and processed count in the same transaction.
+The existing row-level tombstones retain their audit links. A retry with
+no remaining eligible content records no second batch.
+
+The signed task check verifies job and request attribution and replay denial.
+The existing packaged archive rehearsal exercises both a nonempty and empty
+batch with the restricted API role. The batch event contains identifiers,
+actor attribution and the processed count. Deploy the updated API and worker
+together. For rollback, revert the worker, API and repository changes together.
+
 ## Stage 2c / Stage 3 capture-and-response batch
 
 Preparation begins after Stage 2b PR #108 merged at `67f0ca2e8420d29161e6d204a13e48be7080a7b7`, reviewed/tested tree `53257948155c7742792c7f27e513409aa1165fb2`. Candidate Foundation 36878685246 and Documentation 36878685590 passed: 1,663 unit, 149 integration and 39 browser tests; exact native 78-table recovery plus isolated packaged and bundled/external customer encrypted recovery. Post-merge Foundation 36881853283 (native verify 110435327847 and packaged production 110435328072) and Documentation 36881853470 completed SUCCESS. No acceptance count changes.

@@ -11,7 +11,7 @@ describe("engagement task", () => {
   it.each([
     ["project_update_engagement_dispatch", path, '{"jobId":"25"}'],
     ["project_update_scan_dispatch", "/internal/project-updates/scan", '{"jobId":"25"}'],
-    ["project_update_content_retention", "/internal/project-updates/purge", "{}"],
+    ["project_update_content_retention", "/internal/project-updates/purge", '{"jobId":"25"}'],
   ] as const)("%s sends the bounded signed command to %s", async (task, taskPath, command) => {
     const network = vi.fn(async () => new Response("{}", { status: 200 })) as unknown as typeof fetch;
     const signer = vi.fn(signConnectorTaskRequest);
@@ -19,8 +19,7 @@ describe("engagement task", () => {
       INTERNAL_API_URL: "https://customer-api.invalid", projectUpdateTaskKeys: keyRing,
     }, network, signer);
     const body = Buffer.from(command);
-    if (task === "project_update_content_retention") await tasks[task]();
-    else await tasks[task]({}, { job: { id: "25" } });
+    await tasks[task]({}, { job: { id: "25" } });
     expect(signer.mock.calls[0]![0]).toMatchObject({ method: "POST", path: taskPath, body, keyRing });
     expect(network).toHaveBeenCalledWith(new URL(taskPath, "https://customer-api.invalid"), expect.objectContaining({
       body, method: "POST", redirect: "error",
@@ -47,7 +46,8 @@ describe("signed engagement endpoint", () => {
   function fixture() {
     let handler: (request: unknown, response: unknown, next: () => void) => Promise<void>;
     const runtime = { acceptTaskNonce: vi.fn().mockResolvedValue(true), acceptWebhook: vi.fn() };
-    const updates = { processEngagements: vi.fn().mockResolvedValue(1), scanScheduledProjects: vi.fn() };
+    const updates = { processEngagements: vi.fn().mockResolvedValue(1), scanScheduledProjects: vi.fn(),
+      purgeCaptureContent: vi.fn().mockResolvedValue(2) };
     installConnectorRoutes({ use: (fn: typeof handler) => { handler = fn; } } as never,
       { projectUpdateTaskKeys: keyRing } as Config, runtime, {} as never, updates as never);
     return { runtime, updates, invoke: async (body = "{}", signaturePath = path, url = path) => {
@@ -57,7 +57,8 @@ describe("signed engagement endpoint", () => {
       const requestId = randomUUID();
       let status = 0;
       const json = vi.fn();
-      await handler!({ method: "POST", path, url, rawBody, headers, correlationId: requestId,
+      const pathname = new URL(url, "https://customer-api.invalid").pathname;
+      await handler!({ method: "POST", path: pathname, url, rawBody, headers, correlationId: requestId,
         get: (name: string) => headers[name as keyof typeof headers] }, {
         status: (code: number) => { status = code; return { json }; }, json,
       }, vi.fn());
@@ -74,6 +75,20 @@ describe("signed engagement endpoint", () => {
     f.runtime.acceptTaskNonce.mockResolvedValue(false);
     expect((await f.invoke()).status).toBe(409);
     expect(f.updates.processEngagements).toHaveBeenCalledTimes(1);
+  });
+  it("correlates retention with the signed worker job and server request", async () => {
+    const f = fixture();
+    const purge = "/internal/project-updates/purge";
+    const accepted = await f.invoke('{"jobId":"25"}', purge, purge);
+    expect(accepted.status).toBe(200);
+    expect(accepted.json).toHaveBeenCalledWith({ processed: 2 });
+    expect(f.updates.purgeCaptureContent).toHaveBeenCalledWith(accepted.requestId, "25");
+    const legacy = await f.invoke("{}", purge, purge);
+    expect(legacy.status).toBe(200);
+    expect(f.updates.purgeCaptureContent).toHaveBeenLastCalledWith(legacy.requestId, undefined);
+    f.runtime.acceptTaskNonce.mockResolvedValue(false);
+    expect((await f.invoke('{"jobId":"25"}', purge, purge)).status).toBe(409);
+    expect(f.updates.purgeCaptureContent).toHaveBeenCalledTimes(2);
   });
   it.each([
     ['{"limit":1000}', path, path, 400],
