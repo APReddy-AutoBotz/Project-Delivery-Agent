@@ -765,20 +765,20 @@ function App() {
     setLinkedScalarRequest(null);
     changeView("projects");
     clearProtectedData();
-    if (logoutToken) {
-      void fetch("/api/auth/sign-out", {
-        method: "POST",
-        headers: { Authorization: "Bearer " + logoutToken },
-        cache: "no-store",
-        redirect: "error",
-        keepalive: true,
-      }).then(discardResponse).catch(() => {
-        // Local and identity-provider sign-out continue when audit delivery fails.
-      });
-    }
+    const signOutAudit = logoutToken ? fetch("/api/auth/sign-out", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + logoutToken },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(2000),
+    }).then(discardResponse).catch(() => {
+      // Local and identity-provider sign-out continue when audit delivery fails.
+    }) : undefined;
     if (auth.data?.mode === "oidc" && oidc) {
       try {
         await oidc.removeUser();
+        // Give the request a bounded window to finish before leaving this origin.
+        await signOutAudit;
         await oidc.signoutRedirect({ id_token_hint: logoutHint });
       } catch {
         setError(

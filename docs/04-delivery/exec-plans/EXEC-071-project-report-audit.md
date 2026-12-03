@@ -68,12 +68,12 @@ and verifies that protected reads wait for it.
 ## Application sign-out audit
 
 FR-AUD-001, FR-AUD-003 and AC-AUD-001 cover the authenticated application
-sign-out request. The browser clears protected state immediately and sends a
-keepalive request using the access token it held at sign-out. The server uses
-the existing identity service and append-only ledger to record the verified
-human actor, tenant and request ID. The event records the application request.
-Provider sign-out still follows the configured OIDC redirect. When audit
-delivery fails, local and provider sign-out can proceed.
+sign-out request. The browser clears protected state immediately and sends the
+audit request using the access token it held at sign-out. The server uses the
+existing identity service and append-only ledger to record the verified human
+actor, tenant and request ID. The event records the application request. The
+OIDC redirect follows audit completion or the two-second request timeout.
+Local sign-out and provider sign-out also work when audit storage fails.
 
 Extend the existing HTTP/database case to verify the exact row in both identity
 modes and denial without a valid token. The existing browser sign-out case
