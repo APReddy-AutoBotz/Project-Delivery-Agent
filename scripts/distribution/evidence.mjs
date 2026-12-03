@@ -513,7 +513,16 @@ export function validateRuntimeTooling(target, sbom, policy) {
     );
   }
 
-  if (target === "operations") {
+  // Retained releases published before the client-only image lack this rule.
+  if (
+    target === "operations" &&
+    Object.hasOwn(policy, "operationsClientOnly")
+  ) {
+    assert.equal(
+      policy.operationsClientOnly,
+      true,
+      "Invalid client-only operations policy",
+    );
     const debPackages = new Set(
       sbom.artifacts.filter((p) => p.type === "deb").map((p) => p.name),
     );

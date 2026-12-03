@@ -390,6 +390,7 @@ describe("runtime tooling and Node attribution", () => {
   const policy = {
     nodeVersion: "24.19.0",
     nodeNoticeSha256: hash("Original Node notice"),
+    operationsClientOnly: true,
     nodeNoticePaths: {
       api: "/usr/local/LICENSE",
       worker: "/usr/local/LICENSE",
@@ -440,6 +441,14 @@ describe("runtime tooling and Node attribution", () => {
     expect(() =>
       validateRuntimeTooling("operations", withServer, policy),
     ).toThrow(/server package remains/u);
+    const { nodeVersion, nodeNoticeSha256, nodeNoticePaths } = policy;
+    expect(() =>
+      validateRuntimeTooling("operations", withServer, {
+        nodeVersion,
+        nodeNoticeSha256,
+        nodeNoticePaths,
+      }),
+    ).not.toThrow();
 
     for (const path of [
       "/opt/retained/libxml2.so.2.9.14",

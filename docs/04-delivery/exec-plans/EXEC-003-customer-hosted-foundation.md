@@ -886,7 +886,9 @@ connection and trust-store dependencies from the pinned base image.
 The verified main package inventory attributes about 241 MiB of installed
 files to the seven removed packages. Check both scanner scopes for the
 client executables and absence of the server packages and payloads.
-Use both existing packaged database profiles to validate provisioning,
+Record the client-only rule in newly collected policy evidence so previously
+signed releases can still replay with their original rules. Use both
+existing packaged database profiles to validate provisioning,
 backup and restore. Product, legal and security approvals remain required
 for distribution. Revert the operations preparation and checks together
 to recover the prior package set.
