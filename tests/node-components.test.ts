@@ -564,6 +564,28 @@ function withArchive(
       ]) {
         const native = structuredClone(f.sbom);
         native.descriptor.configuration.search.scope = scope;
+        if (target === "operations") {
+          native.artifacts.push({
+            id: "postgresql-client",
+            name: "postgresql-client-17",
+            version: "17.12",
+            type: "deb",
+            licenses: [],
+            locations: [
+              {
+                path: "/var/lib/dpkg/status",
+                layerID: f.binary.location.layerID,
+              },
+            ],
+          });
+          for (const command of ["pg_dump", "pg_restore", "psql"])
+            native.files.push(
+              f.file(
+                "/usr/lib/postgresql/17/bin/" + command,
+                Buffer.from(command),
+              ),
+            );
+        }
         const layerReview: Record<string, unknown> = {
           imageId: f.inspection.Id,
           scope,

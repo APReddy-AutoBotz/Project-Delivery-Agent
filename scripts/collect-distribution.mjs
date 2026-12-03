@@ -121,6 +121,11 @@ const runtimePolicyBytes = readFileSync(
   join(root, "scripts/distribution/runtime-policy.json"),
 );
 const runtimePolicy = JSON.parse(runtimePolicyBytes);
+assert.equal(
+  runtimePolicy.operationsClientOnly,
+  true,
+  "Client-only operations policy required",
+);
 writeFileSync(join(output, "runtime-policy.json"), runtimePolicyBytes);
 const goInventoryBytes = readFileSync(
   join(root, "scripts/distribution/caddy-modules.json"),

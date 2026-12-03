@@ -119,17 +119,21 @@ STOPSIGNAL SIGINT
 ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["postgres"]
 
-# The non-root operations entrypoint runs PostgreSQL clients without gosu.
+# Operations use the pinned database's client tools for remote backup and restore.
 FROM database-files AS operations-files
-RUN rm /usr/local/bin/gosu
+RUN --network=none DEBIAN_FRONTEND=noninteractive apt-get purge -y \
+    postgresql-17 postgresql-common libllvm19 libxml2 libxslt1.1 libicu72 libz3-4 && \
+    rm -f /usr/local/bin/gosu /usr/local/bin/docker-entrypoint.sh \
+          /usr/lib/postgresql/17/lib/vector.so /usr/lib/postgresql/17/lib/bitcode/vector.index.bc \
+          /usr/share/postgresql/17/extension/vector.control /usr/share/postgresql/17/extension/vector--*.sql && \
+    rm -rf /usr/include/postgresql/17/server/extension/vector \
+           /usr/lib/postgresql/17/lib/bitcode/vector /usr/share/doc/pgvector
 
-# Preserve the PostgreSQL client settings and copy only the patched filesystem.
+# Copy the client-only filesystem into the distributed layers.
 FROM scratch AS operations
 COPY --from=operations-files / /
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/17/bin
-ENV LANG=en_US.utf8 PG_MAJOR=17 PG_VERSION=17.12-1.pgdg12+1 PGDATA=/var/lib/postgresql/data
-EXPOSE 5432
-VOLUME ["/var/lib/postgresql/data"]
+ENV LANG=en_US.utf8 PG_MAJOR=17 PG_VERSION=17.12-1.pgdg12+1
 STOPSIGNAL SIGINT
 COPY --from=runtime /usr/local/bin/node /usr/local/bin/node
 COPY --from=runtime /usr/local/LICENSE /usr/local/share/doc/node/LICENSE
@@ -137,7 +141,7 @@ COPY --from=runtime /usr/local/share/doc/node/supplements/ /usr/local/share/doc/
 WORKDIR /app
 COPY --from=build --chown=1000:1000 /out/operations ./
 COPY --chown=1000:1000 packages/data/prisma/migrations ./migrations
-RUN node --version && pg_dump --version && pg_restore --version
+RUN node --version && pg_dump --version && pg_restore --version && psql --version
 USER 1000:1000
 ENV NODE_ENV=production
 ENTRYPOINT ["node", "dist/main.js"]

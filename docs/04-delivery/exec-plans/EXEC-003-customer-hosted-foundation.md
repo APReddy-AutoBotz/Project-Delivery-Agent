@@ -873,3 +873,22 @@ signature and evidence checks locally, then obtain exact-candidate review
 and hosted validation. The Product Owner, legal, and security reviews
 remain prerequisites to signing the customer release. Revert the verifier
 and instructions together if the release approval format is withdrawn.
+
+## Operations client-only image
+
+Issue #5 and NFR-SEC-010 / AC-MNT-004. The operations image uses PostgreSQL
+clients for remote backup and restore. Remove PostgreSQL server packages and
+the server-only LLVM, XML, XSLT, ICU and Z3 libraries from its preparation
+stage. Remove the separately installed pgvector server extension and
+startup script before copying the final filesystem. Keep the client,
+connection and trust-store dependencies from the pinned base image.
+
+The verified main package inventory attributes about 241 MiB of installed
+files to the seven removed packages. Check both scanner scopes for the
+client executables and absence of the server packages and payloads.
+Record the client-only rule in newly collected policy evidence so previously
+signed releases can still replay with their original rules. Use both
+existing packaged database profiles to validate provisioning,
+backup and restore. Product, legal and security approvals remain required
+for distribution. Revert the operations preparation and checks together
+to recover the prior package set.
