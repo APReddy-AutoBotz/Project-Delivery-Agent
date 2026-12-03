@@ -1,6 +1,6 @@
 # Implementation Status
 
-Updated: 2026-12-02
+Updated: 2026-12-03
 
 ## Accepted implementation completion
 
@@ -90,6 +90,30 @@ Customer release work centers on the foundation security and distribution review
 production notifications, approved provider routing, and live Jira execution.
 Use existing acceptance evidence and address demonstrated gaps in the related
 feature PR. [Foundation review](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/5) · [Release readiness](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/14)
+
+### Offline release approval verification
+
+For NFR-SEC-010, NFR-MNT-004 and AC-MNT-004, the distribution verifier checks
+a release authority's Ed25519 approval against an independently pinned key
+fingerprint and expected release ID. It authenticates the evidence and four
+review records, then checks all five image manifests and both scan scopes
+against production acceptance. Signed archive replay uses the authenticated
+collection time to check scanner freshness.
+
+[PR #324](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/324)
+merged as `d46203f3a93d44c00bde23fb9a4c1866fe4287e8`. Four focused distribution
+suites passed 256 tests. An offline fixture approval passed with the clock
+advanced by 17 days, and evidence-only verification rejected the stale
+scanner database. [Post-merge Foundation](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47154705175)
+and [Documentation](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47154705668)
+passed. The [distribution archive](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47154705175/artifacts/15751484553)
+matched its published SHA-256 and all 88 manifest file hashes.
+
+Product, legal and security review and the actual release authority's
+signature remain open under [Issue #5](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/5).
+The next increment is applicability review of the remaining vulnerability
+findings against the packaged images and completion of the license and layer
+decisions for that exact evidence. AC-MNT-004 and STORY-004/005 stay open.
 
 ### Validation that supports this sequence
 
