@@ -135,6 +135,27 @@ matched its published SHA-256 and all 88 manifest file hashes. Review the
 remaining findings, licenses and distributed layers against this evidence
 before signing the release. AC-MNT-004 and STORY-004/005 remain open.
 
+### Jira credential rotation audit
+
+For FR-AUD-001, FR-AUD-003, TR-API-003 and AC-AUD-001,
+[PR #326](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/326)
+links Jira OAuth rotation starts, completions and reauthorization events to
+the sync job. Signed worker runs record the API request ID. Direct service
+runs record the durable job ID. The linked job outcome identifies the actor
+type and claim generation.
+
+Thirteen focused tests passed locally. The [main native Jira case](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47182140486/job/144524083653)
+passed successful rotation, a throttled retry and revoked credentials.
+[Foundation](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47182140486)
+and [Documentation](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47182140269)
+passed on [the merge](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/commit/12da42521e5cf9f50eaa6816caf4a52f3a0a2295).
+The [distribution archive](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47182140486/artifacts/15765696965)
+matched its published digest and all 88 evidence file hashes.
+
+[Issue #14](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/14)
+tracks the rest of AC-AUD-001 and STORY-034. Complete the product, legal and
+security decisions against the verified distribution evidence before signing.
+
 ### Validation that supports this sequence
 
 - Run the relevant existing checks during development. Map each changed
