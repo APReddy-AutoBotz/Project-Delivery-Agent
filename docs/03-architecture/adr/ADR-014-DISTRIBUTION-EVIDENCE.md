@@ -513,3 +513,11 @@ to drop privileges through the same executable path. Bind both native scan
 scopes to the exact rebuilt bytes and original component notices. Keep the
 historical applicability rules scoped to the old binary and require the same
 database startup, upgrade, restore and release evidence gates after the rebuild.
+
+## Caddy compiled dependency patches
+
+Build the pinned Caddy release with a Go module graph that records the available
+fixes for GO-2026-6865 and GO-2026-6860. Keep the lockfiles with the build and
+compile offline after fetching the exact modules. Match the compiled modules,
+their original notices and the binary identity in both scan scopes. Both
+customer deployment profiles continue to exercise TLS and OIDC through Caddy.

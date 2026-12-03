@@ -21,11 +21,16 @@ owns pin review, upgrade validation and vulnerability disposition.
 ## Packaging decision
 
 The web runtime builds the published Caddy 2.11.9 module with Go 1.26.11,
-`GOTOOLCHAIN=local`, `CGO_ENABLED=0` and the published Caddy module selection.
+`GOTOOLCHAIN=local`, `CGO_ENABLED=0` and the locked graph in
+`deploy/caddy-build`. The graph selects compress 1.20.2 for GO-2026-6865
+and x/net 0.62.0 for GO-2026-6860. Go verifies the recorded module sums
+before compiling the gateway offline.
 The Alpine 3.24 filesystem takes the rebuilt binary and checksum-pinned Alpine
 zlib and OpenSSL security updates before copying into a fresh `scratch` graph.
 Compose preserves the Caddy command, runtime paths, non-root user and ports.
 [Caddy release](https://github.com/caddyserver/caddy/releases/tag/v2.11.9) ·
+[GO-2026-6865](https://pkg.go.dev/vuln/GO-2026-6865) ·
+[GO-2026-6860](https://pkg.go.dev/vuln/GO-2026-6860) ·
 [Go releases](https://go.dev/doc/devel/release) · [Alpine security database](https://secdb.alpinelinux.org/v3.24/)
 
 Set Caddy's upstream-supported `CustomVersion` linker value to `v2.11.9` because

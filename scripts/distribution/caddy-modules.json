@@ -3,7 +3,7 @@
   "reviewRequired": true,
   "binary": {
     "path": "/usr/bin/caddy",
-    "sha256": "00f78eb97113b27aa920e5cafbfe00ebd33d99b101fcf471d53c3447b6a702cc",
+    "sha256": "0cb4d1ca15c14e1c595fcbb7ce5c04ad2cce8c08188af6270bb1fafc029552d1",
     "goVersion": "go1.26.11",
     "mainModule": "github.com/caddyserver/caddy/v2",
     "buildSettings": {
@@ -668,8 +668,8 @@
     },
     {
       "path": "github.com/klauspost/compress",
-      "version": "v1.20.1",
-      "sum": "h1:T7kKElXUMXrUJ2E9QhQhxFtcK5rPyLdsGZvdbLMPdiQ=",
+      "version": "v1.20.2",
+      "sum": "h1:v5tiZvm1KGLyg5d5oXdXe3lsSPrbEUiKoXGia//I7Qo=",
       "notices": [
         {
           "path": "LICENSE",
@@ -1792,8 +1792,8 @@
     },
     {
       "path": "golang.org/x/crypto",
-      "version": "v0.57.0",
-      "sum": "h1:3ZVCjf8Ggz7zneR/EHRVx68Ctf+2pmIMP2UFhh9cC6M=",
+      "version": "v0.58.0",
+      "sum": "h1:COkYLr4k7nDI4r6QtMML2AfzeIswWHAJthLS6K/M/54=",
       "notices": [
         {
           "path": "LICENSE",
@@ -1838,8 +1838,8 @@
     },
     {
       "path": "golang.org/x/net",
-      "version": "v0.60.0",
-      "sum": "h1:79p50tfZlm0J9YfoDsSi639qSXNGVwEzOPLCxM2FsYU=",
+      "version": "v0.62.0",
+      "sum": "h1:18ELalfM5+XNRwzM2nYqXsZQ9ByS1uhj2O/U7+5jqRY=",
       "notices": [
         {
           "path": "LICENSE",
@@ -1867,8 +1867,8 @@
     },
     {
       "path": "golang.org/x/sync",
-      "version": "v0.23.0",
-      "sum": "h1:KameEIfc1IkluZyXWLn39Wd4tURc6GbCiISGiZm2bQk=",
+      "version": "v0.24.0",
+      "sum": "h1:iqiDrGoDgyuvAKrhLQthUEzU/R378N78gXbBjxed7oA=",
       "notices": [
         {
           "path": "LICENSE",
@@ -1884,8 +1884,8 @@
     },
     {
       "path": "golang.org/x/sys",
-      "version": "v0.48.0",
-      "sum": "h1:bbX/i/6MgT9BVLM9RT1thmxL04yeTAhbEz4SyadbXoo=",
+      "version": "v0.49.0",
+      "sum": "h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=",
       "notices": [
         {
           "path": "LICENSE",
@@ -1901,8 +1901,8 @@
     },
     {
       "path": "golang.org/x/term",
-      "version": "v0.46.0",
-      "sum": "h1:3+OXuTbaKDgwk8jTi3aSLHRlmWqHEUDUtxnbFigO4YE=",
+      "version": "v0.47.0",
+      "sum": "h1:cpyOwQkr2Nzxe2p6KnrTG7Ei2wtzjsuSjhpXXepZ/BM=",
       "notices": [
         {
           "path": "LICENSE",
@@ -1918,8 +1918,8 @@
     },
     {
       "path": "golang.org/x/text",
-      "version": "v0.42.0",
-      "sum": "h1:JbOZXgfeCPU9gacVtYliJqOhD+zhrEqK4LfdpmlUZqI=",
+      "version": "v0.43.0",
+      "sum": "h1:1QivrlhwAsnMOcqgOdl9my7s9OyZl8O5/UGUTJVXoWc=",
       "notices": [
         {
           "path": "LICENSE",

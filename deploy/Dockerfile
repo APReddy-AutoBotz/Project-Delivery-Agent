@@ -141,8 +141,14 @@ ENTRYPOINT ["node", "dist/main.js"]
 # NFR-SEC-003/010: retain the Caddy release and modules with a pinned Go toolchain.
 FROM go-toolchain AS web-build
 ENV GOTOOLCHAIN=local CGO_ENABLED=0 GOBIN=/out
+ENV GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
+WORKDIR /caddy-build
+COPY deploy/caddy-build/go.mod deploy/caddy-build/go.sum ./
+RUN go mod download
 RUN go test crypto/tls -run '^(TestKeyUpdateSpamPostHandshakeTLS13|TestMultipleKeyUpdate)$' -count=1 -timeout=60s
-RUN go install -trimpath -tags nobadger,nomysql,nopgx -ldflags '-X github.com/caddyserver/caddy/v2.CustomVersion=v2.11.9' github.com/caddyserver/caddy/v2/cmd/caddy@v2.11.9
+RUN --network=none go build -mod=readonly -trimpath -tags nobadger,nomysql,nopgx \
+    -ldflags '-X github.com/caddyserver/caddy/v2.CustomVersion=v2.11.9' \
+    -o /out/caddy github.com/caddyserver/caddy/v2/cmd/caddy
 COPY scripts/go-notices /notice-collector
 COPY scripts/distribution/caddy-modules.json /notice-collector/caddy-modules.json
 # AC-MNT-004: exact compiled sources and original notices, with no network access.
