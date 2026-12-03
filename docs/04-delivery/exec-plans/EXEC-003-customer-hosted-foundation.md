@@ -860,3 +860,16 @@ packaged profile and encrypted recovery checks. Both native scan scopes must
 show that the targeted OS package and its advisory observations are absent.
 Revert the removal before rebuilding and rerunning packaged checks to restore
 the earlier database and operations package set.
+
+## Offline release approval verification
+
+Issue #5 and AC-MNT-004. Use the existing distribution check to verify a
+detached Ed25519 approval against the release authority's independently
+pinned public-key fingerprint and the intended release ID. Bind the exact
+evidence report, all four human review records, and the five single-platform
+image manifests already recorded in both scanner scopes. Keep the signing
+key and approval authority outside the repository. Run the focused
+signature and evidence checks locally, then obtain exact-candidate review
+and hosted validation. The Product Owner, legal, and security reviews
+remain prerequisites to signing the customer release. Revert the verifier
+and instructions together if the release approval format is withdrawn.
