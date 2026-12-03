@@ -2,7 +2,13 @@
 import assert from "node:assert/strict";
 import { createPublicKey, verify } from "node:crypto";
 import { join } from "node:path";
-import { customerTargets, hash, requireCompleteTargets } from "./evidence.mjs";
+import {
+  customerTargets,
+  hash,
+  requireCompleteTargets,
+  validateImageReports,
+  validateProductionAcceptance,
+} from "./evidence.mjs";
 import { parseNodeResourceJson } from "./node-resources.mjs";
 import { readBoundedNodeFile } from "./node-supplemental.mjs";
 
@@ -31,25 +37,27 @@ function requireKeys(object, keys, message) {
   assert.deepEqual(Object.keys(object).sort(), [...keys].sort(), message);
 }
 
-function verifyImage(evidenceDirectory, target, suffix, signedDigest, report) {
+function readEvidenceJson(directory, name, report) {
+  const bytes = readBoundedNodeFile(join(directory, name), 64 * 1024 * 1024);
+  assert.equal(
+    hash(bytes),
+    report.files?.[name],
+    "Signed evidence file differs for " + name,
+  );
+  return JSON.parse(bytes.toString("utf8"));
+}
+
+function verifyImage(read, target, suffix, signedDigest, report, now) {
   assert(
     imageDigest.test(signedDigest),
     "Invalid signed image manifest digest",
   );
   const name = target + suffix + ".syft.json";
-  const sbomBytes = readBoundedNodeFile(
-    join(evidenceDirectory, name),
-    64 * 1024 * 1024,
-  );
-  assert.equal(
-    hash(sbomBytes),
-    report.files?.[name],
-    "Signed image evidence file differs for " + name,
-  );
-  const sbom = JSON.parse(sbomBytes.toString("utf8"));
+  const sbom = read(name);
+  const scope = suffix ? "all-layers" : "squashed";
   assert.equal(
     sbom.descriptor?.configuration?.search?.scope,
-    suffix ? "all-layers" : "squashed",
+    scope,
     "Signed image evidence scope differs for " + name,
   );
   const source = sbom.source?.metadata;
@@ -86,6 +94,26 @@ function verifyImage(evidenceDirectory, target, suffix, signedDigest, report) {
     report.images[target].imageConfigId,
     "Image configuration differs from acceptance for " + target,
   );
+
+  // Disposition replay covers both scans for the other four customer images.
+  if (target === "web") {
+    const validated = validateImageReports({
+      inspection: read("web.image.json"),
+      sbom,
+      scan: read(target + suffix + ".grype.json"),
+      spdx: read(target + suffix + ".spdx.json"),
+      pins: report.tools,
+      scope,
+      now,
+    });
+    const recorded = suffix ? report.images.web.allLayers : report.images.web;
+    for (const key of ["imageConfigId", "findings", "severityCounts"])
+      assert.deepEqual(
+        validated[key],
+        recorded[key],
+        "Original web image/findings summary differs for " + name,
+      );
+  }
 }
 
 export function verifyReleaseApproval({
@@ -169,7 +197,45 @@ export function verifyReleaseApproval({
     false,
     "Distribution evidence cannot approve itself",
   );
+  const startedAt = Date.parse(report.startedAt);
+  const collectedAt = Date.parse(report.completedAt);
+  assert(
+    Number.isFinite(startedAt) &&
+      Number.isFinite(collectedAt) &&
+      new Date(startedAt).toISOString() === report.startedAt &&
+      new Date(collectedAt).toISOString() === report.completedAt &&
+      startedAt <= collectedAt &&
+      collectedAt <= Date.now() + 300000,
+    "Invalid signed evidence collection time",
+  );
   requireCompleteTargets(report.images);
+  const read = (name) => readEvidenceJson(evidenceDirectory, name, report);
+  const acceptance = read("production-acceptance.json");
+  const revision = /^[a-f0-9]{40}$/u;
+  assert(
+    revision.test(report.sourceRevision) && revision.test(report.sourceTree),
+    "Invalid signed source revision or tree",
+  );
+  validateProductionAcceptance(acceptance, report);
+  assert(
+    /^pdaa-acceptance-\d+-[a-f0-9]{8}$/u.test(acceptance.runId) &&
+      acceptance.runId === report.acceptanceRunId,
+    "Production acceptance run differs",
+  );
+  assert.equal(
+    acceptance.databaseImage,
+    acceptance.images.database,
+    "Production acceptance database differs",
+  );
+  for (const target of customerTargets) {
+    const acceptedId = acceptance.images?.[target];
+    assert(
+      imageDigest.test(acceptedId) &&
+        report.images[target].imageId === acceptedId,
+      "Production acceptance image differs for " + target,
+    );
+  }
+
   requireKeys(
     approval.reviews,
     reviewNames,
@@ -196,15 +262,16 @@ export function verifyReleaseApproval({
     "Signed release image set differs",
   );
   for (const target of customerTargets) {
-    verifyImage(evidenceDirectory, target, "", approval.images[target], report);
-    verifyImage(
-      evidenceDirectory,
-      target,
-      ".layers",
-      approval.images[target],
-      report,
-    );
+    for (const suffix of ["", ".layers"])
+      verifyImage(
+        read,
+        target,
+        suffix,
+        approval.images[target],
+        report,
+        collectedAt,
+      );
   }
 
-  return approval.images;
+  return { release, images: approval.images, collectedAt };
 }

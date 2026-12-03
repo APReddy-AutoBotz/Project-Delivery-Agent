@@ -288,7 +288,7 @@ export function deriveGosuDispositions({
   return result;
 }
 
-export function buildGosuDispositionReport(directory, report) {
+export function buildGosuDispositionReport(directory, report, now) {
   const pins = parse(trusted("./tools.json"));
   assert.deepEqual(
     report.tools,
@@ -331,6 +331,7 @@ export function buildGosuDispositionReport(directory, report) {
         spdx: read(`${stem}.spdx.json`),
         pins,
         scope,
+        now,
       });
       const recorded = suffix
         ? report.images[target].allLayers

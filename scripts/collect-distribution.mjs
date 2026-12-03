@@ -17,6 +17,7 @@ import {
   customerTargets,
   hash,
   validateImageReports,
+  validateProductionAcceptance,
   requireCompleteTargets,
   validateRuntimeTooling,
 } from "./distribution/evidence.mjs";
@@ -94,46 +95,11 @@ const acceptanceBytes = readFileSync(
   join(root, "artifacts/production-acceptance.json"),
 );
 const acceptance = JSON.parse(acceptanceBytes);
-assert.equal(
-  acceptance.status,
-  "passed",
-  "Production acceptance is not successful",
-);
-assert.equal(
-  acceptance.workingTreeDirty,
-  false,
-  "Production acceptance source was dirty",
-);
 assert.equal(git("status", "--porcelain"), "", "Distribution source is dirty");
-assert.equal(
-  acceptance.sourceRevision,
-  git("rev-parse", "HEAD"),
-  "Stale acceptance source",
-);
-assert.equal(
-  acceptance.sourceTree,
-  git("rev-parse", "HEAD^{tree}"),
-  "Stale acceptance tree",
-);
-assert.equal(
-  acceptance.customerProfiles?.length,
-  2,
-  "Customer acceptance incomplete",
-);
-assert.deepEqual(acceptance.customerProfiles.map((p) => p.profile).sort(), [
-  "bundled",
-  "external",
-]);
-for (const profile of acceptance.customerProfiles) {
-  assert.equal(profile.status, "passed");
-  assert.equal(
-    profile.databaseImage,
-    acceptance.databaseImage,
-    "Customer DB acceptance identity differs",
-  );
-  for (const target of customerTargets.filter((t) => t !== "database"))
-    assert.equal(profile.images[target], acceptance.images[target]);
-}
+validateProductionAcceptance(acceptance, {
+  sourceRevision: git("rev-parse", "HEAD"),
+  sourceTree: git("rev-parse", "HEAD^{tree}"),
+});
 const lockBytes = readFileSync(join(root, "pnpm-lock.yaml"));
 const lock = load(lockBytes.toString("utf8"));
 assert.equal(

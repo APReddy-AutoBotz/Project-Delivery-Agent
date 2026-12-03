@@ -26,21 +26,10 @@ try {
   if (!/^pdaa-distribution-\d+-[a-f0-9]{8}$/u.test(report.runId))
     throw new Error("Invalid distribution evidence run ID");
   const evidenceDirectory = join("artifacts", report.runId);
-  verifyEvidenceFiles(evidenceDirectory, report);
-  verifyGoNoticeReports(evidenceDirectory, report);
-  verifyNpmNoticeReports(evidenceDirectory, report);
-  verifyNodeComponentReports(evidenceDirectory, report);
-  verifyNodeSupplementReports(evidenceDirectory, report);
-  verifyNodeResourceReports(evidenceDirectory, report);
-  verifyNodeSourceReports(evidenceDirectory, report);
-  verifyDispositionReport(evidenceDirectory, report);
-  if (evidenceOnly) {
-    console.log(
-      "Evidence files verified; distribution remains blocked pending review and trusted signing.",
-    );
-  } else if (signedRelease) {
+  let approval;
+  if (signedRelease) {
     const [directory, publicKeyPath, trustedFingerprint, release] = parameters;
-    const images = verifyReleaseApproval({
+    approval = verifyReleaseApproval({
       evidenceBytes,
       evidenceDirectory,
       directory,
@@ -48,11 +37,25 @@ try {
       trustedFingerprint,
       release,
     });
+  }
+  verifyEvidenceFiles(evidenceDirectory, report);
+  verifyGoNoticeReports(evidenceDirectory, report);
+  verifyNpmNoticeReports(evidenceDirectory, report);
+  verifyNodeComponentReports(evidenceDirectory, report);
+  verifyNodeSupplementReports(evidenceDirectory, report);
+  verifyNodeResourceReports(evidenceDirectory, report);
+  verifyNodeSourceReports(evidenceDirectory, report);
+  verifyDispositionReport(evidenceDirectory, report, approval?.collectedAt);
+  if (evidenceOnly) {
+    console.log(
+      "Evidence files verified; distribution remains blocked pending review and trusted signing.",
+    );
+  } else if (approval) {
     console.log(
       JSON.stringify({
-        release,
+        release: approval.release,
         sourceRevision: report.sourceRevision,
-        images,
+        images: approval.images,
       }),
     );
   } else {

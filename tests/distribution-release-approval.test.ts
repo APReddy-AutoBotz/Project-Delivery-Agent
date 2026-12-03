@@ -1,6 +1,7 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 import {
   mkdtempSync,
+  readFileSync,
   readdirSync,
   rmdirSync,
   unlinkSync,
@@ -9,7 +10,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { customerTargets, hash } from "../scripts/distribution/evidence.mjs";
+import {
+  customerTargets,
+  hash,
+  validateImageReports,
+} from "../scripts/distribution/evidence.mjs";
 import { verifyReleaseApproval } from "../scripts/distribution/release-approval.mjs";
 
 let directory: string | undefined;
@@ -26,20 +31,58 @@ function fixture() {
     publicKey.export({ format: "der", type: "spki" }),
   );
   const release = "0.1.0-fixture";
+  const webLayers = ["sha256:" + hash("web layer")];
+  const webConfig = JSON.stringify({
+    os: "linux",
+    architecture: "amd64",
+    rootfs: { diff_ids: webLayers },
+  });
   const report = {
     status: "complete",
+    sourceRevision: "a".repeat(40),
+    sourceTree: "b".repeat(40),
+    acceptanceRunId: "pdaa-acceptance-1767261900000-0123abcd",
+    tools: { syft: { version: "1.51.1" }, grype: { version: "0.118.0" } },
+    startedAt: "2026-01-01T10:00:00.000Z",
+    completedAt: "2026-01-01T10:05:00.000Z",
     distributionAccepted: false,
     images: Object.fromEntries(
       customerTargets.map((target) => [
         target,
         {
           imageId: "sha256:" + hash("image-" + target),
-          imageConfigId: "sha256:" + hash("config-" + target),
+          imageConfigId:
+            "sha256:" + hash(target === "web" ? webConfig : "config-" + target),
         },
       ]),
     ),
     files: {} as Record<string, string>,
   };
+  const writeEvidence = (name: string, value: unknown) => {
+    const contents = JSON.stringify(value);
+    write(name, contents);
+    report.files[name] = hash(contents);
+  };
+  const acceptanceImages = Object.fromEntries(
+    customerTargets.map((target) => [target, report.images[target]!.imageId]),
+  );
+  const acceptance = {
+    status: "passed",
+    workingTreeDirty: false,
+    runId: report.acceptanceRunId,
+    sourceRevision: report.sourceRevision,
+    sourceTree: report.sourceTree,
+    images: acceptanceImages,
+    databaseImage: acceptanceImages.database,
+    customerProfiles: ["bundled", "external"].map((profile) => ({
+      profile,
+      status: "passed",
+      databaseImage: acceptanceImages.database,
+      images: acceptanceImages,
+    })),
+  };
+  writeEvidence("production-acceptance.json", acceptance);
+
   const saveScan = (
     target: string,
     suffix: string,
@@ -63,31 +106,122 @@ function fixture() {
       ],
     });
     const manifestDigest = "sha256:" + hash(manifest);
-    const sbom = JSON.stringify({
+    const scope = suffix ? "all-layers" : "squashed";
+    const imageId = report.images[target]!.imageId;
+    const sbom = {
       descriptor: {
-        configuration: {
-          search: { scope: suffix ? "all-layers" : "squashed" },
-        },
+        name: "syft",
+        version: report.tools.syft.version,
+        configuration: { search: { scope } },
       },
       source: {
+        type: "image",
         metadata: {
-          userInput: report.images[target]!.imageId,
+          userInput: imageId,
+          imageID: config,
+          config: Buffer.from(webConfig).toString("base64"),
           manifestDigest,
           manifest: Buffer.from(manifest).toString("base64"),
         },
       },
-    });
-    const name = target + suffix + ".syft.json";
-    write(name, sbom);
-    report.files[name] = hash(sbom);
-    return manifestDigest;
+      artifacts: [
+        {
+          id: "fixture-os",
+          name: "fixture-os",
+          version: "1",
+          type: "apk",
+          licenses: [{ value: "MIT" }],
+          locations: [{ layerID: webLayers[0] }],
+        },
+      ],
+      files: [
+        {
+          id: "notice",
+          location: {
+            path: "/usr/share/licenses/LICENSE",
+            layerID: webLayers[0],
+          },
+          contents: Buffer.from("Fixture notice").toString("base64"),
+        },
+      ],
+    };
+    writeEvidence(target + suffix + ".syft.json", sbom);
+    return { manifestDigest, sbom };
   };
   const images = Object.fromEntries(
     customerTargets.map((target) => {
       const config = report.images[target]!.imageConfigId;
-      const manifest = saveScan(target, "", config);
-      saveScan(target, ".layers", config);
-      return [target, manifest];
+      const { manifestDigest, sbom } = saveScan(target, "", config);
+      const { sbom: layers } = saveScan(target, ".layers", config);
+      if (target === "web") {
+        const inspection = {
+          Id: report.images.web!.imageId,
+          Os: "linux",
+          Architecture: "amd64",
+          RootFS: { Layers: webLayers },
+        };
+        const spdx = {
+          spdxVersion: "SPDX-2.3",
+          packages: [{ name: "fixture-os", versionInfo: "1" }],
+        };
+        writeEvidence("web.image.json", inspection);
+        for (const [suffix, inventory] of [
+          ["", sbom],
+          [".layers", layers],
+        ] as const) {
+          const scope = inventory.descriptor.configuration.search.scope;
+          const scan = {
+            descriptor: {
+              name: "grype",
+              version: report.tools.grype.version,
+              db: {
+                status: {
+                  valid: true,
+                  built: "2026-01-01T06:00:00.000Z",
+                  from:
+                    "https://grype.anchore.io/databases/fixture?checksum=sha256%3A" +
+                    hash("db"),
+                },
+              },
+              configuration: {
+                search: { scope },
+                "only-fixed": false,
+                "only-notfixed": false,
+                exclude: [],
+                "vex-documents": [],
+                "vex-add": [],
+                ignore: [],
+                "match-upstream-kernel-headers": true,
+                db: {
+                  "validate-age": true,
+                  "validate-by-hash-on-start": true,
+                  "require-update-check": true,
+                },
+              },
+            },
+            source: {
+              type: "image",
+              target: { imageID: config, manifestDigest },
+            },
+            matches: [],
+          };
+          writeEvidence("web" + suffix + ".grype.json", scan);
+          writeEvidence("web" + suffix + ".spdx.json", spdx);
+          const validated = validateImageReports({
+            inspection,
+            sbom: inventory,
+            scan,
+            spdx,
+            pins: report.tools,
+            scope,
+            now: Date.parse(report.completedAt),
+          });
+          if (suffix)
+            Object.assign(report.images.web!, { allLayers: validated });
+          else Object.assign(report.images.web!, validated);
+        }
+      }
+      return [target, manifestDigest];
     }),
   );
   const evidence = () => Buffer.from(JSON.stringify(report));
@@ -118,7 +252,9 @@ function fixture() {
   saveApproval();
   return {
     approval,
+    acceptance,
     write,
+    writeEvidence,
     saveApproval,
     saveScan,
     evidence,
@@ -144,7 +280,56 @@ afterEach(() => {
 describe("offline release approval (AC-MNT-004)", () => {
   it("verifies the trusted approval and returns all five scanned manifest digests", () => {
     const f = fixture();
-    expect(verifyReleaseApproval(f.input)).toEqual(f.approval.images);
+    expect(verifyReleaseApproval(f.input)).toEqual({
+      release: f.input.release,
+      images: f.approval.images,
+      collectedAt: Date.parse(f.report.completedAt),
+    });
+  });
+
+  it("rejects a substituted production acceptance image despite intact signatures", () => {
+    const f = fixture();
+    f.acceptance.images.worker = f.acceptance.images.api!;
+    f.writeEvidence("production-acceptance.json", f.acceptance);
+    const evidenceBytes = f.evidence();
+    f.saveApproval({ ...f.approval, evidenceSha256: hash(evidenceBytes) });
+    expect(() => verifyReleaseApproval({ ...f.input, evidenceBytes })).toThrow(
+      /Production acceptance image differs for worker/u,
+    );
+  });
+
+  it.each(["stale-at-collection database", "mixed image manifest"])(
+    "rejects a signed web scan with a %s",
+    (failure) => {
+      const f = fixture();
+      const name = "web.layers.grype.json";
+      const scan = JSON.parse(
+        readFileSync(join(f.input.evidenceDirectory, name), "utf8"),
+      );
+      if (failure === "stale-at-collection database")
+        scan.descriptor.db.status.built = "2025-12-01T06:00:00.000Z";
+      else scan.source.target.manifestDigest = "sha256:" + hash("other image");
+      f.writeEvidence(name, scan);
+      const evidenceBytes = f.evidence();
+      f.saveApproval({ ...f.approval, evidenceSha256: hash(evidenceBytes) });
+      expect(() =>
+        verifyReleaseApproval({ ...f.input, evidenceBytes }),
+      ).toThrow(
+        failure === "stale-at-collection database"
+          ? /stale/u
+          : /Scan manifest differs/u,
+      );
+    },
+  );
+
+  it("rejects impossible collection times even when signed", () => {
+    const f = fixture();
+    f.report.completedAt = "2026-01-01T09:59:00.000Z";
+    const evidenceBytes = f.evidence();
+    f.saveApproval({ ...f.approval, evidenceSha256: hash(evidenceBytes) });
+    expect(() => verifyReleaseApproval({ ...f.input, evidenceBytes })).toThrow(
+      /collection time/u,
+    );
   });
 
   it("redacts an accidental private key from the error", () => {
@@ -199,14 +384,14 @@ describe("offline release approval (AC-MNT-004)", () => {
   it("requires the signed image manifest in both scan scopes even when the configuration matches", () => {
     const f = fixture();
     const config = f.report.images.worker!.imageConfigId;
-    const changedDigest = f.saveScan(
+    const { manifestDigest: changedDigest } = f.saveScan(
       "worker",
       ".layers",
       config,
       "different layer",
     );
     expect(() => verifyReleaseApproval(f.input)).toThrow(
-      /image evidence file differs for worker.layers/u,
+      /evidence file differs for worker.layers/u,
     );
     const evidenceBytes = f.evidence();
     f.saveApproval({ ...f.approval, evidenceSha256: hash(evidenceBytes) });
@@ -226,7 +411,7 @@ describe("offline release approval (AC-MNT-004)", () => {
   it("rejects a signed manifest whose configuration differs from the accepted image", () => {
     const f = fixture();
     const config = "sha256:" + hash("different-worker");
-    const signedDigest = f.saveScan("worker", "", config);
+    const { manifestDigest: signedDigest } = f.saveScan("worker", "", config);
     f.saveScan("worker", ".layers", config);
     const evidenceBytes = f.evidence();
     f.saveApproval({

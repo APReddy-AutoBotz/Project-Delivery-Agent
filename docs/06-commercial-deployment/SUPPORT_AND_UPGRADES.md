@@ -86,10 +86,12 @@ pnpm distribution:check --release-approval /path/to/approval /path/to/authority.
 ```
 
 Use the returned image digests in the customer's Compose image references.
-The verifier checks the original evidence first. It then checks the
-signature, release ID, review files, and the exact single-platform image
-manifest from both scan scopes. The command works offline. A missing file,
-mismatch, or signature from a different key fails verification.
+The verifier authenticates the approval, release ID and evidence bytes,
+then checks the review files, exact single-platform manifest from both
+scan scopes and original evidence. It evaluates scanner database freshness
+at the signed evidence collection time, so the archived release can still
+be verified later. The command works offline. A missing file, mismatch,
+or signature from a different key fails verification.
 
 ## Connector compatibility
 
