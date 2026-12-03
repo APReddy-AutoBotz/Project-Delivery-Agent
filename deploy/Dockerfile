@@ -89,16 +89,26 @@ COPY --from=build --chown=node:node /out/worker ./
 HEALTHCHECK --interval=10s --timeout=5s CMD ["node", "-e", "process.kill(1,0)"]
 CMD ["node", "dist/main.js"]
 
+# Build the published gosu 1.20 source with the reviewed Go toolchain.
+FROM golang:1.26.11-alpine3.23@sha256:23f198931d4bd83b4f5a613bd75656257ae8bf832dcbc2db80e1050b5219ca2a AS go-toolchain
+FROM go-toolchain AS database-gosu
+ENV GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=v1 GOBIN=/out
+ENV GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
+RUN go install -trimpath -ldflags '-d -w' github.com/tianon/gosu@v0.0.0-20261025094355-29b939aa5bd4
+
 # Apply the same reviewed Bookworm packages to the server and operations clients.
 FROM pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd AS database-files
 RUN --network=none --mount=type=bind,from=bookworm-security-packages,source=/packages,target=/security-packages \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --no-remove /security-packages/*.deb
 
+FROM database-files AS database-runtime-files
+COPY --from=database-gosu /out/gosu /usr/local/bin/gosu
+
 # Keep the vendor runtime settings and omit replaced package bytes from the layers.
 FROM scratch AS database
-COPY --from=database-files / /
+COPY --from=database-runtime-files / /
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/17/bin
-ENV GOSU_VERSION=1.19 LANG=en_US.utf8 PG_MAJOR=17 PG_VERSION=17.12-1.pgdg12+1 PGDATA=/var/lib/postgresql/data
+ENV GOSU_VERSION=1.20 LANG=en_US.utf8 PG_MAJOR=17 PG_VERSION=17.12-1.pgdg12+1 PGDATA=/var/lib/postgresql/data
 EXPOSE 5432
 VOLUME ["/var/lib/postgresql/data"]
 STOPSIGNAL SIGINT
@@ -129,7 +139,7 @@ ENV NODE_ENV=production
 ENTRYPOINT ["node", "dist/main.js"]
 
 # NFR-SEC-003/010: retain the Caddy release and modules with a pinned Go toolchain.
-FROM golang:1.26.11-alpine3.23@sha256:23f198931d4bd83b4f5a613bd75656257ae8bf832dcbc2db80e1050b5219ca2a AS web-build
+FROM go-toolchain AS web-build
 ENV GOTOOLCHAIN=local CGO_ENABLED=0 GOBIN=/out
 RUN go test crypto/tls -run '^(TestKeyUpdateSpamPostHandshakeTLS13|TestMultipleKeyUpdate)$' -count=1 -timeout=60s
 RUN go install -trimpath -tags nobadger,nomysql,nopgx -ldflags '-X github.com/caddyserver/caddy/v2.CustomVersion=v2.11.9' github.com/caddyserver/caddy/v2/cmd/caddy@v2.11.9

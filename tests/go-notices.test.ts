@@ -433,6 +433,23 @@ describe("compiled Go source notice evidence", () => {
       writeFileSync(join(directory, "database.layers.syft.json"), noGosu);
       expect(() => verifyGoNoticeReports(directory, report)).toThrow(/one installed binary/);
       writeFileSync(join(directory, "database.layers.syft.json"), JSON.stringify(gosuSbom));
+
+      const rebuiltPolicy = { databaseGosuRebuilt: true, operationsGosuRemoved: true };
+      writeFileSync(join(directory, "runtime-policy.json"), JSON.stringify(rebuiltPolicy));
+      expect(() => verifyGoNoticeReports(directory, report)).toThrow(/reviewed source/);
+      delete report.files[gosuOriginalNoticeFile];
+      expect(() => verifyGoNoticeReports(directory, report)).toThrow(/notices are missing/);
+      const rebuilt = readGosuOriginalNotices(rebuiltPolicy);
+      writeFileSync(gosuFile, rebuilt.bytes);
+      Object.assign(report.files, { [gosuOriginalNoticeFile]: hash(rebuilt.bytes) });
+      expect(() => verifyGoNoticeReports(directory, report)).toThrow(/installed binary size/);
+      const rebuiltSbom = structuredClone(gosuSbom);
+      rebuiltSbom.files[0]!.metadata.size = rebuilt.binary.size;
+      rebuiltSbom.files[0]!.digests[0]!.value = rebuilt.binary.sha256;
+      for (const name of ["database.syft.json", "database.layers.syft.json"])
+        writeFileSync(join(directory, name), JSON.stringify(rebuiltSbom));
+      expect(() => verifyGoNoticeReports(directory, report)).not.toThrow();
+
       report.images.web.allLayers.goNotices.noticeFiles = 0;
       expect(() => verifyGoNoticeReports(directory, report)).toThrow(
         /reconciliation differs/,

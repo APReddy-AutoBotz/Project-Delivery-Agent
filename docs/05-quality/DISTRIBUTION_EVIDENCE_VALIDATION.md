@@ -113,6 +113,27 @@ The bundle is available for the distribution notice review.
 [Publisher asset](https://github.com/tianon/gosu/releases/tag/1.19) ·
 [Publisher checksums](https://github.com/tianon/gosu/blob/1.19/go.sum)
 
+### Bundled database gosu rebuild
+
+Issue #5, NFR-SEC-010 and AC-MNT-004. The bundled database builds the
+published gosu 1.20 source at commit
+`29b939aa5bd4dc588af765b8248f6e39150d2565` with the existing pinned
+Go 1.26.11 toolchain. Go resolves the exact commit through the public module
+proxy and checksum database. This replaces the Go 1.24.6 standard library
+embedded in the vendor binary while keeping the PostgreSQL entrypoint and its
+user-switching behavior. The scratch copy excludes the replaced file from
+the distributed layers. [Publisher release](https://github.com/tianon/gosu/releases/tag/1.20)
+
+Both scan scopes bind the binary to the reviewed SHA-256 and size in
+`scripts/distribution/gosu-rebuilt-components.json`. The original notices
+have the same content hashes as the historical bundle. The collector
+combines those bytes with the rebuilt component versions and sums.
+Replay selects the inventory for the captured build and checks the native
+files against it. The legacy advisory dispositions remain bound to the
+reviewed 1.19 binary. Keep new scanner matches available for review.
+Operations continues to exclude gosu. Revert the image and evidence changes
+together and repeat packaged acceptance before using the previous image.
+
 ## Gosu advisory batch, 2026-09-09
 
 Schema 10 keeps 85 files. Policy/analysis/ledger version 2 supports 23 independently

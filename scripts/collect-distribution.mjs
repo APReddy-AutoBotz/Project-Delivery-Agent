@@ -160,7 +160,7 @@ const goInventoryBytes = readFileSync(
   join(root, "scripts/distribution/caddy-modules.json"),
 );
 writeFileSync(join(output, "caddy-modules.json"), goInventoryBytes);
-const gosuNotices = readGosuOriginalNotices();
+const gosuNotices = readGosuOriginalNotices(runtimePolicy);
 writeFileSync(join(output, gosuOriginalNoticeFile), gosuNotices.bytes);
 const npmInventoryBytes = readFileSync(
   join(root, "scripts/distribution/npm-notices.json"),

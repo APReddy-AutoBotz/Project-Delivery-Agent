@@ -824,3 +824,14 @@ run in a new isolated synthetic PostgreSQL 17.11 container passed all three case
 including a login without monitoring grants. Both containers were stopped after
 testing. These tests do not establish the earlier backend's type. Exact reviews
 and hosted/post-merge checks remain required. No acceptance changes.
+
+## Bundled database startup binary patch
+
+For Issue #5 and AC-MNT-004, replace the Go 1.24.6 gosu binary in the bundled
+PostgreSQL image with gosu 1.20 built on the pinned Go 1.26.11 toolchain.
+Check the installed digest and privilege drop, start a disposable PostgreSQL
+instance, and verify both scanner scopes alongside the existing packaged
+upgrade and encrypted restore checkpoints. Reconcile the archived original
+notices to the rebuilt module inventory. Roll back the image build and its
+evidence policy together.
+[Distribution evidence](../../05-quality/DISTRIBUTION_EVIDENCE_VALIDATION.md#bundled-database-gosu-rebuild)

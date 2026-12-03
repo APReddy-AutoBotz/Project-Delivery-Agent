@@ -503,3 +503,13 @@ Sources: [Anchore tools and licenses](https://oss.anchore.com/docs/projects/),
 [SBOM formats](https://oss.anchore.com/docs/guides/sbom/formats/),
 [Syft configuration](https://oss.anchore.com/docs/reference/syft/configuration/),
 [Grype configuration](https://oss.anchore.com/docs/reference/grype/configuration/).
+
+## Bundled database startup binary
+
+Build gosu 1.20 from its published commit with the pinned Go toolchain already
+used for Caddy. Copy it over the earlier binary before forming the final
+database layer graph. This lets the original PostgreSQL entrypoint continue
+to drop privileges through the same executable path. Bind both native scan
+scopes to the exact rebuilt bytes and original component notices. Keep the
+historical applicability rules scoped to the old binary and require the same
+database startup, upgrade, restore and release evidence gates after the rebuild.

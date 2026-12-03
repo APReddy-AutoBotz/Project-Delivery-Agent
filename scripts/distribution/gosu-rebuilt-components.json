@@ -1,0 +1,49 @@
+{
+  "binary": {
+    "path": "/usr/local/bin/gosu",
+    "sha256": "0673cf794064808c8ba3a5e63ce4c83b183338cee40656329330dbe957304dfd",
+    "size": 1941571,
+    "goVersion": "go1.26.11",
+    "mainModule": "github.com/tianon/gosu",
+    "moduleVersion": "v0.0.0-20261025094355-29b939aa5bd4"
+  },
+  "components": [
+    {
+      "name": "github.com/tianon/gosu",
+      "version": "v0.0.0-20261025094355-29b939aa5bd4",
+      "source": "https://proxy.golang.org/github.com/tianon/gosu/@v/v0.0.0-20261025094355-29b939aa5bd4.zip",
+      "moduleSum": "h1:1SHWv8GcArm5ipwzlVf6Xp4e9mAvzBVlfrkxJTCh4jc=",
+      "notices": {
+        "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      }
+    },
+    {
+      "name": "Go standard library",
+      "version": "go1.26.11",
+      "source": "https://raw.githubusercontent.com/golang/go/go1.26.11/",
+      "notices": {
+        "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+        "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+      }
+    },
+    {
+      "name": "github.com/moby/sys/user",
+      "version": "v0.4.1",
+      "source": "https://proxy.golang.org/github.com/moby/sys/user/@v/v0.4.1.zip",
+      "moduleSum": "h1:RgjRlaDKi/Xmyrz4t8lyzXT6v2ooFeO/7xtchmhVWE0=",
+      "notices": {
+        "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      }
+    },
+    {
+      "name": "golang.org/x/sys",
+      "version": "v0.1.0",
+      "source": "https://proxy.golang.org/golang.org/x/sys/@v/v0.1.0.zip",
+      "moduleSum": "h1:kunALQeHf1/185U1i0GOB/fy1IPRDDpuoOOqRReG57U=",
+      "notices": {
+        "LICENSE": "2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067",
+        "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+      }
+    }
+  ]
+}
