@@ -32,6 +32,23 @@ report metadata in the generated deck. The [project and portfolio views
 acceptance](#project-and-portfolio-views-acceptance) records the reference
 dashboard workload.
 
+## Atlas approval authority, editing and expiry
+
+The existing hosted browser and native suites verify these behaviors on the
+synthetic Atlas comment proposal. All three cases use the assigned project
+and retained reply through the normal approval path.
+
+| Criterion | Test | Verified behavior |
+| --- | --- | --- |
+| AC-APP-002 | SEC-APP-002 | Leadership can read the Atlas project. A direct request to approve its valid pending proposal is denied. The assigned PM approves that same proposal. |
+| AC-APP-003 | E2E-APP-003 | The assigned PM edits the comment before approval. The saved proposal retains the exact edit after the simulated receipt is recorded. Replaying with different text returns a conflict. |
+| AC-APP-004 | UNIT-APP-004 | The native case advances the clock to the expiry deadline after the dispatch attempt is claimed. It preserves the decision and attempt, records no effect or receipt, and denies a retry. |
+
+[Main database and browser evidence](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47206080945/job/144610532612)
+passed on `98636cc8358fc767eb7ff0c9ce5a63db8083dcc3`.
+The full approval diff under AC-APP-001 and the customer Jira path remain open in
+[Issue #10](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/10).
+
 ## Secure invitation and reply proposal acceptance
 
 AC-UPD-003 and AC-UPD-004 use existing hosted evidence. The API denies
