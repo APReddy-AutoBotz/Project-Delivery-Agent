@@ -70,7 +70,7 @@ const api = (path: string, token?: string, method = "GET", body?: unknown) =>
   });
 
 describe("Real database and HTTP foundation boundaries", () => {
-  it("records verified sign-in before returning success and keeps reads and denials out of the ledger", async () => {
+  it("records verified sign-in and sign-out requests and keeps reads and denials out of the ledger", async () => {
     const development = await api("/auth/development", undefined, "POST", { persona: "pm-atlas" });
     expect(development.status).toBe(200);
     const assertRecorded = async (response: Response, actor: string, event: string) => {
@@ -83,6 +83,9 @@ describe("Real database and HTTP foundation boundaries", () => {
       expect(rows).toEqual([{ customerId, actor, event, detail: { actorKind: "human" } }]);
     };
     await assertRecorded(development, "pm-atlas", "auth.development.issued");
+    const developmentSignOut = await api("/auth/sign-out", pmToken, "POST");
+    expect(developmentSignOut.status).toBe(204);
+    await assertRecorded(developmentSignOut, "pm-atlas", "auth.application.sign_out_requested");
 
     const issuer = "https://sign-in.audit.example.test";
     const oidc = loadConfig({
@@ -116,7 +119,12 @@ describe("Real database and HTTP foundation boundaries", () => {
       expect(refresh.status).toBe(200);
       const denied = await call("/api/auth/session", "POST", "invalid-fixture-bearer");
       expect(denied.status).toBe(401);
-      for (const response of [refresh, denied]) {
+      const signOut = await call("/api/auth/sign-out", "POST", token);
+      expect(signOut.status).toBe(204);
+      await assertRecorded(signOut, subject, "auth.application.sign_out_requested");
+      const deniedSignOut = await call("/api/auth/sign-out", "POST", "invalid-fixture-bearer");
+      expect(deniedSignOut.status).toBe(401);
+      for (const response of [refresh, denied, deniedSignOut]) {
         const correlationId = response.headers.get("x-request-id");
         expect(correlationId).toMatch(/^[a-f0-9-]{36}$/);
         expect(await db.auditEvent.count({ where: { correlationId: correlationId! } })).toBe(0);

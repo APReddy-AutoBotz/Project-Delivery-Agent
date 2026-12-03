@@ -753,6 +753,7 @@ function App() {
   }, [auth.data]);
   async function logout() {
     const logoutHint = idToken;
+    const logoutToken = accessToken;
     idToken = undefined;
     accessToken = undefined;
     advanceSession();
@@ -764,6 +765,17 @@ function App() {
     setLinkedScalarRequest(null);
     changeView("projects");
     clearProtectedData();
+    if (logoutToken) {
+      void fetch("/api/auth/sign-out", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + logoutToken },
+        cache: "no-store",
+        redirect: "error",
+        keepalive: true,
+      }).then(discardResponse).catch(() => {
+        // Local and identity-provider sign-out continue when audit delivery fails.
+      });
+    }
     if (auth.data?.mode === "oidc" && oidc) {
       try {
         await oidc.removeUser();

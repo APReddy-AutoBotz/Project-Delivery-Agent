@@ -102,11 +102,22 @@ export class DatabaseProjectRepository implements ProjectRepository {
     mode: "oidc" | "development",
     correlationId: string,
   ) {
+    await this.recordAuthenticationEvent(actor,
+      mode === "oidc" ? "auth.oidc.verified" : "auth.development.issued", correlationId);
+  }
+  async recordSignOut(actor: Pick<Actor, "customerId" | "subject">, correlationId: string) {
+    await this.recordAuthenticationEvent(actor, "auth.application.sign_out_requested", correlationId);
+  }
+  private async recordAuthenticationEvent(
+    actor: Pick<Actor, "customerId" | "subject">,
+    event: "auth.oidc.verified" | "auth.development.issued" | "auth.application.sign_out_requested",
+    correlationId: string,
+  ) {
     await this.db.auditEvent.create({
       data: {
         customerId: actor.customerId,
         actor: actor.subject,
-        event: mode === "oidc" ? "auth.oidc.verified" : "auth.development.issued",
+        event,
         correlationId,
         detail: { actorKind: "human" },
       },

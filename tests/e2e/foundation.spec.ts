@@ -134,7 +134,10 @@ test("FR-EVD-009 / SEC-SECRET-001: sign-out stops protected polling before discl
     await expect.poll(() => protectedRequests).toBeGreaterThan(initial);
     await settleFoundationDisclosure(capture, page);
     capture.setDiagnosticStage("foundation-signout");
+    const signOutAudit = page.waitForResponse((response) =>
+      response.url() === origin + "/api/auth/sign-out" && response.request().method() === "POST");
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    expect((await signOutAudit).status()).toBe(204);
     await expect(
       page.getByRole("heading", {
         name: "Welcome to your workspace",

@@ -15,6 +15,7 @@ it("reports database unready and stale worker without exposing infrastructure er
   });
   const repository: ProjectRepository = {
     recordSignIn: async () => {},
+    recordSignOut: async () => {},
     listProjects: async () => [],
     getProject: async () => null,
     setGrant: async () => {},
