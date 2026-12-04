@@ -1,5 +1,7 @@
 import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "./generated/prisma/client.js";
+import { PrismaClient, type Prisma } from "./generated/prisma/client.js";
+import { AccessAdministrationDenied, ProjectFactError } from "@pdaa/domain";
+import { authorizeFactProject } from "./fact-authorization.js";
 export { DatabasePmActionQueueRepository } from "./pm-action-queue.js";
 export { DatabaseBlockerAgeAdviceRepository } from "./blocker-age-advice.js";
 export { DatabaseAccessOperationSearchRepository } from "./access-operation-search.js";
@@ -123,16 +125,43 @@ export class DatabaseProjectRepository implements ProjectRepository {
       },
     });
   }
-  private checkAdministrator(actor: Actor) {
-    if (
-      !actor.roles.includes("system_admin") &&
-      !actor.roles.includes("pmo_admin")
-    )
-      throw new Error("Access administration denied");
+  private async authorizeGrantTarget(
+    tx: Prisma.TransactionClient,
+    actor: Actor,
+    scope: Pick<Grant, "scopeType" | "scopeId">,
+  ) {
+    if (actor.roles.includes("system_admin")) return;
+    if (!actor.roles.includes("pmo_admin")) throw new AccessAdministrationDenied();
+
+    if (scope.scopeType === "project") {
+      try {
+        // Share the project lock with current readers while checking the PMO grant.
+        const access = await authorizeFactProject(tx, actor, scope.scopeId, "read");
+        if (access.canConfigure) return;
+      } catch (error) {
+        if (error instanceof ProjectFactError && error.code === "DENIED")
+          throw new AccessAdministrationDenied();
+        throw error;
+      }
+      throw new AccessAdministrationDenied();
+    }
+
+    // Keep the scope and the authorizing grant current through the mutation.
+    const portfolios = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM public."Portfolio"
+      WHERE "customerId"=${actor.customerId}::uuid AND id=${scope.scopeId}::uuid
+      FOR SHARE`;
+    if (!portfolios.length) throw new AccessAdministrationDenied();
+    const grants = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM public."AccessGrant"
+      WHERE "customerId"=${actor.customerId}::uuid AND subject=${actor.subject}
+        AND "scopeType"='portfolio' AND "scopeId"=${scope.scopeId}::uuid AND role='pmo_admin'
+      FOR SHARE`;
+    if (!grants.length) throw new AccessAdministrationDenied();
   }
   async setGrant(actor: Actor, grant: Grant, correlationId: string) {
-    this.checkAdministrator(actor);
     await this.db.$transaction(async (tx) => {
+      await this.authorizeGrantTarget(tx, actor, grant);
       const exists =
         grant.scopeType === "project"
           ? await tx.project.findFirst({
@@ -169,8 +198,8 @@ export class DatabaseProjectRepository implements ProjectRepository {
     grant: Omit<Grant, "role">,
     correlationId: string,
   ) {
-    this.checkAdministrator(actor);
     await this.db.$transaction(async (tx) => {
+      await this.authorizeGrantTarget(tx, actor, grant);
       await tx.accessGrant.deleteMany({
         where: { customerId: actor.customerId, ...grant },
       });
