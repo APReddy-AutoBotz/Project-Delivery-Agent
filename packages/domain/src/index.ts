@@ -47,6 +47,11 @@ export interface Project {
   description: string;
   reportedStatus: string;
 }
+export class AccessAdministrationDenied extends Error {
+  constructor() {
+    super("Access administration denied");
+  }
+}
 export interface Grant {
   subject: string;
   scopeType: "project" | "portfolio";

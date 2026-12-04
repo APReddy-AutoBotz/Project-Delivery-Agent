@@ -579,7 +579,8 @@ describe("Real database and HTTP foundation boundaries", () => {
       before: Awaited<ReturnType<typeof state>>,
       response: Response,
       event: string,
-      detail: unknown,
+      detail: object,
+      actor = operator.subject,
     ) => {
       expect(response.status).toBe(204);
       expect(await response.text()).toBe("");
@@ -594,12 +595,12 @@ describe("Real database and HTTP foundation boundaries", () => {
       expect(appended).toHaveLength(1);
       expect(appended[0]).toMatchObject({
         customerId,
-        actor: operator.subject,
+        actor,
         event,
         correlationId,
         detail,
       });
-      expect(appended[0].detail).toEqual(detail);
+      expect(appended[0].detail).toEqual({ ...detail, actorKind: "human" });
       return after;
     };
     try {
@@ -661,14 +662,51 @@ describe("Real database and HTTP foundation boundaries", () => {
       expect(revoked.grants).toEqual(initial.grants);
       await assertScope(false);
       expect(await state()).toEqual(revoked);
+
+      const pmo = "pmo-portfolio";
+      const pmoToken = await identity.developmentToken(pmo);
+      const pmoPortfolio: Grant = { ...scope, subject: pmo, role: "pmo_admin" };
+      const directProject: Grant = { ...allowedGrant, scopeType: "project", scopeId: projects[0].id };
+      const requireDenied = async (method: "POST" | "DELETE", target: Omit<Grant, "role">) => {
+        const before = await state();
+        const response = await api("/access-grants", pmoToken, method, target);
+        expect(response.status).toBe(403);
+        expect(await response.json()).toEqual({ statusCode: 403, message: "Access denied" });
+        expect(await state()).toEqual(before);
+      };
+      await requireDenied("POST", allowedGrant);
+      await repository.setGrant(operator, pmoPortfolio, "synthetic-pmo-portfolio");
+      await repository.setGrant(operator, { ...pmoPortfolio, scopeId: portfolios[1], role: "contributor" },
+        "synthetic-pmo-other-role");
+      await requireDenied("POST", otherGrant);
+      await requireDenied("DELETE", { subject: pmo, scopeType: "portfolio", scopeId: portfolios[1] });
+
+      await assertAudit(await state(), await api("/access-grants", pmoToken, "POST", allowedGrant),
+        "access.granted", allowedGrant, pmo);
+      await assertAudit(await state(), await api("/access-grants", pmoToken, "DELETE", scope),
+        "access.revoked", scope, pmo);
+      await assertAudit(await state(), await api("/access-grants", pmoToken, "POST", directProject),
+        "access.granted", directProject, pmo);
+
+      const pmoPortfolioScope = { ...scope, subject: pmo };
+      await repository.revokeGrant(operator, pmoPortfolioScope, "synthetic-pmo-portfolio-revoked");
+      await requireDenied("POST", directProject);
+      await repository.setGrant(operator, { ...directProject, subject: pmo, role: "pmo_admin" },
+        "synthetic-pmo-project");
+      await requireDenied("POST", allowedGrant);
+      const projectScope = { ...scope, scopeType: "project" as const, scopeId: projects[0].id };
+      await assertAudit(await state(), await api("/access-grants", pmoToken, "DELETE", projectScope),
+        "access.revoked", projectScope, pmo);
     } finally {
       // Remove only this test's unique rows. Immutable audit evidence is retained.
       await db.$transaction([
         db.accessGrant.deleteMany({
           where: {
             customerId,
-            scopeType: "portfolio",
-            scopeId: { in: [...portfolios] },
+            OR: [
+              { scopeType: "portfolio", scopeId: { in: [...portfolios] } },
+              { scopeType: "project", scopeId: { in: projects.map((project) => project.id) } },
+            ],
           },
         }),
         db.project.deleteMany({

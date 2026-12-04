@@ -95,6 +95,7 @@ import {
 } from "@nestjs/swagger";
 import { z } from "zod";
 import {
+  AccessAdministrationDenied,
   readGroundedReplySuggestions,
   replyProviderSelectionCommandSchema,
   outboundShadowCommandSchema,
@@ -453,6 +454,8 @@ class FoundationController {
     try {
       await this.repository.setGrant(actor, input.data, req.correlationId);
     } catch (error) {
+      if (error instanceof AccessAdministrationDenied)
+        throw new ForbiddenException("Access denied");
       if (error instanceof Error && error.message === "Scope unavailable")
         throw new NotFoundException("Scope unavailable");
       throw error;
@@ -464,7 +467,13 @@ class FoundationController {
     const actor = await this.admin(req);
     const input = revokeSchema.safeParse(body);
     if (!input.success) throw new BadRequestException("Invalid access grant");
-    await this.repository.revokeGrant(actor, input.data, req.correlationId);
+    try {
+      await this.repository.revokeGrant(actor, input.data, req.correlationId);
+    } catch (error) {
+      if (error instanceof AccessAdministrationDenied)
+        throw new ForbiddenException("Access denied");
+      throw error;
+    }
   }
 }
 

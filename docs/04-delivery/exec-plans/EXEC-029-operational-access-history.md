@@ -154,3 +154,20 @@ passed. The earlier failed production attempt remains recorded above.
 The native test uses role switching in an owned synthetic database, not a
 separately authenticated API login. Browser response cancellation limits the
 late-response proof. No story, criterion, issue or release hold is accepted.
+
+## Scoped grant administration
+
+FR-ADM-003, NFR-SEC-001 and FR-AUD-003 apply. Verify access-grant writes
+against the administrator's current scope. A PMO administrator can change
+grants on the selected portfolio or project with a matching current PMO
+grant. A portfolio grant also covers projects in that portfolio. Hold the
+target and authorizing grant locks through the grant change and audit entry.
+Return 403 for a PMO request outside its scope. The system administrator's
+installation role continues to manage grants in its customer.
+
+Record human attribution on new grant and revocation events and preserve
+existing audit history. Extend the existing native two-portfolio acceptance
+case to verify both scopes, wrong-role and revoked grants, and transactional
+audit evidence. This change needs no migration. If an application rollback
+is required, keep PMO grant administration disabled through identity
+configuration until the scoped checks are restored.
