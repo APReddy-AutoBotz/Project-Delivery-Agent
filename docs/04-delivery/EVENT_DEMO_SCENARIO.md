@@ -25,8 +25,9 @@ is stale, and the synthetic Jira blocker ATLAS-248 is open.
    to the app home page, and sign in as the project manager. In
    **Action suggestions**, show Atlas's stale update, ranked actions, and
    ATLAS-248 blocker review. Open **Review Atlas comment**. Compare the
-   fixture's current and proposed comment, explain the owner confirmation,
-   and choose **Approve demo comment**.
+   fixture's current and proposed comment. Check the owner-confirmed access
+   status, response ID, required approver and the effect of recording a
+   comment before choosing **Approve demo comment**.
 3. **Record the simulated action and the PM assessment.** Choose
    **Record simulated comment**. Show the receipt and fixture revision.
    Select medium forecast confidence and choose
