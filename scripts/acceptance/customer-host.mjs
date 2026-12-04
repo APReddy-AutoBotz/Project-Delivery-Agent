@@ -265,6 +265,15 @@ export async function customerProfiles({
           {},
           "Database must not publish a host port",
         );
+        if (profile === "bundled") {
+          const databaseProcess = run(
+            compose("exec", "-T", dbHost, "grep", "-E", "^(Uid|NoNewPrivs):", "/proc/1/status"),
+            "database-process-security",
+            "capture",
+          );
+          assert.match(databaseProcess, /^Uid:[ \t]+[1-9]\d*(?:[ \t]+[1-9]\d*){3}$/m);
+          assert.match(databaseProcess, /^NoNewPrivs:[ \t]+1$/m);
+        }
         run(service("operations", ["provision"]), "provision");
         run(service("operations", ["provision"]), "provision-repeat");
         run(
