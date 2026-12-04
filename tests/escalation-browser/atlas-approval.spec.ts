@@ -296,6 +296,10 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   await expect(approval).toContainText("No comment in the fixture.");
   const proposedComment = approval.getByRole("textbox", { name: "Proposed comment" });
   await expect(proposedComment).toHaveValue("The Atlas owner confirmed that API access is still pending.");
+  await expect(approval.getByText("API access pending.", { exact: true })).toBeVisible();
+  await expect(approval).toContainText("Response ID " + retained.responseId);
+  await expect(approval.getByText("pm-atlas", { exact: true })).toBeVisible();
+  await expect(approval).toContainText("Recording the approved comment updates the Atlas fixture and creates a simulated receipt.");
   await expect(approval).not.toContainText(text);
   const approveComment = approval.getByRole("button", { name: "Approve demo comment" });
   await proposedComment.fill("   ");
@@ -771,6 +775,8 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   expect((await staleExecution).status()).toBe(409);
   await expect(approval).toContainText("The Jira fixture changed. Review the updated diff and approve it again.");
   await expect(approval).toContainText(changedSourceComment);
+  await expect(approval.getByText("API access restored.", { exact: true })).toBeVisible();
+  await expect(approval).toContainText("Response ID " + nextComment.responseId);
   await expect(approval.getByRole("button", { name: "Record simulated comment" })).toHaveCount(0);
   expect((await request.post(receiptPath, {
     headers: managerHeaders, data: { approvalId: nextComment.approvalId },
