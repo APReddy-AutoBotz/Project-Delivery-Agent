@@ -3,6 +3,7 @@ services:
   database:
     image: ${PDAA_DATABASE_IMAGE:?}
     restart: unless-stopped
+    security_opt: [no-new-privileges:true]
     environment:
       POSTGRES_USER: postgres
       POSTGRES_DB: ${PDAA_DB_NAME:?}
