@@ -1461,14 +1461,18 @@ tests:
   - docs/05-quality/FOUNDATION_SECURITY_VALIDATION.md
 - id: SEC-PRV-001
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-PRV-001
   specification: docs/04-delivery/ACCEPTANCE_CRITERIA.md
   behavior: An administrator configures redaction and data-routing restrictions; captured adapter requests contain
     only necessary permitted content, disallowed provider/class routes are blocked, and operational storage remains
     customer-controlled. Provider no-training statements require recorded agreement evidence.
-  evidence: []
+  evidence:
+  - docs/05-quality/ATLAS_RELEASE_EVIDENCE.md
+  - tests/captured-reply-interpretation.test.ts
+  - tests/project-update-engagement.integration.test.ts
+  - scripts/acceptance/customer-reply-provider.mjs
 - id: SEC-QA-007
   release: R1
   status: implemented
