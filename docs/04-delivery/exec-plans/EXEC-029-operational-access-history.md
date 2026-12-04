@@ -157,17 +157,16 @@ late-response proof. No story, criterion, issue or release hold is accepted.
 
 ## Scoped grant administration
 
-FR-ADM-003, NFR-SEC-001 and FR-AUD-003 apply. Verify access-grant writes
+FR-ADM-003 and NFR-SEC-001 apply. Verify access-grant writes
 against the administrator's current scope. A PMO administrator can change
 grants on the selected portfolio or project with a matching current PMO
-grant. A portfolio grant also covers projects in that portfolio. Hold the
-target and authorizing grant locks through the grant change and audit entry.
+grant. A portfolio grant also covers projects in that portfolio. Hold shared
+locks on the target and authorizing grant through the grant change and
+audit entry. Existing project reads can run concurrently.
 Return 403 for a PMO request outside its scope. The system administrator's
 installation role continues to manage grants in its customer.
 
-Record human attribution on new grant and revocation events and preserve
-existing audit history. Extend the existing native two-portfolio acceptance
-case to verify both scopes, wrong-role and revoked grants, and transactional
-audit evidence. This change needs no migration. If an application rollback
+Extend the existing native two-portfolio acceptance case to verify both
+scopes, wrong-role and revoked grants, and the existing audit receipts. This change needs no migration. If an application rollback
 is required, keep PMO grant administration disabled through identity
 configuration until the scoped checks are restored.

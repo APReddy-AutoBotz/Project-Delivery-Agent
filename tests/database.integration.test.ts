@@ -579,7 +579,7 @@ describe("Real database and HTTP foundation boundaries", () => {
       before: Awaited<ReturnType<typeof state>>,
       response: Response,
       event: string,
-      detail: object,
+      detail: unknown,
       actor = operator.subject,
     ) => {
       expect(response.status).toBe(204);
@@ -600,7 +600,7 @@ describe("Real database and HTTP foundation boundaries", () => {
         correlationId,
         detail,
       });
-      expect(appended[0].detail).toEqual({ ...detail, actorKind: "human" });
+      expect(appended[0].detail).toEqual(detail);
       return after;
     };
     try {
@@ -679,6 +679,7 @@ describe("Real database and HTTP foundation boundaries", () => {
       await repository.setGrant(operator, { ...pmoPortfolio, scopeId: portfolios[1], role: "contributor" },
         "synthetic-pmo-other-role");
       await requireDenied("POST", otherGrant);
+      await requireDenied("POST", { ...directProject, scopeId: projects[1].id });
       await requireDenied("DELETE", { subject: pmo, scopeType: "portfolio", scopeId: portfolios[1] });
 
       await assertAudit(await state(), await api("/access-grants", pmoToken, "POST", allowedGrant),

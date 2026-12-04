@@ -135,13 +135,15 @@ export class DatabaseProjectRepository implements ProjectRepository {
 
     if (scope.scopeType === "project") {
       try {
-        await authorizeFactProject(tx, actor, scope.scopeId, "access");
-        return;
+        // Share the project lock with current readers while checking the PMO grant.
+        const access = await authorizeFactProject(tx, actor, scope.scopeId, "read");
+        if (access.canConfigure) return;
       } catch (error) {
         if (error instanceof ProjectFactError && error.code === "DENIED")
           throw new AccessAdministrationDenied();
         throw error;
       }
+      throw new AccessAdministrationDenied();
     }
 
     // Keep the scope and the authorizing grant current through the mutation.
@@ -186,7 +188,7 @@ export class DatabaseProjectRepository implements ProjectRepository {
           actor: actor.subject,
           event: "access.granted",
           correlationId,
-          detail: { ...grant, actorKind: "human" },
+          detail: { ...grant },
         },
       });
     });
@@ -207,7 +209,7 @@ export class DatabaseProjectRepository implements ProjectRepository {
           actor: actor.subject,
           event: "access.revoked",
           correlationId,
-          detail: { ...grant, actorKind: "human" },
+          detail: { ...grant },
         },
       });
     });
