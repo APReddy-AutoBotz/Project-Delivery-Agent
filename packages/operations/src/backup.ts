@@ -36,6 +36,8 @@ export function pgEnvironment(config: OperationsConfig, directory: string) {
     PGUSER: db.user,
     PGPASSFILE: passfile,
     PGSSLMODE: "verify-full",
+    // libpq can prefer GSS encryption even with verify-full.
+    PGGSSENCMODE: "disable",
     PGSSLROOTCERT: config.caFile ?? "system",
     PGCONNECT_TIMEOUT: "5",
     PGOPTIONS: "-c statement_timeout=300000 -c lock_timeout=10000",

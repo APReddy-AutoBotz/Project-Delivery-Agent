@@ -207,12 +207,17 @@ it("DEP-001: confirms target and strips libpq overrides while preserving escaped
     loadOperationsConfig({ ...env, NODE_ENV: "development" }),
   ).toThrow();
   const priorService = process.env.PGSERVICE,
-    priorMode = process.env.PGSSLMODE;
+    priorMode = process.env.PGSSLMODE,
+    priorGssMode = process.env.PGGSSENCMODE;
   process.env.PGSERVICE = "wrong-service";
   process.env.PGSSLMODE = "disable";
+  process.env.PGGSSENCMODE = "require";
   try {
     const childEnv = pgEnvironment(config, fixture);
-    expect(childEnv.PGSSLMODE).toBe("verify-full");
+    expect(childEnv).toMatchObject({
+      PGSSLMODE: "verify-full",
+      PGGSSENCMODE: "disable",
+    });
     expect(childEnv).not.toHaveProperty("PGSERVICE");
     expect(childEnv).not.toHaveProperty("PGPASSWORD");
     expect(readFileSync(childEnv.PGPASSFILE, "utf8")).toContain(
@@ -223,6 +228,8 @@ it("DEP-001: confirms target and strips libpq overrides while preserving escaped
     else process.env.PGSERVICE = priorService;
     if (priorMode === undefined) delete process.env.PGSSLMODE;
     else process.env.PGSSLMODE = priorMode;
+    if (priorGssMode === undefined) delete process.env.PGGSSENCMODE;
+    else process.env.PGGSSENCMODE = priorGssMode;
   }
 });
 it("NFR-AVL-001: fatal rejection and exception exit without reflecting database or secret details", () => {
