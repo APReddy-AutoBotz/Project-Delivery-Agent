@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { connectorJobAudit } from "./connector-job-audit.js";
+import { connectorJobTime } from "./connector-job-clock.js";
 import {
   connectorBindingSchema,
   connectorChangePageSchema,
@@ -1120,7 +1121,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
     return id;
   }
 
-  async readConnectorSyncSnapshot(customerIdInput: string, jobIdInput: string, claimGeneration: number, now = new Date()) {
+  async readConnectorSyncSnapshot(customerIdInput: string, jobIdInput: string, claimGeneration: number, nowInput?: Date) {
     const customerId = uuid(customerIdInput);
     const jobId = uuid(jobIdInput);
     return this.db.$transaction(async (tx) => {
@@ -1135,6 +1136,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
         SELECT id,state,"configRevision","mappingRevision",attempts,"resetRequested","resetCompleted","leaseUntil","expiresAt"
         FROM public."ConnectorSyncJob" WHERE "customerId"=${customerId}::uuid AND "sourceId"=${source.id}::uuid AND id=${jobId}::uuid FOR SHARE`;
       const job = jobs[0];
+      const now = nowInput ?? await connectorJobTime(tx);
       if (!job || job.state !== "RUNNING" || !job.leaseUntil || job.leaseUntil.getTime() <= now.getTime() || job.expiresAt.getTime() <= now.getTime())
         throw new IngestionPersistenceError("CONFLICT");
       if (!Number.isInteger(claimGeneration) || job.attempts !== claimGeneration)
@@ -1170,7 +1172,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
   }
 
   async resetConnectorCursorForJob(
-    customerIdInput: string, jobIdInput: string, claimGeneration: number, now = new Date(), requestCorrelationId?: string,
+    customerIdInput: string, jobIdInput: string, claimGeneration: number, nowInput?: Date, requestCorrelationId?: string,
   ) {
     const customerId = uuid(customerIdInput);
     const jobId = uuid(jobIdInput);
@@ -1185,6 +1187,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
         SELECT state,"configRevision","mappingRevision",attempts,"resetRequested","resetCompleted","leaseUntil"
         FROM public."ConnectorSyncJob" WHERE "customerId"=${customerId}::uuid AND "sourceId"=${source.id}::uuid AND id=${jobId}::uuid FOR UPDATE`;
       const job = jobs[0];
+      const now = nowInput ?? await connectorJobTime(tx);
       if (!job || job.state !== "RUNNING" || !job.leaseUntil || job.leaseUntil.getTime() <= now.getTime())
         throw new IngestionPersistenceError("CONFLICT");
       if (!Number.isInteger(claimGeneration) || job.attempts !== claimGeneration)
@@ -1234,7 +1237,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
     expectedGeneration: number;
     page: unknown;
     requestCorrelationId?: string;
-  }, now = new Date()) {
+  }, nowInput?: Date) {
     const customerId = uuid(input.customerId);
     const jobId = uuid(input.jobId);
     const pageInput = parseIngestion(connectorChangePageSchema, input.page);
@@ -1249,6 +1252,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
         SELECT state,"configRevision","mappingRevision",attempts,"resetRequested","resetCompleted","leaseUntil","expiresAt"
         FROM public."ConnectorSyncJob" WHERE "customerId"=${customerId}::uuid AND "sourceId"=${source.id}::uuid AND id=${jobId}::uuid FOR UPDATE`;
       const job = jobs[0];
+      const now = nowInput ?? await connectorJobTime(tx);
       if (!job || job.state !== "RUNNING" || !job.leaseUntil || job.leaseUntil.getTime() <= now.getTime() || job.expiresAt.getTime() <= now.getTime())
         throw new IngestionPersistenceError("CONFLICT");
       if (!Number.isInteger(input.expectedClaimGeneration) || job.attempts !== input.expectedClaimGeneration)

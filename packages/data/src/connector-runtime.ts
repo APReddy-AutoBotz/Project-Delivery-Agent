@@ -3,6 +3,7 @@ import { z } from "zod";
 import { CredentialKeyRingVault } from "@pdaa/platform";
 import type { Prisma, PrismaClient as Database } from "./generated/prisma/client.js";
 import { connectorJobAudit } from "./connector-job-audit.js";
+import { connectorJobTime } from "./connector-job-clock.js";
 
 type Tx = Prisma.TransactionClient;
 const uuidSchema = z.uuid();
@@ -504,7 +505,6 @@ export class DatabaseConnectorRuntimeRepository {
     const eventId = z.string().min(1).max(256).regex(/^[\x21-\x7e]+$/).parse(input.eventId);
     if (input.rawBody.byteLength < 1 || input.rawBody.byteLength > 1_048_576 || !/^sha256=[a-f0-9]{64}$/.test(input.signature))
       throw new ConnectorRuntimeError("INVALID_WEBHOOK");
-    const now = input.now ?? new Date();
     const payloadHash = digest(input.rawBody);
     const authenticationRows = await this.db.$queryRaw<{
       id: string;
@@ -571,6 +571,7 @@ export class DatabaseConnectorRuntimeRepository {
         return { receiptId: previous[0].id, jobId: previous[0].jobId, replayed: true };
       }
       const receiptId = randomUUID();
+      const now = input.now ?? await connectorJobTime(tx);
       const expiresAt = addSeconds(now, 24 * 60 * 60);
       const queued = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM public."ConnectorSyncJob" WHERE "customerId"=${source.customerId}::uuid AND "sourceId"=${sourceId}::uuid AND kind='WEBHOOK' AND state='READY' ORDER BY "createdAt",id LIMIT 1 FOR UPDATE`;
@@ -591,11 +592,12 @@ export class DatabaseConnectorRuntimeRepository {
     }, { isolationLevel: "ReadCommitted", maxWait: 5000, timeout: 15000 });
   }
 
-  async enqueueDueJobs(customerIdInput: string, intervalMinutes = 15, limit = 20, now = new Date()) {
+  async enqueueDueJobs(customerIdInput: string, intervalMinutes = 15, limit = 20, nowInput?: Date) {
     const customerId = safeUuid(customerIdInput);
     if (!Number.isInteger(intervalMinutes) || intervalMinutes < 1 || intervalMinutes > 1440 || !Number.isInteger(limit) || limit < 1 || limit > 100)
       throw new ConnectorRuntimeError("INVALID_REQUEST");
     return this.db.$transaction(async (tx) => {
+      const now = nowInput ?? await connectorJobTime(tx);
       const due = await tx.$queryRaw<SourceRow[]>`
         SELECT s.id,s."customerId",s."sourceType",s.origin,s."currentConfigRevision",s."mappingRevision",s."cursorRevision",s."syncGeneration",s."cursorEnvelope",s."cursorState",s."healthCheckedAt"
         FROM public."IngestionSource" s

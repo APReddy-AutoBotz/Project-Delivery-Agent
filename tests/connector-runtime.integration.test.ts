@@ -48,7 +48,25 @@ afterAll(() => db.$disconnect());
 async function waitForLeaseExpiry() {
   // Verify expiry against the database clock without waiting for the production lease duration.
   await new Promise<void>((resolve) => setTimeout(resolve, integrationLeaseDurationSeconds * 1000 + 500));
-  return new Date();
+  const [clock] = await db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+  return clock!.now;
+}
+
+async function withFastApplicationClock<T>(run: () => Promise<T>) {
+  const advanced = Date.now() + 60_000;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(advanced);
+  try {
+    return await run();
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+async function claimAfterRetry(customerId: string, jobId: string) {
+  await db.$queryRaw`SELECT pg_sleep_until(LEAST("availableAt", clock_timestamp() + interval '12 seconds'))::text
+    FROM public."ConnectorSyncJob" WHERE "customerId"=${customerId}::uuid AND id=${jobId}::uuid`;
+  return runtime.claimNextJob(customerId);
 }
 
 function actor(role: Actor["roles"][number], subject: string): Actor {
@@ -253,24 +271,25 @@ describe("durable Jira connector runtime", () => {
     expect(await runtime.acceptTaskNonce(nonceReceipt, now)).toBe(true);
     expect(await runtime.acceptTaskNonce(nonceReceipt, now)).toBe(false);
 
-    const scheduledIds = await runtime.enqueueDueJobs(customerId, 15, 20, now);
+    const scheduledIds = await withFastApplicationClock(() => runtime.enqueueDueJobs(customerId, 15, 20));
     expect(scheduledIds).toHaveLength(1);
     const scheduled = await runtime.claimNextJob(customerId);
     expect(scheduled?.jobId).toBe(scheduledIds[0]);
     if (!scheduled) throw new Error("Expected scheduled runtime job");
-    expect((await ingestion.readConnectorSyncSnapshot(customerId, scheduled.jobId, scheduled.claimGeneration, now)).resetRequired).toBe(true);
-    await ingestion.resetConnectorCursorForJob(customerId, scheduled.jobId, scheduled.claimGeneration, now);
+    expect((await withFastApplicationClock(() =>
+      ingestion.readConnectorSyncSnapshot(customerId, scheduled.jobId, scheduled.claimGeneration))).resetRequired).toBe(true);
+    await withFastApplicationClock(() =>
+      ingestion.resetConnectorCursorForJob(customerId, scheduled.jobId, scheduled.claimGeneration));
 
     const eventId = `event-${randomUUID()}`;
     const rawBody = Buffer.from(JSON.stringify({ webhookEvent: "jira:issue_updated", timestamp: now.getTime() }));
     const signature = "sha256=" + createHmac("sha256", webhookSecret).update(rawBody).digest("hex");
-    const webhook = await runtime.acceptWebhook({
+    const webhook = await withFastApplicationClock(() => runtime.acceptWebhook({
       sourceId,
       eventId,
       signature,
       rawBody,
-      now,
-    });
+    }));
     expect(webhook.replayed).toBe(false);
     const duplicate = await runtime.acceptWebhook({
       sourceId,
@@ -312,7 +331,8 @@ describe("durable Jira connector runtime", () => {
     ).rejects.toMatchObject({ code: "CONFLICT" });
     const resetSnapshot = await ingestion.readConnectorSyncSnapshot(customerId, reclaimedWebhookJob.jobId, reclaimedWebhookJob.claimGeneration, reclaimedAt);
     expect(resetSnapshot.resetRequired).toBe(true);
-    await ingestion.resetConnectorCursorForJob(customerId, reclaimedWebhookJob.jobId, reclaimedWebhookJob.claimGeneration, reclaimedAt);
+    await withFastApplicationClock(() =>
+      ingestion.resetConnectorCursorForJob(customerId, reclaimedWebhookJob.jobId, reclaimedWebhookJob.claimGeneration));
     const readyJob = await runtime.claimNextJob(customerId);
     expect(readyJob?.jobId).toBe(webhook.jobId);
     if (!readyJob) throw new Error("Expected reset webhook job");
@@ -351,7 +371,7 @@ describe("durable Jira connector runtime", () => {
       page,
     }, finalReclaimedAt)).rejects.toMatchObject({ code: "CONFLICT" });
     const finalSnapshot = await ingestion.readConnectorSyncSnapshot(customerId, finalJob.jobId, finalJob.claimGeneration, finalReclaimedAt);
-    const committed = await ingestion.persistConnectorPageForJob({
+    const committed = await withFastApplicationClock(() => ingestion.persistConnectorPageForJob({
       customerId,
       jobId: finalJob.jobId,
       expectedClaimGeneration: finalJob.claimGeneration,
@@ -360,7 +380,7 @@ describe("durable Jira connector runtime", () => {
       expectedCursorRevision: finalSnapshot.cursorRevision,
       expectedGeneration: finalSnapshot.generation,
       page,
-    }, finalReclaimedAt);
+    }));
     expect(committed.terminal).toBe(true);
     expect(await db.$queryRaw`SELECT public.valid_connector_page_dispatch(${committed.receiptId}::uuid) AS valid`)
       .toEqual([{ valid: false }]);
@@ -452,13 +472,13 @@ describe("durable Jira connector runtime", () => {
       claimGeneration: rateLimitedJob.claimGeneration,
       retryAfterMs: 2000,
     })).toBe(true);
-    const deferredState = await db.$queryRaw<{ state: string; availableAt: Date; credentialState: string }[]>`
-      SELECT j.state,j."availableAt",c.state AS "credentialState"
+    const deferredState = await db.$queryRaw<{ state: string; availableAt: Date; credentialState: string; checkedAt: Date }[]>`
+      SELECT j.state,j."availableAt",c.state AS "credentialState",clock_timestamp() AS "checkedAt"
       FROM public."ConnectorSyncJob" j
       JOIN public."ConnectorCredential" c ON c."customerId"=j."customerId" AND c."sourceId"=j."sourceId" AND c.purpose='jira_oauth'
       WHERE j."customerId"=${customerId}::uuid AND j.id=${rateLimitedJob.jobId}::uuid`;
     expect(deferredState[0]?.state).toBe("READY");
-    expect(deferredState[0]?.availableAt.getTime()).toBeGreaterThan(Date.now());
+    expect(deferredState[0]?.availableAt.getTime()).toBeGreaterThan(deferredState[0]!.checkedAt.getTime());
     expect(deferredState[0]?.credentialState).toBe("ACTIVE");
     const retryAudit = await db.auditEvent.findMany({
       where: { customerId, correlationId: rateLimitedJob.jobId },
@@ -474,8 +494,7 @@ describe("durable Jira connector runtime", () => {
     });
     // Simulate a crash after the atomic OAuth/job transaction and before any worker follow-up.
     expect(await runtime.claimNextJob(customerId)).toBeNull();
-    await new Promise<void>((resolve) => setTimeout(resolve, 2100));
-    rateLimitedJob = await runtime.claimNextJob(customerId);
+    rateLimitedJob = await claimAfterRetry(customerId, rateLimitedWebhook.jobId);
     expect(rateLimitedJob?.jobId).toBe(rateLimitedWebhook.jobId);
     expect(rateLimitedJob?.claimGeneration).toBe(2);
     for (let attempt = 2; attempt <= 5; attempt++) {
@@ -489,8 +508,7 @@ describe("durable Jira connector runtime", () => {
       });
       expect(failure.state).toBe(attempt < 5 ? "READY" : "FAILED");
       if (attempt < 5) {
-        await new Promise<void>((resolve) => setTimeout(resolve, 1000 * 2 ** (attempt - 1) + 100));
-        rateLimitedJob = await runtime.claimNextJob(customerId);
+        rateLimitedJob = await claimAfterRetry(customerId, rateLimitedWebhook.jobId);
         expect(rateLimitedJob?.jobId).toBe(rateLimitedWebhook.jobId);
       }
     }

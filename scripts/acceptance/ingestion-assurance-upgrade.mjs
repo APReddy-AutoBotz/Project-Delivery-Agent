@@ -297,7 +297,8 @@ export async function verifyIngestionAssuranceUpgrade(sourceUrl) {
       job = await claimReassessmentFixtureJob(runtime, customerId, delivery.jobId);
       state = await ingestion.readConnectorSyncSnapshot(customerId, job.jobId, job.claimGeneration);
     }
-    const observedAt = new Date().toISOString();
+    const [observedClock] = await db.$queryRaw`SELECT clock_timestamp() AS now`;
+    const observedAt = observedClock.now.toISOString();
     await ingestion.persistConnectorPageForJob({ customerId, jobId: job.jobId, expectedClaimGeneration: job.claimGeneration,
       expectedConfigRevision: state.configRevision, expectedMappingRevision: state.mappingRevision,
       expectedCursorRevision: state.cursorRevision, expectedGeneration: state.generation,
@@ -307,7 +308,8 @@ export async function verifyIngestionAssuranceUpgrade(sourceUrl) {
         observations: [{ factType: "jira.status", value: { type: "text", value: "Synthetic legacy proposal" } }],
       }] } });
     const [cause] = await db.ingestionProjectReassessment.findMany({ where: { projectId } });
-    assert(cause && cause.availableAt <= new Date());
+    const [eligibilityClock] = await db.$queryRaw`SELECT clock_timestamp() AS now`;
+    assert(cause && cause.availableAt <= eligibilityClock.now);
     assert.equal(await updates.scanScheduledProjects(1), 0);
     assert.deepEqual(await db.ingestionProjectReassessment.findUnique({ where: { id: cause.id } }), cause);
     assert.equal((await db.$queryRaw`SELECT count(*)::int AS n FROM public."ProjectUpdateAssessment"`)[0].n, 0);
