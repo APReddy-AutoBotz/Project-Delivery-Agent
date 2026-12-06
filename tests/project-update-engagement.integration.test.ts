@@ -143,8 +143,8 @@ async function processOnBusinessDay(updates: DatabaseProjectUpdateRepository) {
   const plan = repository.notificationCalendar.bind(repository);
   // Use a Monday for the calendar check only. Claims, captures and audit
   // records still use PostgreSQL's live clock.
-  const calendar = vi.spyOn(repository, "notificationCalendar").mockImplementation((stage, policy) =>
-    plan(stage, policy, "2026-11-30T12:00:00.000Z"));
+  const planOnMonday: typeof plan = (stage, policy) => plan(stage, policy, "2026-11-30T12:00:00.000Z");
+  const calendar = vi.spyOn(repository, "notificationCalendar").mockImplementation(planOnMonday);
   try {
     return await updates.processEngagements(1);
   } finally {
