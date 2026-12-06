@@ -301,6 +301,7 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   await expect(approval).toContainText("Confirmation ID " + approvalId);
   await expect(approval).toContainText("Record the owner’s confirmed API access status against the blocker.");
   await expect(approval).toContainText("Atlas project update workflow");
+  await expect(approval).toContainText("Material change requiring project manager approval");
   await expect(approval.getByText("pm-atlas", { exact: true })).toBeVisible();
   await expect(approval).toContainText("Recording the approved comment updates the Atlas fixture and creates a simulated receipt.");
   await expect(approval).not.toContainText(text);

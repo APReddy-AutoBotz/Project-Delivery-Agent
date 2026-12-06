@@ -40109,6 +40109,28 @@
                         }
                       ]
                     },
+                    "approvalPolicy": {
+                      "type": "object",
+                      "properties": {
+                        "riskClass": {
+                          "type": "string",
+                          "enum": [
+                            "MATERIAL"
+                          ]
+                        },
+                        "approvalClass": {
+                          "type": "string",
+                          "enum": [
+                            "PROJECT_MANAGER"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "riskClass",
+                        "approvalClass"
+                      ],
+                      "additionalProperties": false
+                    },
                     "accessStatus": {
                       "type": "string",
                       "enum": [
@@ -40689,6 +40711,28 @@
                           "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
                         }
                       ]
+                    },
+                    "approvalPolicy": {
+                      "type": "object",
+                      "properties": {
+                        "riskClass": {
+                          "type": "string",
+                          "enum": [
+                            "MATERIAL"
+                          ]
+                        },
+                        "approvalClass": {
+                          "type": "string",
+                          "enum": [
+                            "PROJECT_MANAGER"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "riskClass",
+                        "approvalClass"
+                      ],
+                      "additionalProperties": false
                     },
                     "accessStatus": {
                       "type": "string",

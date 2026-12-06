@@ -386,6 +386,13 @@ Atlas browser journey checks this context and verifies the revised current
 comment and retained draft after a fixture change. Customer Jira approval and
 execution remain open in Issue #10. Roll back by reverting the web change.
 
+For FR-APP-001 and FR-APP-005, the Atlas comment policy classifies the action as
+material and requires the project manager assigned in the current update
+policy. Capture and PM review use that same approval class, and the proposal
+shows it alongside the assigned approver. The existing Atlas browser journey
+checks the displayed class and the assigned PM decision. Older saved proposals
+use the same policy when read. Revert the API and web together to roll back.
+
 ## Source freshness on the management snapshot
 
 For FR-RPT-007 and INT-RPT-002, show when the owner submitted the reply saved

@@ -475,6 +475,7 @@ const projectUpdateScheduleFixture = projectUpdateSchedulePreviewSchema.parse({
 const atlasApprovalFixture = {
   approvalId: project.id, responseId: project.id, replyReceivedAt: "2026-10-01T12:01:00.000Z",
   confirmedBy: "owner-atlas", approver: "pm-atlas", accessStatus: "ACCESS_PENDING" as const,
+  approvalPolicy: { riskClass: "MATERIAL", approvalClass: "PROJECT_MANAGER" } as const,
   target: "ATLAS-248" as const, currentComment: null, proposedComment: "API access is pending.",
   sourceRevision: 0, expiresAt: "2026-10-02T12:00:00.000Z", decision: "PENDING" as const, receipt: null,
 };
@@ -1190,7 +1191,8 @@ it("CI-FND-001: every actual serialized success matches its published schema and
   await request(`/api/project-update-invitations/${project.id}`, 200, manager);
   await request(`/api/project-update-invitations/${project.id}/atlas-confirmation`, 200, manager, "POST",
     { responseId: project.id, accessStatus: "ACCESS_PENDING" });
-  await request(`/api/projects/${project.id}/atlas-approval`, 200, manager);
+  expect(await request(`/api/projects/${project.id}/atlas-approval`, 200, manager))
+    .toHaveProperty("approvalPolicy", atlasApprovalFixture.approvalPolicy);
   await request(`/api/projects/${project.id}/atlas-approval`, 200, manager, "POST",
     { approvalId: project.id, decision: "APPROVED", proposedComment: "API access is still pending. Recheck the forecast after access is granted." });
   await request(`/api/projects/${project.id}/atlas-comment-receipt`, 200, manager, "POST",

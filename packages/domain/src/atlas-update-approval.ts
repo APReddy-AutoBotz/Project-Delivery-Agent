@@ -18,6 +18,10 @@ export const atlasSpreadsheetOrigin = "https://atlas-spreadsheet.example.test";
 export const atlasJiraOrigin = "https://atlas-fixture.example.test";
 export const atlasSpreadsheetRow = "ATLAS-DELIVERY";
 export const atlasCommentTemplate = "atlas-comment@1";
+export const atlasCommentApprovalPolicy = {
+  riskClass: "MATERIAL",
+  approvalClass: "PROJECT_MANAGER",
+} as const;
 export const atlasAccessStatusSchema = z.enum(["ACCESS_PENDING", "ACCESS_RESTORED"]);
 export const atlasSuggestionStatusSchema = z.enum(["ACCESS_PENDING", "ACCESS_RESTORED", "NEEDS_CLARIFICATION"]);
 export type AtlasAccessStatus = z.infer<typeof atlasAccessStatusSchema>;
@@ -109,6 +113,10 @@ export const atlasApprovalViewSchema = z.strictObject({
   }).optional(),
   confirmedBy: canonicalSubjectSchema,
   approver: canonicalSubjectSchema,
+  approvalPolicy: z.strictObject({
+    riskClass: z.literal(atlasCommentApprovalPolicy.riskClass),
+    approvalClass: z.literal(atlasCommentApprovalPolicy.approvalClass),
+  }).optional(),
   accessStatus: atlasAccessStatusSchema,
   target: z.literal("ATLAS-248"),
   currentComment: atlasProposedCommentSchema.nullable(),
