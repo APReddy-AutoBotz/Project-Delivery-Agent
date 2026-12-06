@@ -277,7 +277,8 @@ it(
   const f = await captureFixture(true);
   const { projectId } = f, customerId = f.admin.customerId;
   const pm: Actor = { customerId, subject: f.change.escalationRecipientSubject, roles: ["project_manager"] };
-  const prior = new Date(f.now.getTime() - 7200000);
+  // Leave enough time for a weekend due date to roll forward before the live outbox claim.
+  const prior = new Date(f.now.getTime() - 4 * 24 * 60 * 60 * 1000);
   for (const factType of ["project.status", "project.forecast"]) {
     const statement = await f.append(factType, prior);
     const sourceId = statement.entry.sourceId;
