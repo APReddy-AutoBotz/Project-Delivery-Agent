@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import {
   mkdirSync,
   writeFileSync,
@@ -23,6 +23,12 @@ import { verifyCsvComparisonPrototype } from "./acceptance/csv-comparison-protot
 import { verifyXlsxReceiptCodec } from "./acceptance/xlsx-receipt-codec.mjs";
 import { withSourceAdmissionRole } from "./acceptance/source-admission-role.mjs";
 import { Pool } from "./acceptance/common.mjs";
+const [, , suiteArgument, ...extraArguments] = process.argv;
+const selectedSuite = suiteArgument === undefined ? undefined : relative(process.cwd(), resolve(suiteArgument)).replaceAll("\\", "/");
+if (extraArguments.length || (selectedSuite !== undefined &&
+    (!/^tests\/[a-z0-9-]+\.integration\.test\.ts$/.test(selectedSuite) || !existsSync(selectedSuite))))
+  throw new Error("Pass one existing tests/<suite>.integration.test.ts file, or no argument for the full suite");
+
 const source = assertSyntheticDatabaseUrl(
   process.env.PDAA_DATABASE_URL ?? "",
   "pdaa",
@@ -41,7 +47,7 @@ const prefixNineUpgrade = await verifyIngestionPrefixNineUpgrade(
 );
 const ingestionAssuranceUpgrade = await verifyIngestionAssuranceUpgrade(process.env.PDAA_DATABASE_URL);
 const evidencePath = "artifacts/database-validation.json";
-if (existsSync(evidencePath))
+if (!selectedSuite && existsSync(evidencePath))
   renameSync(
     evidencePath,
     "artifacts/database-validation-retained-" + randomUUID() + ".json",
@@ -693,9 +699,7 @@ writeFileSync(escalationFixturePath, JSON.stringify(escalationFixture),
 env.PDAA_ESCALATION_FIXTURE_PATH = escalationFixturePath;
 env.PDAA_ESCALATION_CUSTOMER_ID = escalationFixture.customerId;
 
-await withSourceAdmissionRole(source.toString(), () => node([
-  "node_modules/vitest/vitest.mjs",
-  "run",
+const fullSuite = [
   "tests/database.integration.test.ts",
   "tests/restore-session-check.integration.test.ts",
   "tests/project-facts.integration.test.ts",
@@ -723,13 +727,18 @@ await withSourceAdmissionRole(source.toString(), () => node([
   "tests/connector-runtime.integration.test.ts",
   "tests/ingestion-reassessment.integration.test.ts",
   "tests/project-evidence.integration.test.ts",
+];
+await withSourceAdmissionRole(source.toString(), () => node([
+  "node_modules/vitest/vitest.mjs",
+  "run",
+  ...(selectedSuite ? [selectedSuite] : fullSuite),
   "--no-file-parallelism",
 ]));
-console.log(
-  "Isolated database migration, repeat deployment, seed and integration checks passed.",
-);
-mkdirSync("artifacts", { recursive: true });
-writeFileSync(
+console.log(selectedSuite
+  ? "Selected synthetic database suite passed: " + selectedSuite
+  : "Isolated database migration, repeat deployment, seed and integration checks passed.");
+if (!selectedSuite) mkdirSync("artifacts", { recursive: true });
+if (!selectedSuite) writeFileSync(
   evidencePath,
   JSON.stringify(
     {
