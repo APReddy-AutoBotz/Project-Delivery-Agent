@@ -8,7 +8,7 @@ with one active response and the status and forecast fields already supported
 by human confirmation. Use the same project, reviewer, retention and source
 checks as capture review before and after the provider call. Apply the earliest
 invitation, request content and reply retention deadline at both audit writes.
-Run the provider outside repository transactions. Treat the reply as untrusted data.
+Wait for the provider response outside repository transactions. Treat the reply as untrusted data.
 
 Use a first-party structured interface shared by a deterministic fixture and
 an operator-configured private endpoint. The initial routing policy permits an
@@ -155,7 +155,9 @@ untouched.
 
 For FR-ADM-008, NFR-PRV-002/003 and AC-PRV-001, use the existing provider
 selection ID and revision to check the routing policy after recording the
-start and immediately before dispatch. A changed selection prevents the
+start. Hold the existing provider-selection lock from the recheck through
+handoff to the managed adapter. Release it before waiting for the response.
+Use the same lock through the terminal audit commit. A changed selection prevents the
 original request from going to either provider. If the operator changes
 the selection while the call is in flight, withhold its suggestions.
 Selecting Off and then restoring the same provider still changes the
@@ -165,5 +167,6 @@ Keep the retained reply available for manual review. The existing audit
 events record the original profile and selection revision and record the
 known routing-change outcome without response content. Verify both cases
 using the current native engagement test and the customer adapter's inert
-transport fixture. No schema, dependency or connector scope changes.
+transport fixture. Confirm that the database holds the selection lock at
+handoff and terminal audit commit. No schema, dependency or connector scope changes.
 Reverting the change restores the earlier routing checks.

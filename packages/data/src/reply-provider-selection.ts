@@ -9,6 +9,7 @@ import {
 } from "@pdaa/domain";
 
 const event = "ai.reply_provider.selected";
+const lockKey = (customerId: string) => "reply-provider-selection:" + customerId;
 
 export class DatabaseReplyProviderSelection {
   private readonly customerId: string;
@@ -42,9 +43,11 @@ export class DatabaseReplyProviderSelection {
     return this.view(await this.readSelection(this.db));
   }
 
-  async resolve(customerId: string, tx: Pick<Prisma.TransactionClient, "$queryRaw"> = this.db) {
+  async resolve(customerId: string, tx?: Pick<Prisma.TransactionClient, "$queryRaw">) {
     if (customerId.toLowerCase() !== this.customerId) return undefined;
-    const { providerId, revision } = await this.readSelection(tx);
+    // Dispatch and audit use the same lock as configuration changes.
+    if (tx) await tx.$queryRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${lockKey(this.customerId)},0)) IS NULL AS locked`;
+    const { providerId, revision } = await this.readSelection(tx ?? this.db);
     const interpreter = providerId === null ? undefined : this.approved.get(providerId);
     return { providerId, interpreter, revision };
   }
@@ -71,8 +74,7 @@ export class DatabaseReplyProviderSelection {
     if (command.providerId !== null && !this.approved.has(command.providerId))
       return { state: "UNAPPROVED" } as const;
     return this.db.$transaction(async (tx) => {
-      const lockKey = "reply-provider-selection:" + this.customerId;
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey},0)) IS NULL AS locked`;
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey(this.customerId)},0)) IS NULL AS locked`;
       const current = await this.readSelection(tx);
       if (current.revision !== command.expectedRevision) return { state: "STALE" } as const;
       if (current.providerId === command.providerId)

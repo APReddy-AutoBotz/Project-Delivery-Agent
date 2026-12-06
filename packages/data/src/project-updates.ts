@@ -2375,30 +2375,31 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         }, input.captureFence);
       return { ...input, runId };
     }, "ReadCommitted");
-    const canDispatch = await this.transaction(async (tx) => {
-      const currentRouting = await routingIsCurrent(tx);
-      if (await this.now(tx) >= previous.captureFence.expiresAt) throw new ProjectUpdateError("CONFLICT");
-      return currentRouting;
-    }, "ReadCommitted");
-    let suggestions: CapturedReplyInterpretation["suggestions"] = [];
-    let outcome = "ROUTING_CHANGED";
-    if (canDispatch) {
-      outcome = "UNAVAILABLE";
+    const routingChanged = { suggestions: [], outcome: "ROUTING_CHANGED" };
+    const interpret = async () => {
       try {
         const output = await interpreter.interpret(previous.text, previous.allowed);
-        suggestions = readGroundedReplySuggestions(previous.text, previous.allowed, output);
-        outcome = suggestions.length ? "PROPOSED" : "MANUAL_REVIEW";
-      } catch { /* Manual review remains available. */ }
-    }
+        const suggestions = readGroundedReplySuggestions(previous.text, previous.allowed, output);
+        return { suggestions, outcome: suggestions.length ? "PROPOSED" : "MANUAL_REVIEW" };
+      } catch {
+        return { suggestions: [], outcome: "UNAVAILABLE" };
+      }
+    };
+    const dispatch = await this.transaction(async (tx) => {
+      const currentRouting = await routingIsCurrent(tx);
+      if (await this.now(tx) >= previous.captureFence.expiresAt) throw new ProjectUpdateError("CONFLICT");
+      if (!currentRouting) return null;
+      // A managed interpreter hands off while the selection lock is held.
+      // Return the promise without awaiting the provider response in this transaction.
+      return { completion: providerId === null ? undefined : interpret() };
+    }, "ReadCommitted");
+    const result = dispatch ? await (dispatch.completion ?? interpret()) : routingChanged;
 
     return this.transaction(async (tx) => {
       const latest = await readReply(tx);
       if (latest.captureFence.generation !== previous.captureFence.generation || latest.text !== previous.text ||
           JSON.stringify(latest.allowed) !== JSON.stringify(previous.allowed)) throw new ProjectUpdateError("CONFLICT");
-      if (canDispatch && !await routingIsCurrent(tx)) {
-        suggestions = [];
-        outcome = "ROUTING_CHANGED";
-      }
+      const { suggestions, outcome } = dispatch && !await routingIsCurrent(tx) ? routingChanged : result;
       await this.engagementAudit(tx, current, projectId, correlationId, "project_update.response.interpreted", {
         projectId, requestId, responseId, ...aiAssistedAudit, ...metadata, ...routingAudit, outcome, runId: previous.runId,
         proposedFactTypes: suggestions.map(({ factType }) => factType),

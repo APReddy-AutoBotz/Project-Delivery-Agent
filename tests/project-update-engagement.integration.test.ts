@@ -508,9 +508,27 @@ it(
     expect(await chooseProvider(null, revision + 2)).toMatchObject({ state: "SELECTED" });
     return complete({ suggestions: [proposed[1]] });
   });
+  let routingTransactions = 0;
+  const observeLock = { ...apiDatabase, $transaction: (
+    operation: Parameters<typeof apiDatabase.$transaction>[0], options: unknown,
+  ) => apiDatabase.$transaction(async (tx) => {
+    const step = ++routingTransactions;
+    const result = await operation(tx);
+    if (step === 2 || step === 3) {
+      expect(transport).toHaveBeenCalledTimes(5);
+      const key = "reply-provider-selection:" + customerId;
+      const [lock] = await db.$queryRaw<{ available: boolean }[]>`
+        SELECT pg_try_advisory_xact_lock(hashtextextended(${key},0)) AS available`;
+      expect(lock?.available).toBe(false);
+    }
+    return result;
+  }, options) };
+  const observedReader = new DatabaseProjectUpdateRepository(observeLock as never, f.service, f.zones,
+    () => ({ globalShadowMode: "false", configuration: f.configuration }), false, reloadedProvider);
   const blockedResult = randomUUID();
-  await expect(reader.interpretCapturedReply(f.admin, projectId, command, blockedResult))
+  await expect(observedReader.interpretCapturedReply(f.admin, projectId, command, blockedResult))
     .resolves.toEqual({ ...interpretation, suggestions: [] });
+  expect(routingTransactions).toBe(3);
   expect(transport).toHaveBeenCalledTimes(5);
   expect(await outcome(blockedResult)).toMatchObject({ detail: { providerId: "alternate",
     providerSelectionRevision: revision + 2, outcome: "ROUTING_CHANGED", proposedFactTypes: [] } });
