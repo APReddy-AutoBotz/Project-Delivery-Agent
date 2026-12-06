@@ -1102,12 +1102,14 @@ it("SEC-ADM-004: customer OIDC system administrators can select and check an app
   await customer.app.listen(0, "127.0.0.1");
   const address = await customer.app.getUrl();
   const [operatorToken, pmoToken] = await Promise.all([token("operators"), token("pmo")]);
+  let responseCorrelationId: string | null = null;
   const send = async (path: string, auth: string, body?: unknown) => {
     const response = await fetch(address + "/api/platform" + path, {
       method: body === undefined ? "GET" : "POST",
       headers: { Authorization: "Bearer " + auth, "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+    responseCorrelationId = response.headers.get("x-request-id");
     return { status: response.status, body: await response.json() };
   };
   try {
@@ -1121,8 +1123,13 @@ it("SEC-ADM-004: customer OIDC system administrators can select and check an app
       status: 200, body: { state: "AVAILABLE" },
     });
     expect(customerProvider.check).toHaveBeenCalledTimes(1);
-    expect(recordCheck).toHaveBeenCalledWith(expect.objectContaining({ subject: "operators" }),
-      { providerId: "fixture-a", revision: 1 }, "AVAILABLE", expect.any(String));
+    expect(responseCorrelationId).toEqual(expect.any(String));
+    expect(recordCheck).toHaveBeenNthCalledWith(1, expect.objectContaining({ subject: "operators" }),
+      { providerId: "fixture-a", revision: 1 }, "STARTED", responseCorrelationId);
+    expect(recordCheck).toHaveBeenNthCalledWith(2, expect.objectContaining({ subject: "operators" }),
+      { providerId: "fixture-a", revision: 1 }, "AVAILABLE", responseCorrelationId);
+    expect(recordCheck.mock.invocationCallOrder[0]!).toBeLessThan(customerProvider.check.mock.invocationCallOrder[0]!);
+    expect(customerProvider.check.mock.invocationCallOrder[0]!).toBeLessThan(recordCheck.mock.invocationCallOrder[1]!);
     customerProvider.check.mockRejectedValueOnce(new Error("Private provider failure"));
     expect(await send("/reply-provider/check", operatorToken, { expectedRevision: 1 })).toEqual({
       status: 200, body: { state: "UNAVAILABLE" },
@@ -1133,12 +1140,19 @@ it("SEC-ADM-004: customer OIDC system administrators can select and check an app
     expect(await send("/reply-provider/check", operatorToken, { expectedRevision: 1 })).toEqual({
       status: 200, body: { state: "UNAVAILABLE" },
     });
+    expect(customerProvider.check).toHaveBeenCalledTimes(2);
+    expect(recordCheck).toHaveBeenLastCalledWith(expect.objectContaining({ subject: "operators" }),
+      { providerId: "fixture-a", revision: 1 }, "STARTED", responseCorrelationId);
+    recordCheck.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Private audit failure"));
+    expect(await send("/reply-provider/check", operatorToken, { expectedRevision: 1 })).toEqual({
+      status: 200, body: { state: "UNAVAILABLE" },
+    });
     expect((await send("/reply-provider/selection", operatorToken, { providerId: null, expectedRevision: 1 })).status).toBe(200);
     expect(await send("/reply-provider/check", operatorToken, { expectedRevision: 2 })).toEqual({
       status: 200, body: { state: "NOT_CONFIGURED" },
     });
     expect(customerProvider.check).toHaveBeenCalledTimes(3);
-    expect(recordCheck).toHaveBeenCalledTimes(3);
+    expect(recordCheck).toHaveBeenCalledTimes(7);
   } finally {
     selectedReplyProvider = { providerId: "fixture-a", revision: 1 };
     await customer.app.close();

@@ -50,13 +50,15 @@ export class DatabaseReplyProviderSelection {
   }
 
   async recordCheck(actor: Actor, selection: { providerId: string; revision: number },
-    outcome: "AVAILABLE" | "UNAVAILABLE", correlationId: string) {
+    outcome: "STARTED" | "AVAILABLE" | "UNAVAILABLE", correlationId: string) {
     const interpreter = this.approved.get(selection.providerId);
     if (actor.customerId.toLowerCase() !== this.customerId || !actor.roles.includes("system_admin") || !interpreter)
       throw new Error("Reply provider check audit denied");
     const metadata = capturedReplyInterpreterMetadataSchema.parse(interpreter.metadata);
     await this.db.$transaction((tx) => tx.auditEvent.create({ data: {
-      customerId: this.customerId, actor: actor.subject, event: "ai.reply_provider.checked", correlationId,
+      customerId: this.customerId, actor: actor.subject,
+      event: outcome === "STARTED" ? "ai.reply_provider.check_started" : "ai.reply_provider.checked",
+      correlationId,
       detail: { providerId: selection.providerId, revision: selection.revision, ...metadata,
         actorKind: "human", actionKind: "ai_assisted",
         purpose: "REPLY_PROVIDER_CHECK", sourceIds: [], outcome },

@@ -152,7 +152,7 @@ type ReplyProviderSelection = {
     { state: "DENIED" | "UNAPPROVED" | "STALE" }
   >;
   recordCheck(actor: Actor, selection: { providerId: string; revision: number },
-    outcome: "AVAILABLE" | "UNAVAILABLE", correlationId: string): Promise<void>;
+    outcome: "STARTED" | "AVAILABLE" | "UNAVAILABLE", correlationId: string): Promise<void>;
 };
 
 // NFR-SEC-001: body-parser 2.4 adds zstd. Preserve the prior encodings on
@@ -410,21 +410,27 @@ class FoundationController {
       throw new ConflictException("Reply provider selection changed");
     const interpreter = managed ? binding?.interpreter : this.replyInterpreter;
     if (binding !== null && !interpreter) return { state: "NOT_CONFIGURED" } as const;
+    const checkAudit = requiresRevision && binding?.providerId
+      ? { store: managed, profile: { providerId: binding.providerId, revision: binding.revision } }
+      : null;
     const sample = "Status: Synthetic integration checks are on track.";
     const allowed = ["project.status"] as const;
     let state: "AVAILABLE" | "UNAVAILABLE" = "UNAVAILABLE";
     try {
-      if (interpreter?.check) {
-        if (await interpreter.check()) state = "AVAILABLE";
-      } else if (interpreter && synthetic) {
-        const output = await interpreter.interpret(sample, allowed);
-        if (readGroundedReplySuggestions(sample, allowed, output).length === 1) state = "AVAILABLE";
-      }
-    } catch { /* Provider failures stay inside the configured boundary. */ }
-    if (requiresRevision && binding?.providerId) {
+      if (checkAudit)
+        await checkAudit.store.recordCheck(actor, checkAudit.profile, "STARTED", req.correlationId);
       try {
-        await managed.recordCheck(actor, { providerId: binding.providerId, revision: binding.revision }, state, req.correlationId);
-      } catch { state = "UNAVAILABLE"; }
+        if (interpreter?.check) {
+          if (await interpreter.check()) state = "AVAILABLE";
+        } else if (interpreter && synthetic) {
+          const output = await interpreter.interpret(sample, allowed);
+          if (readGroundedReplySuggestions(sample, allowed, output).length === 1) state = "AVAILABLE";
+        }
+      } catch { /* Provider failures stay inside the configured boundary. */ }
+      if (checkAudit)
+        await checkAudit.store.recordCheck(actor, checkAudit.profile, state, req.correlationId);
+    } catch {
+      state = "UNAVAILABLE";
     }
     operationalLog(state === "AVAILABLE" ? "ai.reply_provider_check.available" : "ai.reply_provider_check.unavailable",
       { correlationId: req.correlationId });
