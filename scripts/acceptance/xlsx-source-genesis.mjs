@@ -143,7 +143,8 @@ export async function proveXlsxSourceGenesis(
     await denied(birth, [source, customer], /Workbook source owner required/u);
     await client.query("SET LOCAL ROLE pdaa_migrate");
     await client.query(birth, [source, customer]);
-    const createdAt = new Date();
+    // The audit column lacks a time zone. Send the same UTC value to both columns.
+    const createdAt = new Date().toISOString();
     await client.query(
       `INSERT INTO public."AuditEvent" (id,"customerId",actor,event,"correlationId","occurredAt",detail)
       VALUES ($1,$2,$3,'ingestion.configuration.changed',$4,$5,$6)`,

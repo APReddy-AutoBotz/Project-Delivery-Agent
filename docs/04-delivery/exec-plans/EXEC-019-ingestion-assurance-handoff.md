@@ -59,6 +59,12 @@ publication, interpretation/approval execution, engagement activation, outbound
 message, provider/model call, new connector scope or dependency is included.
 OD-013/014 remain in force. Preserve Antigravity styling and existing product forms.
 
+Webhook receipts and automatically scheduled jobs use the PostgreSQL clock for
+queue timestamps. The worker uses that same clock for availability, leases,
+cursor reset, page persistence and expiry. The existing AC-CON-004 integration
+case advances the application clock and checks immediate claims, cursor reset
+and page persistence. Duplicate delivery continues to reuse its receipt.
+
 ## Verified current boundary
 
 acceptWebhook authenticates and deduplicates into ConnectorSyncJob. The runtime

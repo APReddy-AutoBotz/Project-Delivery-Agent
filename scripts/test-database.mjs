@@ -22,7 +22,8 @@ import { seedEscalationHistory } from "./acceptance/escalation-history.mjs";
 import { verifyCsvComparisonPrototype } from "./acceptance/csv-comparison-prototype.mjs";
 import { verifyXlsxReceiptCodec } from "./acceptance/xlsx-receipt-codec.mjs";
 import { withSourceAdmissionRole } from "./acceptance/source-admission-role.mjs";
-import { Pool } from "./acceptance/common.mjs";
+import { alignSyntheticFixtureOwnership, Pool } from "./acceptance/common.mjs";
+import { applyBusinessTableGrants } from "../packages/operations/dist/business-grants.js";
 const selectedSuites = process.argv.slice(2).map((suite) =>
   relative(process.cwd(), resolve(suite)).replaceAll("\\", "/"));
 if (selectedSuites.some((suite) =>
@@ -686,8 +687,21 @@ async function verifyHealthAssessmentRetention(databaseUrl) {
     await db.$disconnect();
   }
 }
-const engagementStorage = await verifyUpdateEngagementStorage(source.toString());
-await verifyHealthAssessmentRetention(source.toString());
+let engagementStorage;
+if (fullRun) {
+  engagementStorage = await verifyUpdateEngagementStorage(source.toString());
+  await verifyHealthAssessmentRetention(source.toString());
+} else {
+  // Match the runtime grants used by integration tests without running the
+  // separate populated engagement and retention rehearsals.
+  await alignSyntheticFixtureOwnership(source.toString());
+  const grantPool = new Pool({ connectionString: source.toString() });
+  try {
+    await applyBusinessTableGrants(grantPool);
+  } finally {
+    await grantPool.end();
+  }
+}
 
 // Guard-valid stored request/reminder/PM history is prepared outside timed view
 // tests. The private fixture is not part of the published database receipt.
