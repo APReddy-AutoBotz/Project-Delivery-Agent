@@ -1,5 +1,14 @@
 # Document Control
 
+## STORY-035 outbound shadow software acceptance, 2026-12-06
+
+Under the Product Owner's existing controller delegation, accept STORY-035
+for AC-APP-006 after independent review, required checks and verified merge
+of this record. The [executed evidence](../04-delivery/exec-plans/EXEC-073-outbound-shadow-controls.md#software-acceptance)
+covers installation and project controls, both supported outbound operations,
+and read-only Jira connection and discovery. Customer SMTP and Jira activation
+retain their release gates.
+
 ## STORY-031 report-run fact set software acceptance, 2026-11-27
 
 Under the Product Owner's existing delegation, the controller accepts

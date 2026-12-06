@@ -842,9 +842,15 @@ stories:
   - PR-014
   acceptance_criteria:
   - AC-APP-006
-  status: planned
+  status: accepted
   release: R1
   github_issue: https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/14
+  pull_requests:
+  - https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/285
+  - https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/295
+  - https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/296
+  implementation_evidence:
+  - docs/04-delivery/exec-plans/EXEC-073-outbound-shadow-controls.md
 - id: STORY-036
   epic: EPIC-10
   title: Implement backup, restore and upgrade runbook
