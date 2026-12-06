@@ -51,6 +51,7 @@ export type AtlasCommentReceipt = z.infer<typeof atlasCommentReceiptSchema>;
 export const atlasCommentAuditEvents = {
   decision: "atlas_demo.approval.decided",
   attempt: "atlas_demo.comment.attempt_started",
+  conflicted: "atlas_demo.comment.source_conflict",
   shadowed: "atlas_demo.comment.shadow_suppressed",
   unverified: "atlas_demo.comment.reconciliation_unverified",
   receipt: "atlas_demo.comment.recorded",
@@ -70,8 +71,8 @@ export const atlasCommentAuditPageSchema = z.strictObject({
     id: z.uuid(), approvalId: z.uuid(), decisionId: z.uuid(), correlationId: z.uuid(), attemptId: z.uuid().nullable(),
     actor: canonicalSubjectSchema, event: atlasCommentAuditEvent, occurredAt: z.iso.datetime({ precision: 3 }),
     actorKind: z.literal("human").optional(),
-    outcome: z.enum(["APPROVED", "REJECTED", "ATTEMPT_STARTED", "SHADOWED", "UNVERIFIED", "SIMULATED"]),
-    errorClass: z.union([atlasCommentAuditError, z.null()]),
+    outcome: z.enum(["APPROVED", "REJECTED", "ATTEMPT_STARTED", "SOURCE_CONFLICT", "SHADOWED", "UNVERIFIED", "SIMULATED"]),
+    errorClass: z.union([atlasCommentAuditError, z.literal("SOURCE_CHANGED"), z.null()]),
     sourceRevision: z.int().nonnegative().nullable(), fixtureRevision: z.int().min(1).nullable(),
   })).max(projectReportAuditPageSize),
 });

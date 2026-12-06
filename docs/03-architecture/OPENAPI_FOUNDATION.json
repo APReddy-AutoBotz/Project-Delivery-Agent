@@ -51774,6 +51774,7 @@
               "enum": [
                 "atlas_demo.approval.decided",
                 "atlas_demo.comment.attempt_started",
+                "atlas_demo.comment.source_conflict",
                 "atlas_demo.comment.shadow_suppressed",
                 "atlas_demo.comment.reconciliation_unverified",
                 "atlas_demo.comment.recorded"
@@ -51892,6 +51893,7 @@
                             "enum": [
                               "atlas_demo.approval.decided",
                               "atlas_demo.comment.attempt_started",
+                              "atlas_demo.comment.source_conflict",
                               "atlas_demo.comment.shadow_suppressed",
                               "atlas_demo.comment.reconciliation_unverified",
                               "atlas_demo.comment.recorded"
@@ -51914,6 +51916,7 @@
                               "APPROVED",
                               "REJECTED",
                               "ATTEMPT_STARTED",
+                              "SOURCE_CONFLICT",
                               "SHADOWED",
                               "UNVERIFIED",
                               "SIMULATED"
@@ -51928,6 +51931,12 @@
                                   "MATCH_NOT_FOUND",
                                   "AMBIGUOUS_MATCH",
                                   "EFFECT_MISMATCH"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "SOURCE_CHANGED"
                                 ]
                               },
                               {

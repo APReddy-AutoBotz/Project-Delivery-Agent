@@ -1124,6 +1124,66 @@ async function assertCalendarOutcome(engagementId: string) {
   if (weekend) expect(outcome.availableAt.getTime()).toBeGreaterThan(claimed[0].recordedAt.getTime());
 }
 
+it("INT-AUD-008: records a source conflict after an Atlas attempt starts", async () => {
+  const f = await seedEscalationHistory(url, { isolatedCustomer: true, atlasApproval: true, atlasIntake: false });
+  const { customerId, projectId } = f;
+  const owner = f.owner as Actor, pm = f.pm as Actor, admin = f.admin as Actor;
+  const reply = await db.projectUpdateResponse.findFirstOrThrow({ where: { requestId: f.request.requestId } });
+  const options = () => ({ globalShadowMode: "false", configuration: f.configuration });
+  const updates = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones, options, true);
+  const { approvalId } = await updates.confirmAtlasReply(owner, f.request.locator,
+    { responseId: reply.id, accessStatus: "ACCESS_PENDING" }, randomUUID());
+  await updates.decideAtlasApproval(pm, projectId, { approvalId, decision: "APPROVED" }, randomUUID());
+
+  const correlationId = randomUUID();
+  const currentComment = "Infrastructure revised its access verification plan.";
+  let insertFixtureChange = true;
+  const dispatchDatabase = { ...apiDatabase, $transaction: async (...args: Parameters<typeof apiDatabase.$transaction>) => {
+    const result = await apiDatabase.$transaction(...args);
+    if (insertFixtureChange) {
+      insertFixtureChange = false;
+      await db.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM public."Project" WHERE "customerId"=${customerId}::uuid
+          AND id=${projectId}::uuid FOR UPDATE`;
+        await tx.auditEvent.create({ data: {
+          customerId, actor: "atlas-jira-fixture", event: "atlas_demo.fixture.changed", correlationId: randomUUID(),
+          detail: { projectId, fixtureRevision: 1, comment: currentComment },
+        } });
+      });
+    }
+    return result;
+  } };
+  const dispatch = new DatabaseProjectUpdateRepository(dispatchDatabase as never, f.service, f.zones, options, true);
+  await expect(dispatch.recordAtlasComment(pm, projectId, { approvalId }, correlationId))
+    .rejects.toMatchObject({ code: "CONFLICT" });
+
+  const audit = await updates.atlasCommentAudit(admin, projectId, { approvalId });
+  const attempt = audit.entries.find(({ event }) => event === atlasCommentAuditEvents.attempt);
+  expect(audit.entries).toHaveLength(3);
+  expect(attempt).toBeDefined();
+  expect(audit.entries).toContainEqual(expect.objectContaining({
+    event: atlasCommentAuditEvents.conflicted, outcome: "SOURCE_CONFLICT", errorClass: "SOURCE_CHANGED",
+    approvalId, actor: pm.subject, attemptId: attempt!.id, decisionId: attempt!.decisionId, correlationId,
+    sourceRevision: 0, fixtureRevision: null,
+  }));
+  const replacement = (await updates.atlasApproval(pm, projectId))!;
+  expect(replacement).toMatchObject({
+    replacesApprovalId: approvalId, sourceRevision: 1, currentComment, decision: "PENDING", receipt: null,
+  });
+  await expect(updates.recordAtlasComment(pm, projectId, { approvalId }, randomUUID()))
+    .rejects.toMatchObject({ code: "CONFLICT" });
+  await expect(updates.recordAtlasComment(pm, projectId, { approvalId: replacement.approvalId }, randomUUID()))
+    .rejects.toMatchObject({ code: "CONFLICT" });
+  const effectCount = () => db.auditEvent.count({
+    where: { customerId, event: "atlas_demo.fixture.comment_posted", detail: { path: ["projectId"], equals: projectId } },
+  });
+  expect(await effectCount()).toBe(0);
+  await updates.decideAtlasApproval(pm, projectId, { approvalId: replacement.approvalId, decision: "APPROVED" }, randomUUID());
+  await expect(updates.recordAtlasComment(pm, projectId, { approvalId: replacement.approvalId }, randomUUID()))
+    .resolves.toMatchObject({ approvalId: replacement.approvalId, fixtureRevision: 2, result: "SIMULATED" });
+  expect(await effectCount()).toBe(1);
+});
+
 it("AC-APP-001 / AC-APP-004: refreshes a stale Atlas diff before approval and blocks expired dispatch", async () => {
   const f = await seedEscalationHistory(url, { isolatedCustomer: true, atlasApproval: true, atlasIntake: false });
   const owner = f.owner as Actor, pm = f.pm as Actor;

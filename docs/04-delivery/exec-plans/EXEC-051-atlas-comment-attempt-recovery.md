@@ -49,3 +49,19 @@ cannot resolve the attempt and that exact effect recovery produces one receipt.
 Live Jira remains subject to OD-013 and OD-014. Revert the application change to
 restore the earlier internal interface. Existing audit rows and receipt shapes
 remain compatible.
+
+## Record a source conflict after an attempt starts
+
+For AC-APP-008, FR-WRB-007 and FR-AUD-002, if the final source comparison
+finds a changed fixture after the durable attempt starts, record the blocked
+attempt alongside the replacement proposal. The audit event links the
+approval, decision, attempt, correlation and approved revision. It records the
+source conflict rather than an uncertain dispatch. The scoped comment audit
+shows the reason without disclosing the source or proposal text.
+
+Exercise the change between the claim and final preflight in the existing
+native engagement suite. Verify that the old approval cannot dispatch and
+that the replacement needs an independent decision. The change uses existing
+audit storage and permissions. No live Jira scope or data migration is needed.
+Reverting the API and web together restores the earlier audit view. The
+saved events and superseded approvals remain available in the audit ledger.
