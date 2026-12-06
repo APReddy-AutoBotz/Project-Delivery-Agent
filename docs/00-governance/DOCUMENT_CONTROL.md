@@ -1,5 +1,15 @@
 # Document Control
 
+## STORY-006 connector contract software acceptance, 2026-12-07
+
+Under the Product Owner's existing controller delegation, accept STORY-006
+for FR-CON-011, TR-TEST-003 and AC-MNT-003 once this change passes independent
+review, required validation and verified merge. The read and health contracts
+have [synthetic Jira evidence](../04-delivery/exec-plans/EXEC-009-read-only-ingestion.md#issue-7-synthetic-criterion-acceptance-2026-09-28).
+The [Atlas write contract](../04-delivery/exec-plans/EXEC-051-atlas-comment-attempt-recovery.md#connector-comment-write-contract)
+covers comparison, approved attempt execution and receipt reconciliation.
+Live onboarding and external comment execution keep their existing gates.
+
 ## STORY-035 outbound shadow software acceptance, 2026-12-06
 
 Under the Product Owner's existing controller delegation, accept STORY-035

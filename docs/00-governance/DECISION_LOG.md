@@ -1,5 +1,14 @@
 # Decision Log
 
+## STORY-006 connector contract software acceptance, 2026-12-07
+
+Accept STORY-006 under the existing controller delegation once this change
+passes independent review, required checks and verified merge. AC-MNT-003
+retains the synthetic Jira adapter and runtime evidence. Atlas exercises the
+shared comment write interface through comparison, one approved attempt and
+exact effect reconciliation. Issue #7 remains open for the live Jira read
+scope, and Issue #10 tracks external write-back.
+
 ## STORY-035 outbound shadow software acceptance, 2026-12-06
 
 Accept the shipped shadow controls for AC-APP-006 under the existing

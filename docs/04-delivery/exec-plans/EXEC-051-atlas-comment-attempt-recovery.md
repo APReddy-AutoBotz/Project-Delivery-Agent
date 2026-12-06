@@ -29,3 +29,23 @@ If recovery cannot establish the marker and digest, leave the attempt
 unresolved for manual verification. On rollback, the existing receipt
 projection can still read finalized comments. Verify any unresolved synthetic
 attempt before re-enabling its workflow.
+
+## Connector comment write contract
+
+Issue #7, STORY-006, FR-CON-011 and TR-TEST-003. Define a first-party port
+for proposal comparison, approved attempt execution and receipt reconciliation.
+The proposal identifies the customer, internal project, source and origin, external
+project and issue, source revision, content hash, and proposed comment. Execution
+uses the saved approval, expiry, marker, digest and durable attempt. Reconciliation
+returns the exact recorded effect or a finite unresolved reason.
+
+Atlas implements the port through its existing scoped fixture and audit events.
+The target derives from the configured synthetic project and issue identifiers
+for the authorized Atlas project. The repository still checks the current
+approver, source comparison, shadow mode, expiry and issuance generation. It
+claims the attempt before dispatch and reconciles by reading the fixture. The
+existing native engagement case checks that an effect from another project
+cannot resolve the attempt and that exact effect recovery produces one receipt.
+Live Jira remains subject to OD-013 and OD-014. Revert the application change to
+restore the earlier internal interface. Existing audit rows and receipt shapes
+remain compatible.

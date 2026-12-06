@@ -9,6 +9,7 @@ import {
   validateConnectorPage,
   validateConnectorRecord,
 } from "../packages/domain/src/connector.js";
+import { sameConnectorCommentTarget } from "../packages/domain/src/connector-comment.js";
 import {
   createSyntheticReadConnector,
   fixtureScope,
@@ -49,6 +50,15 @@ const page = () => ({
   nextCursor: "cursor1",
   terminal: false,
   records: [structuredClone(record)],
+});
+
+it("binds a comment write to the exact tenant, source and issue", () => {
+  const target = { customerId: id(1), sourceId: id(2), projectId: id(3), origin: binding.origin,
+    externalProjectId: "10001", externalRecordId: "10002" };
+  expect(sameConnectorCommentTarget(target, { ...target })).toBe(true);
+  for (const key of Object.keys(target)) {
+    expect(sameConnectorCommentTarget(target, { ...target, [key]: "different" })).toBe(false);
+  }
 });
 
 describe("internal synthetic read contract (FR-CON-011/012, TR-TEST-003)", () => {

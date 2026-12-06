@@ -5,19 +5,28 @@
 Each connector implements a stable first-party interface.
 
 ```typescript
-interface Connector {
+interface ReadOnlyConnector {
   testConnection(): Promise<ConnectionTestResult>;
   discoverScopes(): Promise<ScopeSummary>;
   pullChanges(cursor?: string): Promise<ChangePage>;
   getRecord(ref: ExternalRecordRef): Promise<ExternalRecord>;
   getDeepLink(ref: ExternalRecordRef): string | null;
-  proposeWrite(input: ProposedConnectorWrite): Promise<ValidatedWrite>;
-  executeWrite(input: ApprovedConnectorWrite): Promise<ConnectorWriteResult>;
-  reconcileWrite(receipt: PendingReceipt): Promise<ConnectorWriteResult>;
+}
+
+interface ConnectorCommentWriter {
+  proposeWrite(input: ProposedConnectorComment): Promise<ConnectorCommentBase>;
+  executeWrite(attempt: PendingConnectorComment): Promise<ConnectorCommentEffect>;
+  reconcileWrite(attempt: PendingConnectorComment): Promise<ConnectorCommentReconciliation>;
 }
 ```
 
 The exact interface may change during implementation, but domain modules must not import external SDK types.
+
+The application grants the comment capability separately from read access. It
+binds a proposal to the source instance and exact issue, then dispatches only a
+current authorized approval with a durable attempt. Atlas uses its synthetic
+fixture for the three comment operations. Live Jira keeps the existing
+onboarding and comment privacy gates.
 
 ## Synchronization pattern
 

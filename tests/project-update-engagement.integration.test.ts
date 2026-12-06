@@ -561,6 +561,12 @@ it(
   await expect(f.capture.invitation(f.owner, locator)).rejects.toMatchObject({ code: "DENIED" });
   await expect(f.capture.atlasApproval(f.owner, projectId)).rejects.toMatchObject({ code: "DENIED" });
   expect(await f.capture.atlasApproval(pm, projectId)).toMatchObject({ approvalId, executionPending: true, receipt: null });
+  const { decisionId, captureIssuanceEpoch, payloadDigest, marker } = attempt.detail as Record<string, string>;
+  const fixtureEffect = { projectId, approvalId, responseId, decisionId, captureIssuanceEpoch, payloadDigest, marker,
+    attemptId: attempt.id, fixtureRevision: 1, accessStatus, template: atlasCommentTemplate };
+  await db.auditEvent.create({ data: { customerId, actor: pm.subject, correlationId: randomUUID(),
+    event: "atlas_demo.fixture.comment_posted", detail: { ...fixtureEffect, projectId: randomUUID() },
+  } });
   await expect(f.capture.recordAtlasComment(pm, projectId, { approvalId }, randomUUID()))
     .rejects.toMatchObject({ code: "CONFLICT" });
   await expect(f.capture.recordAtlasComment(pm, projectId, { approvalId }, randomUUID()))
@@ -574,14 +580,12 @@ it(
     expect.objectContaining({ attemptId: attempt.id, outcome: "UNVERIFIED", errorClass: "DISPATCH_UNVERIFIED" }),
   ]));
   expect(await db.auditEvent.count({ where: { customerId, actor: pm.subject, event: "atlas_demo.fixture.comment_posted",
-    detail: { path: ["approvalId"], equals: approvalId } } })).toBe(0);
+    AND: [{ detail: { path: ["approvalId"], equals: approvalId } }, { detail: { path: ["projectId"], equals: projectId } }],
+  } })).toBe(0);
 
   // The synthetic Jira fixture can later confirm the exact attempted effect.
-  const { decisionId, captureIssuanceEpoch, payloadDigest, marker } = attempt.detail as Record<string, string>;
   await db.auditEvent.create({ data: { customerId, actor: pm.subject, correlationId: randomUUID(),
-    event: "atlas_demo.fixture.comment_posted", detail: { projectId, approvalId, responseId, decisionId,
-      captureIssuanceEpoch, payloadDigest, marker, attemptId: attempt.id, fixtureRevision: 1,
-      accessStatus, template: atlasCommentTemplate },
+    event: "atlas_demo.fixture.comment_posted", detail: fixtureEffect,
   } });
   const recovered = await f.capture.recordAtlasComment(pm, projectId, { approvalId }, randomUUID());
   expect(recovered).toMatchObject({ approvalId, fixtureRevision: 1, result: "SIMULATED" });
