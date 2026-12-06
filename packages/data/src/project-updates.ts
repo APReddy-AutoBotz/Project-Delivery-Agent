@@ -111,7 +111,7 @@ const storedLeadershipDraftInput = leadershipDraftAuditInputSchema.safeExtend({
   actionKind: z.literal(aiAssistedAudit.actionKind).optional(),
 });
 const { decision: atlasDecidedEvent, receipt: atlasCommentEvent, attempt: atlasCommentAttemptEvent,
-  shadowed: atlasCommentShadowEvent, unverified: atlasCommentUnverifiedEvent } = atlasCommentAuditEvents;
+  conflicted: atlasCommentConflictEvent, shadowed: atlasCommentShadowEvent, unverified: atlasCommentUnverifiedEvent } = atlasCommentAuditEvents;
 const atlasAttemptNotShadowed = Prisma.sql`
   NOT EXISTS (
     SELECT 1 FROM public."AuditEvent" suppression
@@ -3762,7 +3762,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           CASE WHEN event=${atlasDecidedEvent} THEN id::text ELSE detail->>'decisionId' END AS "decisionId",
           CASE
             WHEN event=${atlasCommentAttemptEvent} THEN id::text
-            WHEN event IN (${atlasCommentUnverifiedEvent},${atlasCommentShadowEvent}) THEN detail->>'attemptId'
+            WHEN event IN (${atlasCommentConflictEvent},${atlasCommentUnverifiedEvent},${atlasCommentShadowEvent}) THEN detail->>'attemptId'
             WHEN event=${atlasCommentEvent} THEN (
               SELECT CASE WHEN count(*)=1 THEN min(attempt.id::text) END FROM public."AuditEvent" attempt
               WHERE attempt."customerId"=audit."customerId" AND attempt.actor=audit.actor
@@ -3778,11 +3778,12 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           END AS "attemptId",
           CASE event WHEN ${atlasDecidedEvent} THEN detail->>'decision'
             WHEN ${atlasCommentAttemptEvent} THEN 'ATTEMPT_STARTED'
+            WHEN ${atlasCommentConflictEvent} THEN 'SOURCE_CONFLICT'
             WHEN ${atlasCommentShadowEvent} THEN 'SHADOWED'
             WHEN ${atlasCommentUnverifiedEvent} THEN 'UNVERIFIED'
             WHEN ${atlasCommentEvent} THEN 'SIMULATED' END AS outcome,
-          CASE WHEN event=${atlasCommentUnverifiedEvent} THEN detail->>'errorClass' END AS "errorClass",
-          CASE WHEN event IN (${atlasCommentAttemptEvent},${atlasCommentUnverifiedEvent})
+          CASE WHEN event IN (${atlasCommentConflictEvent},${atlasCommentUnverifiedEvent}) THEN detail->>'errorClass' END AS "errorClass",
+          CASE WHEN event IN (${atlasCommentAttemptEvent},${atlasCommentConflictEvent},${atlasCommentUnverifiedEvent})
             THEN (detail->>'sourceRevision')::int END AS "sourceRevision",
           CASE WHEN event=${atlasCommentEvent} THEN (detail->>'fixtureRevision')::int END AS "fixtureRevision"
         `, filter: approvalId ? Prisma.sql`AND detail->>'approvalId'=${approvalId}` : undefined });
@@ -4392,7 +4393,13 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           const approval = await this.atlasApprovalForComment(tx, current, projectId, value);
           const { view, attemptId, confirmationId, decisionId } = approval;
           if (attemptId !== claimed.attemptId) throw new ProjectUpdateError("CONFLICT");
-          if (!await this.matchAtlasCommentBase(tx, current, projectId, correlationId, view, confirmationId)) return false;
+          if (!await this.matchAtlasCommentBase(tx, current, projectId, correlationId, view, confirmationId)) {
+            await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentConflictEvent, {
+              projectId, approvalId: view.approvalId, decisionId, attemptId,
+              sourceRevision: view.sourceRevision, errorClass: "SOURCE_CHANGED",
+            });
+            return false;
+          }
           if (this.captureReader?.().commentShadowed === true ||
               await this.outboundShadow?.blocks(tx, current.customerId, projectId, "jira-comment")) {
             await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentShadowEvent, {
