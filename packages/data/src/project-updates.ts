@@ -3636,6 +3636,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       await this.authorize(tx, current, projectId, false);
       const correlation = parsed.data.correlationId?.toLowerCase();
       const { workerJobId } = parsed.data;
+      const connectorJobId = parsed.data.connectorJobId?.toLowerCase();
       const reportEvents = Object.values(scheduledReportAuditEvents);
       const hasWorkerJob = Prisma.sql`detail->>'actorKind'='worker' AND jsonb_typeof(detail->'jobId')='string'
         AND detail->>'jobId' ~ '^[1-9][0-9]{0,18}$'`;
@@ -3644,7 +3645,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         AND (${hasWorkerJob}) THEN detail->>'jobId' END`;
       const filter = Prisma.sql`
         ${correlation ? Prisma.sql`AND lower(audit."correlationId")=${correlation}` : Prisma.empty}
-        ${workerJobId ? Prisma.sql`AND (${workerJob})=${workerJobId}` : Prisma.empty}`;
+        ${workerJobId ? Prisma.sql`AND (${workerJob})=${workerJobId}` : Prisma.empty}
+        ${connectorJobId ? Prisma.sql`AND event=${connectorJobOutcomeAuditEvent} AND detail->>'jobId'=${connectorJobId}` : Prisma.empty}`;
       const projectScope = Prisma.sql`
         CASE
           WHEN event=${connectorJobOutcomeAuditEvent} THEN detail->>'actorKind' IN ('service', 'worker') AND EXISTS (

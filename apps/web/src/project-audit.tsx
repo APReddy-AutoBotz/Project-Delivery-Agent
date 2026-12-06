@@ -122,7 +122,7 @@ function ProjectAuditSearch({ kind, projectId, request, isCurrent }: AuditScope 
   const { label, endpoint, events } = auditViews[kind];
   const inFlight = useRef<AbortController | null>(null);
   const [result, setResult] = useState<{ page: AuditPage; query: string } | null>(null);
-  const [state, setState] = useState<"idle" | "loading" | "unavailable" | "invalid" | "invalid-request">("idle");
+  const [state, setState] = useState<"idle" | "loading" | "unavailable" | "invalid" | "invalid-request" | "invalid-connector-job">("idle");
   useEffect(() => () => inFlight.current?.abort(), []);
 
   async function load(query: string, after?: string) {
@@ -152,7 +152,7 @@ function ProjectAuditSearch({ kind, projectId, request, isCurrent }: AuditScope 
     inFlight.current?.abort();
     setResult(null);
     const form = new FormData(event.currentTarget), params = new URLSearchParams();
-    for (const name of ["actor", "event", "approvalId", "correlationId", "workerJobId"] as const) {
+    for (const name of ["actor", "event", "approvalId", "correlationId", "workerJobId", "connectorJobId"] as const) {
       const value = String(form.get(name) ?? "").trim();
       if (value) params.set(name, value);
     }
@@ -167,6 +167,8 @@ function ProjectAuditSearch({ kind, projectId, request, isCurrent }: AuditScope 
     if (from && until && from >= until) { setState("invalid"); return; }
     const correlation = params.get("correlationId");
     if (correlation && !identifier(correlation.toLowerCase())) { setState("invalid-request"); return; }
+    const connectorJob = params.get("connectorJobId");
+    if (connectorJob && !identifier(connectorJob.toLowerCase())) { setState("invalid-connector-job"); return; }
     void load(params.toString());
   }
 
@@ -182,6 +184,7 @@ function ProjectAuditSearch({ kind, projectId, request, isCurrent }: AuditScope 
         {kind === "workflow" && <>
           <TextField label="Request ID" name="correlationId" maxLength={36} />
           <TextField label="Worker job ID" name="workerJobId" inputMode="numeric" pattern={workerJobIdPattern.source} maxLength={19} />
+          <TextField label="Connector job ID" name="connectorJobId" maxLength={36} />
         </>}
         <TextField label="From (local time)" name="from" type="datetime-local" />
         <TextField label="Before (local time)" name="until" type="datetime-local" />
@@ -191,6 +194,7 @@ function ProjectAuditSearch({ kind, projectId, request, isCurrent }: AuditScope 
       {state === "unavailable" && <p role="alert">{label} is unavailable.</p>}
       {state === "invalid" && <p role="alert">Enter a valid date range.</p>}
       {state === "invalid-request" && <p role="alert">Enter a valid request ID.</p>}
+      {state === "invalid-connector-job" && <p role="alert">Enter a valid connector job ID.</p>}
       {state === "idle" && result && (result.page.entries.length ? <>
         <ul>
           {result.page.entries.map((entry) => <li key={entry.id}>
