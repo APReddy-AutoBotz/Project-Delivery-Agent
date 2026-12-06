@@ -383,9 +383,18 @@ it(
     expect(interpret).not.toHaveBeenCalled();
     expect(await db.auditEvent.count({ where: { customerId, correlationId: beforeDispatch } })).toBe(0);
 
+    const afterStart = randomUUID();
+    auditClock.mockResolvedValueOnce(checkedAt).mockResolvedValueOnce(checkedAt)
+      .mockResolvedValueOnce(expiry);
+    await expect(reader.interpretCapturedReply(f.admin, projectId, command, afterStart))
+      .rejects.toMatchObject({ code: "CONFLICT" });
+    expect(interpret).not.toHaveBeenCalled();
+    expect(await db.auditEvent.findMany({ where: { customerId, correlationId: afterStart }, select: { event: true } }))
+      .toEqual([{ event: "project_update.response.interpretation_started" }]);
+
     const beforeDisclosure = randomUUID();
     auditClock.mockResolvedValueOnce(checkedAt).mockResolvedValueOnce(checkedAt)
-      .mockResolvedValueOnce(checkedAt).mockResolvedValueOnce(expiry);
+      .mockResolvedValueOnce(checkedAt).mockResolvedValueOnce(checkedAt).mockResolvedValueOnce(expiry);
     await expect(reader.interpretCapturedReply(f.admin, projectId, command, beforeDisclosure))
       .rejects.toMatchObject({ code: "CONFLICT" });
     expect(interpret).toHaveBeenCalledTimes(1);
@@ -1003,14 +1012,20 @@ it("NFR-REL-002 / FR-ESC-006: epoch rotation cannot replace a still-claimed capt
   const epoch = randomUUID();
   const audit = await db.auditEvent.create({ data: { customerId: f.admin.customerId, actor: "synthetic-operator",
     event: "project_update.issuance.changed", correlationId: randomUUID(), detail: { enabled: false } } });
-  await db.projectUpdateIssuanceGate.update({ where: { customerId: f.admin.customerId }, data: {
-    issuanceEpoch: epoch, issuanceEnabled: false, revision: previous.revision + 1, changedAt: new Date(), auditEventId: audit.id,
-  } });
+  expect(await db.$executeRaw`
+    UPDATE public."ProjectUpdateIssuanceGate"
+    SET "issuanceEpoch"=${epoch}::uuid,"issuanceEnabled"=false,revision=revision+1,
+      "changedAt"=date_trunc('milliseconds',clock_timestamp()),"auditEventId"=${audit.id}::uuid
+    WHERE "customerId"=${f.admin.customerId}::uuid AND revision=${previous.revision}
+  `).toBe(1);
   const enableAudit = await db.auditEvent.create({ data: { customerId: f.admin.customerId, actor: "synthetic-operator",
     event: "project_update.issuance.changed", correlationId: randomUUID(), detail: { enabled: true } } });
-  await db.projectUpdateIssuanceGate.update({ where: { customerId: f.admin.customerId }, data: {
-    issuanceEnabled: true, revision: previous.revision + 2, changedAt: new Date(), auditEventId: enableAudit.id,
-  } });
+  expect(await db.$executeRaw`
+    UPDATE public."ProjectUpdateIssuanceGate"
+    SET "issuanceEnabled"=true,revision=revision+1,
+      "changedAt"=date_trunc('milliseconds',clock_timestamp()),"auditEventId"=${enableAudit.id}::uuid
+    WHERE "customerId"=${f.admin.customerId}::uuid AND revision=${previous.revision + 1}
+  `).toBe(1);
   const current = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
     () => ({ globalShadowMode: "false", configuration: { ...f.configuration, issuanceEpoch: epoch } }));
   const beforeStages = await stages(initial.engagementId), beforeOutbox = await outbox(initial.engagementId);

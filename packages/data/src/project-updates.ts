@@ -2330,7 +2330,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         }, input.captureFence);
       return { ...input, runId };
     }, "ReadCommitted");
-    if (Date.now() >= +previous.captureFence.expiresAt) throw new ProjectUpdateError("CONFLICT");
+    const dispatchAt = await this.transaction((tx) => this.now(tx), "ReadCommitted");
+    if (dispatchAt >= previous.captureFence.expiresAt) throw new ProjectUpdateError("CONFLICT");
     let suggestions: CapturedReplyInterpretation["suggestions"] = [];
     let outcome = "UNAVAILABLE";
     try {
