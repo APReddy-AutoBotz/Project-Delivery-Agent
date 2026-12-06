@@ -677,10 +677,11 @@ let selectedReplyProvider = { providerId: "fixture-a" as string | null, revision
 const replyProviderSelection = {
   read: async () => ({ approvedProviderIds, ...selectedReplyProvider }),
   resolve: async () => ({
-    revision: selectedReplyProvider.revision,
+    ...selectedReplyProvider,
     interpreter: selectedReplyProvider.providerId === null ? undefined :
       selectedReplyProvider.providerId === "fixture-a" ? replyProvider : secondReplyProvider,
   }),
+  recordCheck: async () => undefined,
   async choose(_actor: unknown, { providerId, expectedRevision }: ReplyProviderSelectionCommand) {
     if (providerId !== null && !approvedProviderIds.includes(providerId)) return { state: "UNAPPROVED" } as const;
     if (expectedRevision !== selectedReplyProvider.revision) return { state: "STALE" } as const;
@@ -1091,7 +1092,8 @@ it("SEC-ADM-004: customer OIDC system administrators can select and check an app
     .setAudience(oidc.OIDC_AUDIENCE).setIssuedAt().setExpirationTime("5m").sign(key.privateKey);
   const identity = new IdentityService(oidc, async () => key.publicKey);
   const customerProvider = { ...replyProvider, check: vi.fn(async () => true) };
-  const customerSelection = { ...replyProviderSelection, async resolve() {
+  const recordCheck = vi.fn(async () => undefined);
+  const customerSelection = { ...replyProviderSelection, recordCheck, async resolve() {
     const current = await replyProviderSelection.resolve();
     return { ...current, interpreter: current.interpreter && customerProvider };
   } };
@@ -1113,16 +1115,30 @@ it("SEC-ADM-004: customer OIDC system administrators can select and check an app
     expect(await send("/reply-provider/check", pmoToken, {})).toEqual({ status: 200, body: { state: "NOT_CONFIGURED" } });
     expect((await send("/reply-provider/check", operatorToken, { expectedRevision: 0 })).status).toBe(409);
     expect(customerProvider.check).not.toHaveBeenCalled();
+    expect(recordCheck).not.toHaveBeenCalled();
     expect(await send("", operatorToken)).toHaveProperty("body.replyProvider.providerId", "fixture-a");
     expect(await send("/reply-provider/check", operatorToken, { expectedRevision: 1 })).toEqual({
       status: 200, body: { state: "AVAILABLE" },
     });
     expect(customerProvider.check).toHaveBeenCalledTimes(1);
+    expect(recordCheck).toHaveBeenCalledWith(expect.objectContaining({ subject: "operators" }),
+      { providerId: "fixture-a", revision: 1 }, "AVAILABLE", expect.any(String));
+    customerProvider.check.mockRejectedValueOnce(new Error("Private provider failure"));
+    expect(await send("/reply-provider/check", operatorToken, { expectedRevision: 1 })).toEqual({
+      status: 200, body: { state: "UNAVAILABLE" },
+    });
+    expect(recordCheck).toHaveBeenLastCalledWith(expect.objectContaining({ subject: "operators" }),
+      { providerId: "fixture-a", revision: 1 }, "UNAVAILABLE", expect.any(String));
+    recordCheck.mockRejectedValueOnce(new Error("Private audit failure"));
+    expect(await send("/reply-provider/check", operatorToken, { expectedRevision: 1 })).toEqual({
+      status: 200, body: { state: "UNAVAILABLE" },
+    });
     expect((await send("/reply-provider/selection", operatorToken, { providerId: null, expectedRevision: 1 })).status).toBe(200);
     expect(await send("/reply-provider/check", operatorToken, { expectedRevision: 2 })).toEqual({
       status: 200, body: { state: "NOT_CONFIGURED" },
     });
-    expect(customerProvider.check).toHaveBeenCalledTimes(1);
+    expect(customerProvider.check).toHaveBeenCalledTimes(3);
+    expect(recordCheck).toHaveBeenCalledTimes(3);
   } finally {
     selectedReplyProvider = { providerId: "fixture-a", revision: 1 };
     await customer.app.close();

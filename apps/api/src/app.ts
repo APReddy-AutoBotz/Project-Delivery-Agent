@@ -145,12 +145,14 @@ type OutboundShadow = {
 type ReplyProviderSelection = {
   read(): Promise<ReplyProviderSelectionView>;
   resolve(customerId: string): Promise<
-    { revision: number; interpreter: CapturedReplyInterpreter | undefined } | undefined
+    { providerId: string | null; revision: number; interpreter: CapturedReplyInterpreter | undefined } | undefined
   >;
   choose(actor: Actor, command: ReplyProviderSelectionCommand, correlationId: string): Promise<
     { state: "SELECTED"; selection: ReplyProviderSelectionView } |
     { state: "DENIED" | "UNAPPROVED" | "STALE" }
   >;
+  recordCheck(actor: Actor, selection: { providerId: string; revision: number },
+    outcome: "AVAILABLE" | "UNAVAILABLE", correlationId: string): Promise<void>;
 };
 
 // NFR-SEC-001: body-parser 2.4 adds zstd. Preserve the prior encodings on
@@ -419,6 +421,11 @@ class FoundationController {
         if (readGroundedReplySuggestions(sample, allowed, output).length === 1) state = "AVAILABLE";
       }
     } catch { /* Provider failures stay inside the configured boundary. */ }
+    if (requiresRevision && binding?.providerId) {
+      try {
+        await managed.recordCheck(actor, { providerId: binding.providerId, revision: binding.revision }, state, req.correlationId);
+      } catch { state = "UNAVAILABLE"; }
+    }
     operationalLog(state === "AVAILABLE" ? "ai.reply_provider_check.available" : "ai.reply_provider_check.unavailable",
       { correlationId: req.correlationId });
     return { state };

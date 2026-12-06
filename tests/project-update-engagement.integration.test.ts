@@ -345,6 +345,18 @@ it(
     actor: operator.subject, event: "ai.reply_provider.selected",
     detail: { providerId: "fixture-a", revision: initial.revision + 1 },
   });
+  const checkId = randomUUID();
+  const checkedProfile = { providerId: "fixture-a", revision: initial.revision + 1 };
+  await expect(provider.recordCheck(f.admin, checkedProfile, "AVAILABLE", checkId)).rejects.toThrow();
+  expect(await db.auditEvent.count({ where: { customerId, correlationId: checkId } })).toBe(0);
+  await provider.recordCheck(operator, checkedProfile, "AVAILABLE", checkId);
+  expect(await db.auditEvent.findFirst({ where: { customerId, correlationId: checkId },
+    select: { actor: true, event: true, detail: true } })).toEqual({
+    actor: operator.subject, event: "ai.reply_provider.checked",
+    detail: { ...checkedProfile, actorKind: "human", actionKind: "ai_assisted", purpose: "REPLY_PROVIDER_CHECK",
+      provider: "FIXTURE", model: "fixture-model", promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1",
+      sourceIds: [], outcome: "AVAILABLE" },
+  });
   const reader = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
     () => ({ globalShadowMode: "false", configuration: f.configuration }), false,
     async (id) => (await reloadedProvider.resolve(id))?.interpreter);

@@ -1,5 +1,6 @@
 import type { PrismaClient, Prisma } from "./generated/prisma/client.js";
 import {
+  capturedReplyInterpreterMetadataSchema,
   replyProviderSelectionSchema,
   type Actor,
   type CapturedReplyInterpreter,
@@ -45,7 +46,21 @@ export class DatabaseReplyProviderSelection {
     if (customerId.toLowerCase() !== this.customerId) return undefined;
     const { providerId, revision } = await this.readSelection(this.db);
     const interpreter = providerId === null ? undefined : this.approved.get(providerId);
-    return { interpreter, revision };
+    return { providerId, interpreter, revision };
+  }
+
+  async recordCheck(actor: Actor, selection: { providerId: string; revision: number },
+    outcome: "AVAILABLE" | "UNAVAILABLE", correlationId: string) {
+    const interpreter = this.approved.get(selection.providerId);
+    if (actor.customerId.toLowerCase() !== this.customerId || !actor.roles.includes("system_admin") || !interpreter)
+      throw new Error("Reply provider check audit denied");
+    const metadata = capturedReplyInterpreterMetadataSchema.parse(interpreter.metadata);
+    await this.db.auditEvent.create({ data: {
+      customerId: this.customerId, actor: actor.subject, event: "ai.reply_provider.checked", correlationId,
+      detail: { providerId: selection.providerId, revision: selection.revision, ...metadata,
+        actorKind: "human", actionKind: "ai_assisted",
+        purpose: "REPLY_PROVIDER_CHECK", sourceIds: [], outcome },
+    } });
   }
 
   async choose(actor: Actor, command: ReplyProviderSelectionCommand, correlationId: string) {
