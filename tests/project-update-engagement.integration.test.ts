@@ -348,15 +348,22 @@ it(
   });
   const checkId = randomUUID();
   const checkedProfile = { providerId: "fixture-a", revision: initial.revision + 1 };
-  await expect(provider.recordCheck(f.admin, checkedProfile, "AVAILABLE", checkId)).rejects.toThrow();
+  await expect(provider.recordCheck(f.admin, checkedProfile, "STARTED", checkId)).rejects.toThrow();
   expect(await db.auditEvent.count({ where: { customerId, correlationId: checkId } })).toBe(0);
+  await provider.recordCheck(operator, checkedProfile, "STARTED", checkId);
   await provider.recordCheck(operator, checkedProfile, "AVAILABLE", checkId);
-  expect(await db.auditEvent.findFirst({ where: { customerId, correlationId: checkId },
-    select: { actor: true, event: true, detail: true } })).toEqual({
+  const providerChecks = await db.auditEvent.findMany({ where: { customerId, correlationId: checkId },
+    select: { actor: true, event: true, detail: true } });
+  const probeMetadata = { ...checkedProfile, actorKind: "human", actionKind: "ai_assisted", purpose: "REPLY_PROVIDER_CHECK",
+    provider: "FIXTURE", model: "fixture-model", promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1",
+    sourceIds: [] };
+  expect(providerChecks).toHaveLength(2);
+  expect(providerChecks).toContainEqual({
+    actor: operator.subject, event: "ai.reply_provider.check_started", detail: { ...probeMetadata, outcome: "STARTED" },
+  });
+  expect(providerChecks).toContainEqual({
     actor: operator.subject, event: "ai.reply_provider.checked",
-    detail: { ...checkedProfile, actorKind: "human", actionKind: "ai_assisted", purpose: "REPLY_PROVIDER_CHECK",
-      provider: "FIXTURE", model: "fixture-model", promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1",
-      sourceIds: [], outcome: "AVAILABLE" },
+    detail: { ...probeMetadata, outcome: "AVAILABLE" },
   });
   const reader = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
     () => ({ globalShadowMode: "false", configuration: f.configuration }), false,

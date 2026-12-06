@@ -58,15 +58,16 @@ checks that revision before invoking the adapter, and the page reloads the
 selection if it changed.
 An unavailable catalog selection leaves manual review available.
 
-For Issue #14, AC-AUD-001 and FR-AUD-001/003/004, record the outcome of an
+For Issue #14, AC-AUD-001 and FR-AUD-001/003/004, record the start and outcome of an
 administrator's managed provider check in the existing append-only audit ledger.
-The entry identifies the checked profile and its resolved revision, the actor,
+Both entries identify the checked profile and its resolved revision, the actor,
 the request correlation, the provider and model, and the prompt and schema
 versions. The fixed sample has no project source IDs. Store the bounded
 outcome without sample text, endpoint details, credentials, or provider output.
-If the audit write fails, return the existing unavailable result. A stale
+Write the start entry before invoking the provider. If it fails, skip the
+provider call. An audit write failure returns the existing unavailable result. A stale
 selection or an unavailable profile never invokes the adapter and creates no
-check event. Revert the change to restore operational logging alone.
+check event. Revert the pre-dispatch audit change to return to outcome-only auditing.
 
 To disable the managed integration, select Off or remove the catalog setting
 and restart the API without a legacy provider file. Removing the active profile
