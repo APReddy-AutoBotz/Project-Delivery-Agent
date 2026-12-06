@@ -170,3 +170,18 @@ using the current native engagement test and the customer adapter's inert
 transport fixture. Confirm that the database holds the selection lock at
 handoff and terminal audit commit. No schema, dependency or connector scope changes.
 Reverting the change restores the earlier routing checks.
+
+## Recheck reply access at handoff
+
+For NFR-SEC-001, NFR-PRV-002/004 and AC-PRV-001, re-read the same retained
+reply and field permissions using the existing project lock before handing
+reply data to the provider. Revalidate the requester, recipient, evidence
+dependencies and issuance gate through the existing invitation check. If
+access changes after the start audit, stop before sending. Use the
+database clock again after authorization and provider selection checks.
+Wait for the response outside both locks and preserve the final recheck.
+
+Extend the existing native engagement case to revoke the reviewing
+administrator's project grant after the start commits and verify zero
+provider calls for that request. Use the existing scoped audit and response
+storage. Revert the application change to restore the earlier timing.

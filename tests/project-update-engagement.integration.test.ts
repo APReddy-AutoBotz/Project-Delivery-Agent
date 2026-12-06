@@ -393,8 +393,8 @@ it(
       .toEqual([{ event: "project_update.response.interpretation_started" }]);
 
     const beforeDisclosure = randomUUID();
-    auditClock.mockResolvedValueOnce(checkedAt).mockResolvedValueOnce(checkedAt)
-      .mockResolvedValueOnce(checkedAt).mockResolvedValueOnce(checkedAt).mockResolvedValueOnce(expiry);
+    for (let i = 0; i < 6; i++) auditClock.mockResolvedValueOnce(checkedAt);
+    auditClock.mockResolvedValueOnce(expiry);
     await expect(reader.interpretCapturedReply(f.admin, projectId, command, beforeDisclosure))
       .rejects.toMatchObject({ code: "CONFLICT" });
     expect(interpret).toHaveBeenCalledTimes(1);
@@ -485,18 +485,35 @@ it(
   const revision = initial.revision + 2;
   const chooseProvider = (providerId: string | null, expectedRevision: number) =>
     provider.choose(operator, { providerId, expectedRevision }, randomUUID());
-  let changeBeforeDispatch = true;
-  const changeRouting = { ...apiDatabase, $transaction: async (...args: Parameters<typeof apiDatabase.$transaction>) => {
-    const result = await apiDatabase.$transaction(...args);
-    if (changeBeforeDispatch) {
-      changeBeforeDispatch = false;
-      expect(await chooseProvider(null, revision)).toMatchObject({ state: "SELECTED" });
-      expect(await chooseProvider("alternate", revision + 1)).toMatchObject({ state: "SELECTED" });
-    }
-    return result;
-  } };
-  const changingReader = new DatabaseProjectUpdateRepository(changeRouting as never, f.service, f.zones,
-    () => ({ globalShadowMode: "false", configuration: f.configuration }), false, reloadedProvider);
+  const interruptAfterStart = (change: () => Promise<void>) => {
+    let started = false;
+    const database = { ...apiDatabase, $transaction: async (...args: Parameters<typeof apiDatabase.$transaction>) => {
+      const result = await apiDatabase.$transaction(...args);
+      if (!started) {
+        started = true;
+        await change();
+      }
+      return result;
+    } };
+    return new DatabaseProjectUpdateRepository(database as never, f.service, f.zones,
+      () => ({ globalShadowMode: "false", configuration: f.configuration }), false, reloadedProvider);
+  };
+  const revokedReview = randomUUID();
+  const revokedReader = interruptAfterStart(async () => {
+    await db.accessGrant.delete({ where: { id: grant.id } });
+  });
+  try {
+    await expect(revokedReader.interpretCapturedReply(f.admin, projectId, command, revokedReview))
+      .rejects.toMatchObject({ code: "DENIED" });
+    expect(transport).toHaveBeenCalledTimes(4);
+    expect(await db.auditEvent.findMany({ where: { customerId, correlationId: revokedReview }, select: { event: true } }))
+      .toEqual([{ event: "project_update.response.interpretation_started" }]);
+  } finally { await db.accessGrant.create({ data: grant }); }
+
+  const changingReader = interruptAfterStart(async () => {
+    expect(await chooseProvider(null, revision)).toMatchObject({ state: "SELECTED" });
+    expect(await chooseProvider("alternate", revision + 1)).toMatchObject({ state: "SELECTED" });
+  });
   const blockedDispatch = randomUUID();
   await expect(changingReader.interpretCapturedReply(f.admin, projectId, command, blockedDispatch))
     .resolves.toEqual({ ...interpretation, suggestions: [] });
