@@ -55,12 +55,12 @@ export class DatabaseReplyProviderSelection {
     if (actor.customerId.toLowerCase() !== this.customerId || !actor.roles.includes("system_admin") || !interpreter)
       throw new Error("Reply provider check audit denied");
     const metadata = capturedReplyInterpreterMetadataSchema.parse(interpreter.metadata);
-    await this.db.auditEvent.create({ data: {
+    await this.db.$transaction((tx) => tx.auditEvent.create({ data: {
       customerId: this.customerId, actor: actor.subject, event: "ai.reply_provider.checked", correlationId,
       detail: { providerId: selection.providerId, revision: selection.revision, ...metadata,
         actorKind: "human", actionKind: "ai_assisted",
         purpose: "REPLY_PROVIDER_CHECK", sourceIds: [], outcome },
-    } });
+    } }));
   }
 
   async choose(actor: Actor, command: ReplyProviderSelectionCommand, correlationId: string) {
