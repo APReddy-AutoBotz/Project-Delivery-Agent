@@ -794,3 +794,17 @@ Reuse the existing throttle case to check that a deferred rotation traces
 back to the same job. No migration, privilege change, Jira scope or live
 activation. Revert the connector and repository changes together to recover
 the previous audit correlation behavior.
+
+## Jira issue and project identity
+
+Issue #7, FR-CON-002, FR-CON-011, AC-CON-002, and AC-MNT-003. Resolve the
+project from the issue key against the active connector scope. The project field in
+the Jira response must identify the same project before the adapter returns
+observations. Scheduled sync rejects the entire inconsistent page and keeps
+the previous cursor, even when other rows on the page are valid. Direct issue
+lookup and browse links use the same scoped key check.
+
+Use the existing adapter and scheduled runtime contract suites to verify the
+inconsistent result, redacted failure and retained cursor. The change uses the
+current read scope and storage. Revert the adapter change to restore the prior
+projection rule. Live onboarding and write-back retain their existing gates.

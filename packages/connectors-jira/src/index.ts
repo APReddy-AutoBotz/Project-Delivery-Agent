@@ -532,6 +532,14 @@ export function createJiraReadOnlyConnector(
   const entityIssueFields = entities.issueLinks
     ? [...new Set([...fields, "issuelinks"])]
     : fields;
+  const issueProject = (scope: ConnectorReadScope, issueKey: string) => {
+    if (!/^[A-Z][A-Z0-9_]{0,49}-[1-9][0-9]*$/.test(issueKey)) return null;
+    return projects.find(
+      (project) =>
+        issueKey.startsWith(`${project.projectKey}-`) &&
+        scope.projectIds.includes(project.projectId),
+    ) ?? null;
+  };
   const record = (
     scope: ConnectorReadScope,
     issue: JiraIssue,
@@ -540,18 +548,13 @@ export function createJiraReadOnlyConnector(
     const key = boundedString(issue.key, 128);
     const jiraId = boundedString(issue.id, 128);
     const updated = safeDate(issue.fields.updated);
-    const mapped = projects.find(
-      (p) =>
-        p.projectKey ===
-          (issue.fields.project as { key?: unknown } | undefined)?.key &&
-        scope.projectIds.includes(p.projectId),
-    );
+    const mapped = key ? issueProject(scope, key) : null;
     if (
       !key ||
-      !/^[A-Z][A-Z0-9_]{0,49}-[1-9][0-9]*$/.test(key) ||
       !jiraId ||
       !updated ||
-      !mapped
+      !mapped ||
+      (issue.fields.project as { key?: unknown } | undefined)?.key !== mapped.projectKey
     )
       throw new Error("INVALID_RESPONSE");
     const ref: ConnectorRecordRef = {
@@ -599,12 +602,6 @@ export function createJiraReadOnlyConnector(
     entities.issueLinks || entities.changelog || entities.sprints;
   const activeBoards = (scope: ConnectorReadScope) =>
     boards.filter((board) => scope.projectIds.includes(board.projectId));
-  const issueProject = (scope: ConnectorReadScope, issueKey: string) =>
-    projects.find(
-      (project) =>
-        issueKey.startsWith(`${project.projectKey}-`) &&
-        scope.projectIds.includes(project.projectId),
-    ) ?? null;
   const toExternalId = (value: unknown, max = 128): string | null => {
     if (typeof value === "string") return boundedString(value, max);
     if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0)
@@ -1441,12 +1438,7 @@ export function createJiraReadOnlyConnector(
           failure: { code: "PERMISSION_DENIED", retryAfterMs: null },
         };
       if (ref.recordType === "jira.issue") {
-        const project = projects.find((item) => item.projectId === ref.projectId);
-        if (
-          !project ||
-          !/^[A-Z][A-Z0-9_]{0,49}-[1-9][0-9]*$/.test(ref.recordId) ||
-          !ref.recordId.startsWith(`${project.projectKey}-`)
-        )
+        if (issueProject(scope, ref.recordId)?.projectId !== ref.projectId)
           return {
             ok: false,
             failure: { code: "PERMISSION_DENIED", retryAfterMs: null },
@@ -1618,12 +1610,7 @@ export function createJiraReadOnlyConnector(
       )
         return null;
       if (ref.recordType === "jira.issue") {
-        const project = projects.find((item) => item.projectId === ref.projectId);
-        if (
-          !project ||
-          !/^[A-Z][A-Z0-9_]{0,49}-[1-9][0-9]*$/.test(ref.recordId) ||
-          !ref.recordId.startsWith(`${project.projectKey}-`)
-        )
+        if (issueProject(scope, ref.recordId)?.projectId !== ref.projectId)
           return null;
         return `${configInput.origin}/browse/${encodeURIComponent(ref.recordId)}`;
       }

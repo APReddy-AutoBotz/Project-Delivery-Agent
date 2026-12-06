@@ -124,6 +124,17 @@ const scenarios = [
     privateDetail: null,
   },
   {
+    name: "an issue key that disagrees with the Jira project",
+    searchIssues: async () => ({
+      issues: [issue("501", "SAFE-1"), issue("502", "OTHER-2")],
+      isLast: false,
+      nextPageToken: "uncommitted-next-page",
+    }),
+    code: "INVALID_RESPONSE",
+    retryAfterMs: null,
+    privateDetail: null,
+  },
+  {
     name: "Jira throttling",
     searchIssues: async () => {
       throw Object.assign(new Error("synthetic private 429 response"), {
