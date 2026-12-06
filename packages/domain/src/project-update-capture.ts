@@ -355,6 +355,7 @@ export const capturedReplyInterpreterMetadataSchema = z.strictObject({
 });
 export interface CapturedReplyInterpreter {
   readonly metadata: z.infer<typeof capturedReplyInterpreterMetadataSchema>;
+  /** A managed adapter starts any outbound request before yielding its response promise. */
   interpret(text: string, allowed: readonly CapturedUpdateFactType[]): Promise<unknown>;
   check?(): Promise<boolean>;
 }

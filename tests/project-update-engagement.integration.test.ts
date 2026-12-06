@@ -367,7 +367,7 @@ it(
   });
   const reader = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
     () => ({ globalShadowMode: "false", configuration: f.configuration }), false,
-    async (id) => (await reloadedProvider.resolve(id))?.interpreter);
+    reloadedProvider);
   const command = { requestId, responseId };
   await expect(reader.interpretCapturedReply(f.owner, projectId, command, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
   expect(interpret).not.toHaveBeenCalled();
@@ -410,7 +410,8 @@ it(
   const started = audit.find(({ event }) => event === "project_update.response.interpretation_started");
   const kind = { actorKind: "human", actionKind: "ai_assisted" };
   expect(started).toMatchObject({ actor: f.admin.subject,
-    detail: { ...kind, allowedFactTypes: ["project.status", "project.forecast"] } });
+    detail: { ...kind, providerId: "fixture-a", providerSelectionRevision: initial.revision + 1,
+      allowedFactTypes: ["project.status", "project.forecast"] } });
   expect(audit.find(({ event }) => event === "project_update.response.interpreted")).toMatchObject({ actor: f.admin.subject,
     detail: { ...kind, requestId, responseId, provider: "FIXTURE", outcome: "PROPOSED", runId: started!.id,
       proposedFactTypes: proposed.map(({ factType }) => factType) } });
@@ -480,10 +481,60 @@ it(
     .rejects.toMatchObject({ code: "INVALID_REQUEST" });
   expect(transport).toHaveBeenCalledTimes(4);
   expect(await f.capture.atlasApproval(pm, projectId)).toEqual(approval);
-  expect(await provider.choose(operator, { providerId: null, expectedRevision: initial.revision + 2 }, randomUUID()))
-    .toMatchObject({ state: "SELECTED" });
+
+  const revision = initial.revision + 2;
+  const chooseProvider = (providerId: string | null, expectedRevision: number) =>
+    provider.choose(operator, { providerId, expectedRevision }, randomUUID());
+  let changeBeforeDispatch = true;
+  const changeRouting = { ...apiDatabase, $transaction: async (...args: Parameters<typeof apiDatabase.$transaction>) => {
+    const result = await apiDatabase.$transaction(...args);
+    if (changeBeforeDispatch) {
+      changeBeforeDispatch = false;
+      expect(await chooseProvider(null, revision)).toMatchObject({ state: "SELECTED" });
+      expect(await chooseProvider("alternate", revision + 1)).toMatchObject({ state: "SELECTED" });
+    }
+    return result;
+  } };
+  const changingReader = new DatabaseProjectUpdateRepository(changeRouting as never, f.service, f.zones,
+    () => ({ globalShadowMode: "false", configuration: f.configuration }), false, reloadedProvider);
+  const blockedDispatch = randomUUID();
+  await expect(changingReader.interpretCapturedReply(f.admin, projectId, command, blockedDispatch))
+    .resolves.toEqual({ ...interpretation, suggestions: [] });
+  expect(transport).toHaveBeenCalledTimes(4);
+  expect(await outcome(blockedDispatch)).toMatchObject({ detail: { providerId: "alternate",
+    providerSelectionRevision: revision, outcome: "ROUTING_CHANGED", proposedFactTypes: [] } });
+
+  transport.mockImplementationOnce(async () => {
+    expect(await chooseProvider(null, revision + 2)).toMatchObject({ state: "SELECTED" });
+    return complete({ suggestions: [proposed[1]] });
+  });
+  let routingTransactions = 0;
+  const observeLock = { ...apiDatabase, $transaction: (
+    operation: Parameters<typeof apiDatabase.$transaction>[0], options: unknown,
+  ) => apiDatabase.$transaction(async (tx) => {
+    const step = ++routingTransactions;
+    const result = await operation(tx);
+    if (step === 2 || step === 3) {
+      expect(transport).toHaveBeenCalledTimes(5);
+      const key = "reply-provider-selection:" + customerId;
+      const [lock] = await db.$queryRaw<{ available: boolean }[]>`
+        SELECT pg_try_advisory_xact_lock(hashtextextended(${key},0)) AS available`;
+      expect(lock?.available).toBe(false);
+    }
+    return result;
+  }, options) };
+  const observedReader = new DatabaseProjectUpdateRepository(observeLock as never, f.service, f.zones,
+    () => ({ globalShadowMode: "false", configuration: f.configuration }), false, reloadedProvider);
+  const blockedResult = randomUUID();
+  await expect(observedReader.interpretCapturedReply(f.admin, projectId, command, blockedResult))
+    .resolves.toEqual({ ...interpretation, suggestions: [] });
+  expect(routingTransactions).toBe(3);
+  expect(transport).toHaveBeenCalledTimes(5);
+  expect(await outcome(blockedResult)).toMatchObject({ detail: { providerId: "alternate",
+    providerSelectionRevision: revision + 2, outcome: "ROUTING_CHANGED", proposedFactTypes: [] } });
   await expect(reader.interpretCapturedReply(f.admin, projectId, command, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
   expect((await reader.captureHistory(f.admin, projectId)).entries[0]?.interpretationAvailable).toBeUndefined();
+  expect(await content()).toEqual(original);
   expect(await f.capture.decideAtlasApproval(pm, projectId, { approvalId, decision: "APPROVED" }, randomUUID()))
     .toMatchObject({ approvalId, decision: "APPROVED", receipt: null });
   const cutover = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
