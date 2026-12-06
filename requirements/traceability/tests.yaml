@@ -989,13 +989,18 @@ tests:
   evidence: []
 - id: INT-APP-006
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-APP-006
   specification: docs/04-delivery/ACCEPTANCE_CRITERIA.md
   behavior: Global, connector and action-class shadow controls suppress every affected outbound message/write while
     retaining proposals and audit; read-only onboarding never writes to source systems.
-  evidence: []
+  evidence:
+  - tests/outbound-boundary.test.ts
+  - tests/project-update-engagement.integration.test.ts
+  - tests/escalation-browser/atlas-approval.spec.ts
+  - tests/jira-read-adapter.test.ts
+  - docs/04-delivery/exec-plans/EXEC-073-outbound-shadow-controls.md
 - id: INT-AUD-001
   release: R1
   status: planned

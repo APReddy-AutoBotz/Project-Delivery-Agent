@@ -1,14 +1,14 @@
 # Implementation Status
 
-Updated: 2026-12-04
+Updated: 2026-12-06
 
 ## Accepted implementation completion
 
 | Release | Accepted merged stories | Total approved stories | Completion |
 | ------- | ----------------------: | ---------------------: | ---------: |
 | R0      |                       3 |                      5 |        60% |
-| R1      |                      18 |                     33 |      54.5% |
-| Total   |                      21 |                     38 |      55.3% |
+| R1      |                      19 |                     33 |      57.6% |
+| Total   |                      22 |                     38 |      57.9% |
 
 These counts reflect the accepted-story registry, including the
 [STORY-030 project and portfolio views record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#project-and-portfolio-views-acceptance),
@@ -19,8 +19,9 @@ the [STORY-025 recommendation record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#pm
 the [STORY-026 role-specific action queue record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#role-specific-action-queue-acceptance),
 the [STORY-021 clarification record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#reply-clarification-and-confirmation-acceptance),
 the [STORY-027 leadership scope record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#leadership-project-and-time-scope-acceptance),
-the [STORY-028 leadership claim and citation record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#leadership-claim-and-citation-acceptance)
-and the [STORY-029 delay explanation record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#leadership-delay-explanation-acceptance).
+the [STORY-028 leadership claim and citation record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#leadership-claim-and-citation-acceptance),
+the [STORY-029 delay explanation record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#leadership-delay-explanation-acceptance),
+and the [STORY-035 shadow controls record](exec-plans/EXEC-073-outbound-shadow-controls.md#software-acceptance).
 Several open stories already have working components. The Atlas walkthrough
 shows which steps are available alongside the accepted-story count.
 
@@ -85,6 +86,18 @@ that revoked source access withholds it.
 The packaged Node 24.22.3 build passed post-merge checks. The six API, worker
 and operations scans no longer report the 11 targeted Node findings.
 [Node release evidence](exec-plans/EXEC-054-node-runtime-security-release.md#validation-evidence).
+
+The Jira queue uses the database clock for lease and retry checks
+(FR-CON-004, FR-CON-010, NFR-REL-001). Managed provider checks record a
+durable start before dispatch (AC-AUD-001, FR-AUD-001/003/004). Both merges
+passed Foundation and Documentation checks on main.
+[Jira queue evidence](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/346) ·
+[Provider audit evidence](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/347)
+
+The Atlas PM sees the reason, originating workflow and simulated effects
+of the Jira comment proposal (FR-APP-002). The hosted Atlas test passed the
+revised comparison and retained draft after a fixture change.
+[Approval diff evidence](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/349)
 
 Customer release work centers on the foundation security and distribution review,
 production notifications, approved provider routing, and live Jira execution.

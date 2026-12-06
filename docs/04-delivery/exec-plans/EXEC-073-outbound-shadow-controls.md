@@ -87,3 +87,23 @@ authorization. Verify that a PMO change suppresses only the authorized
 project's due notification, a different project remains eligible, and
 revocation denies reads and updates. Before reverting, cover active project
 restrictions with equivalent installation settings.
+
+## Software acceptance
+
+[PR #285](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/285)
+added deployment settings, [PR #295](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/295)
+added installation administration, and [PR #296](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/296)
+added project administration. Foundation validation on main
+`dc3f447829cbe5e94246bb3f1941601b31311ba4` executed the following evidence
+for AC-APP-006 and INT-APP-006.
+
+| Requirements | Executed evidence |
+| --- | --- |
+| FR-ADM-009 | Recording adapters verify global shadow blocks both operations, connector shadow blocks its operation, and action shadow leaves the other operation eligible. The Atlas browser saves installation and project controls under the correct roles. The revision check rejects a stale change. A PMO grant cannot change installation policy and revocation removes project controls. [Code checks](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47646890237/job/146073794269) · [Database and browser](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47646890237/job/146073794267) |
+| FR-APP-010, BR-011, PR-014 | PostgreSQL retains the due obligation and writes a suppression without a delivery handoff or capture. A project restriction leaves a separate project eligible. The Atlas browser records a suppression against the approved proposal and then records the same approved comment on the fixture after the restriction lifts. The audit evidence retains actor, policy revision and correlation. [Database and browser](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47646890237/job/146073794267) |
+| FR-CON-012, BR-011 | The Jira fixture connects and discovers within its configured scope. The adapter contract verifies that the same read-only interface exposes only connection, discovery, read and link operations. [Code checks](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47646890237/job/146073794269) |
+
+This accepts the shipped software with synthetic fixtures after the evidence
+record passes independent review and hosted checks and merges. Customer SMTP,
+Jira activation and external write acceptance remain open. This record changes
+no runtime behavior. Reverting it restores the prior traceability status.

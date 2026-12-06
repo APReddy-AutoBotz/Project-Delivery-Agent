@@ -1,5 +1,13 @@
 # Decision Log
 
+## STORY-035 outbound shadow software acceptance, 2026-12-06
+
+Accept the shipped shadow controls for AC-APP-006 under the existing
+controller delegation, effective after independent review, required checks
+and verified merge of the acceptance record. Issue #14 remains open for
+its other release requirements. Customer Jira and SMTP activation retain
+their gates. [Acceptance evidence](../04-delivery/exec-plans/EXEC-073-outbound-shadow-controls.md#software-acceptance)
+
 ## STORY-031 report-run fact set software acceptance, 2026-11-27
 
 Accept the frozen report-run fact set under existing controller delegation.
