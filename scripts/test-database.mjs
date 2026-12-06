@@ -23,11 +23,12 @@ import { verifyCsvComparisonPrototype } from "./acceptance/csv-comparison-protot
 import { verifyXlsxReceiptCodec } from "./acceptance/xlsx-receipt-codec.mjs";
 import { withSourceAdmissionRole } from "./acceptance/source-admission-role.mjs";
 import { Pool } from "./acceptance/common.mjs";
-const [, , suiteArgument, ...extraArguments] = process.argv;
-const selectedSuite = suiteArgument === undefined ? undefined : relative(process.cwd(), resolve(suiteArgument)).replaceAll("\\", "/");
-if (extraArguments.length || (selectedSuite !== undefined &&
-    (!/^tests\/[a-z0-9-]+\.integration\.test\.ts$/.test(selectedSuite) || !existsSync(selectedSuite))))
-  throw new Error("Pass one existing tests/<suite>.integration.test.ts file, or no argument for the full suite");
+const selectedSuites = process.argv.slice(2).map((suite) =>
+  relative(process.cwd(), resolve(suite)).replaceAll("\\", "/"));
+if (selectedSuites.some((suite) =>
+  !/^tests\/[a-z0-9-]+\.integration\.test\.ts$/.test(suite) || !existsSync(suite)))
+  throw new Error("Pass existing tests/<suite>.integration.test.ts files, or no arguments for the full suite");
+const fullRun = selectedSuites.length === 0;
 
 const source = assertSyntheticDatabaseUrl(
   process.env.PDAA_DATABASE_URL ?? "",
@@ -45,9 +46,11 @@ if (
 const prefixNineUpgrade = await verifyIngestionPrefixNineUpgrade(
   process.env.PDAA_DATABASE_URL,
 );
-const ingestionAssuranceUpgrade = await verifyIngestionAssuranceUpgrade(process.env.PDAA_DATABASE_URL);
+const ingestionAssuranceUpgrade = fullRun
+  ? await verifyIngestionAssuranceUpgrade(process.env.PDAA_DATABASE_URL)
+  : undefined;
 const evidencePath = "artifacts/database-validation.json";
-if (!selectedSuite && existsSync(evidencePath))
+if (fullRun && existsSync(evidencePath))
   renameSync(
     evidencePath,
     "artifacts/database-validation-retained-" + randomUUID() + ".json",
@@ -731,14 +734,14 @@ const fullSuite = [
 await withSourceAdmissionRole(source.toString(), () => node([
   "node_modules/vitest/vitest.mjs",
   "run",
-  ...(selectedSuite ? [selectedSuite] : fullSuite),
+  ...(fullRun ? fullSuite : selectedSuites),
   "--no-file-parallelism",
 ]));
-console.log(selectedSuite
-  ? "Selected synthetic database suite passed: " + selectedSuite
-  : "Isolated database migration, repeat deployment, seed and integration checks passed.");
-if (!selectedSuite) mkdirSync("artifacts", { recursive: true });
-if (!selectedSuite) writeFileSync(
+console.log(fullRun
+  ? "Isolated database migration, repeat deployment, seed and integration checks passed."
+  : "Selected synthetic database suites passed: " + selectedSuites.join(", "));
+if (fullRun) mkdirSync("artifacts", { recursive: true });
+if (fullRun) writeFileSync(
   evidencePath,
   JSON.stringify(
     {

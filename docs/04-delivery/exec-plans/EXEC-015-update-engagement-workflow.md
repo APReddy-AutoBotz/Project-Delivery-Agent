@@ -244,6 +244,9 @@ Checkpoint `125e1cf672906a398030aadfa0973fa7a87b4bd1` passed hosted Documentatio
 ## Decisions made
 
 - Begin with durable capture/shadow and authenticated response access; production sends require the existing foundation security gate and approved customer email configuration.
+- Record human fact evidence on the PostgreSQL clock used for the same-transaction
+  freshness assessment. For AC-UPD-006, a faster API host clock must never place
+  a just-confirmed fact after that assessment and keep satisfied reminders open.
 - Use an opaque locator plus current OIDC recipient/project authorization, never a bearer link with project data.
 - Preserve immutable obligation policy snapshots and explicit supersession.
 - Keep raw replies and extraction proposals outside canonical facts until human confirmation.

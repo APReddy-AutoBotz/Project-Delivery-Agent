@@ -281,13 +281,16 @@ export class DatabaseProjectFactRepository implements ProjectFactRepository {
       }
       const evidenceId = randomUUID();
       const versionId = randomUUID();
+      const [clock] = await tx.$queryRaw<{ observedAt: Date }[]>`
+        SELECT date_trunc('milliseconds', clock_timestamp()) AS "observedAt"`;
+      if (!clock) throw new Error("Database clock unavailable");
       await tx.factEvidence.create({
         data: {
           ...factScope,
           id: evidenceId,
           sourceId: source.id,
           providedBy: actor.subject,
-          observedAt: new Date(),
+          observedAt: clock.observedAt,
           originalStatement: request.originalStatement,
         },
       });
