@@ -1800,6 +1800,15 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
   }
   async processShadowEngagements(limit: number) { return this.processEngagementBatch(limit, false); }
 
+  private notificationCalendar(stage: PendingStage, policy: PolicyRow, asOf: string) {
+    return planProjectUpdateRecipientStage({
+      kind: "REQUEST", ordinal: 0, recipientRole: "OWNER", recipientSubject: stage.recipientSubject,
+      logicalDueAt: asOf, anchorAt: asOf, recipientTimeZone: stage.timeZone,
+      projectTimeZone: policy.timeZone, customerTimeZone: this.zones!.customerTimeZone,
+      quietHoursStartLocal: policy.quietHoursStartLocal, quietHoursEndLocal: policy.quietHoursEndLocal,
+    });
+  }
+
   private async processEngagementBatch(limit: number, allowCapture: boolean, correlationValue?: string, workerJobId?: string) {
     if (limit !== 1) throw new ProjectUpdateError("INVALID_REQUEST");
     const correlationId = correlationValue === undefined ? randomUUID() : parseCorrelation(correlationValue);
@@ -1853,13 +1862,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
             await this.deferStage(tx, current, projectId, stage,
               iso(new Date((await this.now(tx)).getTime() + 300000)), reason, correlationId);
           } else {
-            const calendarAsOf = iso(await this.now(tx));
-            const check = planProjectUpdateRecipientStage({
-              kind: "REQUEST", ordinal: 0, recipientRole: "OWNER", recipientSubject: stage.recipientSubject,
-              logicalDueAt: calendarAsOf, anchorAt: calendarAsOf, recipientTimeZone: stage.timeZone,
-              projectTimeZone: prepared.policy.timeZone, customerTimeZone: this.zones!.customerTimeZone,
-              quietHoursStartLocal: prepared.policy.quietHoursStartLocal, quietHoursEndLocal: prepared.policy.quietHoursEndLocal,
-            });
+            const check = this.notificationCalendar(stage, prepared.policy, iso(await this.now(tx)));
             if (Date.parse(check.scheduledAt) > Date.parse(check.candidateAt))
               await this.deferStage(tx, current, projectId, stage, check.scheduledAt, check.deferralReasons[0]!, correlationId);
             else if (stage.mode === "SHADOW" || this.notificationShadowed() ||
