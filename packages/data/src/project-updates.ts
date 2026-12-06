@@ -112,7 +112,8 @@ const storedLeadershipDraftInput = leadershipDraftAuditInputSchema.safeExtend({
   actionKind: z.literal(aiAssistedAudit.actionKind).optional(),
 });
 const { decision: atlasDecidedEvent, receipt: atlasCommentEvent, attempt: atlasCommentAttemptEvent,
-  conflicted: atlasCommentConflictEvent, shadowed: atlasCommentShadowEvent, unverified: atlasCommentUnverifiedEvent } = atlasCommentAuditEvents;
+  conflicted: atlasCommentConflictEvent, blocked: atlasCommentBlockedEvent,
+  shadowed: atlasCommentShadowEvent, unverified: atlasCommentUnverifiedEvent } = atlasCommentAuditEvents;
 const atlasAttemptNotShadowed = Prisma.sql`
   NOT EXISTS (
     SELECT 1 FROM public."AuditEvent" suppression
@@ -2667,8 +2668,16 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       throw new ProjectUpdateError("UNAVAILABLE");
     // A recorded pre-dispatch veto proves this exact attempt made no effect.
     // All other attempts, including a lost acknowledgement, still fence retries.
-    const [attempt, duplicateAttempt] = await tx.$queryRaw<{ id: string; detail: unknown }[]>`
-      SELECT attempt.id, attempt.detail FROM public."AuditEvent" attempt
+    const [attempt, duplicateAttempt] = await tx.$queryRaw<{ id: string; detail: unknown; blocked: boolean }[]>`
+      SELECT attempt.id, attempt.detail, EXISTS (
+        SELECT 1 FROM public."AuditEvent" blocked
+        WHERE blocked."customerId"=attempt."customerId" AND blocked.actor=attempt.actor
+          AND blocked."correlationId"=attempt."correlationId" AND blocked.event=${atlasCommentBlockedEvent}
+          AND blocked.detail @> jsonb_build_object(
+            'projectId', attempt.detail->'projectId', 'approvalId', attempt.detail->'approvalId',
+            'decisionId', attempt.detail->'decisionId', 'attemptId', attempt.id::text
+          )
+      ) AS blocked FROM public."AuditEvent" attempt
       WHERE attempt."customerId"=${current.customerId}::uuid AND attempt.actor=${detail.approver}
         AND attempt.event=${atlasCommentAttemptEvent}
         AND attempt.detail->>'projectId'=${projectId} AND attempt.detail->>'approvalId'=${approvalId}
@@ -2684,6 +2693,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         throw new ProjectUpdateError("UNAVAILABLE");
     }
     if (recorded) {
+      if (attempt?.blocked) throw new ProjectUpdateError("UNAVAILABLE");
       const event = storedAtlasComment.parse(recorded.detail);
       if (event.decisionId !== decided?.id || decision?.decision !== "APPROVED" ||
           event.payloadDigest !== payloadDigest || event.responseId !== latest.id ||
@@ -2702,7 +2712,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       expiresAt: new Date(Math.min(row.expiresAt.getTime(), row.purgeAfter.getTime(), latest.purgeAfter.getTime())).toISOString(),
       decision: decision?.decision ?? "PENDING", receipt,
       ...(savedReason && { reason: savedReason.reason }),
-      executionPending: attempt && !receipt ? true : undefined,
+      executionPending: attempt && !attempt.blocked && !receipt ? true : undefined,
+      executionBlocked: attempt?.blocked && !receipt ? true : undefined,
     });
     return { view, draftComment, confirmationId: confirmed.id, locator: invitation.locator, stageId: row.stageId,
       capturedAt: row.capturedAt, captureIssuanceEpoch: row.issuanceEpoch,
@@ -3788,7 +3799,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           CASE WHEN event=${atlasDecidedEvent} THEN id::text ELSE detail->>'decisionId' END AS "decisionId",
           CASE
             WHEN event=${atlasCommentAttemptEvent} THEN id::text
-            WHEN event IN (${atlasCommentConflictEvent},${atlasCommentUnverifiedEvent},${atlasCommentShadowEvent}) THEN detail->>'attemptId'
+            WHEN event IN (${atlasCommentConflictEvent},${atlasCommentBlockedEvent},${atlasCommentUnverifiedEvent},${atlasCommentShadowEvent}) THEN detail->>'attemptId'
             WHEN event=${atlasCommentEvent} THEN (
               SELECT CASE WHEN count(*)=1 THEN min(attempt.id::text) END FROM public."AuditEvent" attempt
               WHERE attempt."customerId"=audit."customerId" AND attempt.actor=audit.actor
@@ -3805,11 +3816,13 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           CASE event WHEN ${atlasDecidedEvent} THEN detail->>'decision'
             WHEN ${atlasCommentAttemptEvent} THEN 'ATTEMPT_STARTED'
             WHEN ${atlasCommentConflictEvent} THEN 'SOURCE_CONFLICT'
+            WHEN ${atlasCommentBlockedEvent} THEN 'PREFLIGHT_BLOCKED'
             WHEN ${atlasCommentShadowEvent} THEN 'SHADOWED'
             WHEN ${atlasCommentUnverifiedEvent} THEN 'UNVERIFIED'
             WHEN ${atlasCommentEvent} THEN 'SIMULATED' END AS outcome,
-          CASE WHEN event IN (${atlasCommentConflictEvent},${atlasCommentUnverifiedEvent}) THEN detail->>'errorClass' END AS "errorClass",
-          CASE WHEN event IN (${atlasCommentAttemptEvent},${atlasCommentConflictEvent},${atlasCommentUnverifiedEvent})
+          CASE WHEN event IN (${atlasCommentConflictEvent},${atlasCommentBlockedEvent},${atlasCommentUnverifiedEvent})
+            THEN detail->>'errorClass' END AS "errorClass",
+          CASE WHEN event IN (${atlasCommentAttemptEvent},${atlasCommentConflictEvent},${atlasCommentBlockedEvent},${atlasCommentUnverifiedEvent})
             THEN (detail->>'sourceRevision')::int END AS "sourceRevision",
           CASE WHEN event=${atlasCommentEvent} THEN (detail->>'fixtureRevision')::int END AS "fixtureRevision"
         `, filter: approvalId ? Prisma.sql`AND detail->>'approvalId'=${approvalId}` : undefined });
@@ -4392,6 +4405,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       const approval = await this.atlasApprovalForComment(tx, current, projectId, value);
       const { view, attemptId, confirmationId, decisionId, payloadDigest } = approval;
       if (view.receipt) return { receipt: view.receipt } as const;
+      if (view.executionBlocked) return null;
       if (attemptId) return { attemptId, dispatch: false } as const;
       if (!await this.matchAtlasCommentBase(tx, current, projectId, correlationId, view, confirmationId)) return null;
       // Apply shadow before claiming so the proposal can be retried if the restriction is lifted.
@@ -4406,7 +4420,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         projectId, approvalId: view.approvalId, responseId: view.responseId, decisionId,
         target: view.target, sourceRevision: view.sourceRevision, payloadDigest, marker: atlasActionMarker(view.approvalId),
       });
-      return { attemptId: id, dispatch: true } as const;
+      return { attemptId: id, dispatch: true, decisionId, approvalId: view.approvalId,
+        sourceRevision: view.sourceRevision, expiresAt: new Date(view.expiresAt) } as const;
     }, "ReadCommitted");
     if (!claimed) throw new ProjectUpdateError("CONFLICT");
     if (claimed.receipt) return claimed.receipt;
@@ -4415,30 +4430,50 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     // Later requests can only look for its exact result.
     if (claimed.dispatch) {
       try {
-        const posted = await this.transaction(async (tx) => {
-          const approval = await this.atlasApprovalForComment(tx, current, projectId, value);
+        const blocked = await this.transaction(async (tx): Promise<"CONFLICT" | "DENIED" | null> => {
+          const recordBlock = async (code: "CONFLICT" | "DENIED") => {
+            const errorClass = await this.now(tx) >= claimed.expiresAt ? "APPROVAL_EXPIRED"
+              : code === "DENIED" ? "ACCESS_CHANGED" : "APPROVAL_UNAVAILABLE";
+            await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentBlockedEvent, {
+              projectId, approvalId: claimed.approvalId, decisionId: claimed.decisionId, attemptId: claimed.attemptId,
+              sourceRevision: claimed.sourceRevision, errorClass,
+            });
+            return code;
+          };
+          const approval = await this.atlasApprovalForComment(tx, current, projectId, value).catch((error: unknown) => {
+            if (error instanceof ProjectUpdateError && (error.code === "CONFLICT" || error.code === "DENIED"))
+              return recordBlock(error.code);
+            throw error;
+          });
+          if (typeof approval === "string") return approval;
           const { view, attemptId, confirmationId, decisionId } = approval;
-          if (attemptId !== claimed.attemptId) throw new ProjectUpdateError("CONFLICT");
+          if (attemptId !== claimed.attemptId) return recordBlock("CONFLICT");
           if (!await this.matchAtlasCommentBase(tx, current, projectId, correlationId, view, confirmationId)) {
             await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentConflictEvent, {
               projectId, approvalId: view.approvalId, decisionId, attemptId,
               sourceRevision: view.sourceRevision, errorClass: "SOURCE_CHANGED",
             });
-            return false;
+            return "CONFLICT";
           }
           if (this.captureReader?.().commentShadowed === true ||
               await this.outboundShadow?.blocks(tx, current.customerId, projectId, "jira-comment")) {
             await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentShadowEvent, {
               projectId, approvalId: view.approvalId, decisionId, attemptId, reason: "SHADOW_MODE",
             });
-            return false;
+            return "CONFLICT";
           }
-          await this.atlasCommentWriter(tx, current, projectId, correlationId).executeWrite(
-            atlasConnectorAttempt(current.customerId, projectId, approval, attemptId),
-          );
-          return true;
+          try {
+            await this.atlasCommentWriter(tx, current, projectId, correlationId).executeWrite(
+              atlasConnectorAttempt(current.customerId, projectId, approval, attemptId),
+            );
+          } catch (error) {
+            // The fixture's database-time fence rejects before inserting an effect.
+            if (error instanceof ProjectUpdateError && error.code === "CONFLICT") return recordBlock(error.code);
+            throw error;
+          }
+          return null;
         }, "ReadCommitted");
-        if (!posted) throw new ProjectUpdateError("CONFLICT");
+        if (blocked) throw new ProjectUpdateError(blocked);
       } catch (error) {
         if (error instanceof ProjectUpdateError && error.code === "UNAVAILABLE") {
           // If the database is unavailable, the prior durable claim still fences reconciliation.
@@ -4458,6 +4493,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       const { view, attemptId, decisionId } = approval;
       if (attemptId !== claimed.attemptId) throw new ProjectUpdateError("CONFLICT");
       if (view.receipt) return view.receipt;
+      if (view.executionBlocked) throw new ProjectUpdateError("CONFLICT");
       const attempt = atlasConnectorAttempt(current.customerId, projectId, approval, attemptId);
       const result = await this.atlasCommentWriter(tx, current, projectId, correlationId).reconcileWrite(attempt);
       if (result.state === "UNVERIFIED") {

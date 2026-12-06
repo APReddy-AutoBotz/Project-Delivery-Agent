@@ -52,6 +52,7 @@ export const atlasCommentAuditEvents = {
   decision: "atlas_demo.approval.decided",
   attempt: "atlas_demo.comment.attempt_started",
   conflicted: "atlas_demo.comment.source_conflict",
+  blocked: "atlas_demo.comment.preflight_blocked",
   shadowed: "atlas_demo.comment.shadow_suppressed",
   unverified: "atlas_demo.comment.reconciliation_unverified",
   receipt: "atlas_demo.comment.recorded",
@@ -61,6 +62,7 @@ const atlasCommentAuditError = z.enum([
   "DISPATCH_UNVERIFIED", "MATCH_NOT_FOUND", "AMBIGUOUS_MATCH", "EFFECT_MISMATCH",
 ]);
 export type AtlasCommentAuditError = z.infer<typeof atlasCommentAuditError>;
+const atlasCommentPreflightError = z.enum(["APPROVAL_EXPIRED", "APPROVAL_UNAVAILABLE", "ACCESS_CHANGED"]);
 export const atlasCommentAuditSearchSchema = z.strictObject({
   actor: canonicalSubjectSchema.optional(), event: atlasCommentAuditEvent.optional(),
   approvalId: z.uuid().optional(), ...projectAuditFilters,
@@ -71,8 +73,8 @@ export const atlasCommentAuditPageSchema = z.strictObject({
     id: z.uuid(), approvalId: z.uuid(), decisionId: z.uuid(), correlationId: z.uuid(), attemptId: z.uuid().nullable(),
     actor: canonicalSubjectSchema, event: atlasCommentAuditEvent, occurredAt: z.iso.datetime({ precision: 3 }),
     actorKind: z.literal("human").optional(),
-    outcome: z.enum(["APPROVED", "REJECTED", "ATTEMPT_STARTED", "SOURCE_CONFLICT", "SHADOWED", "UNVERIFIED", "SIMULATED"]),
-    errorClass: z.union([atlasCommentAuditError, z.literal("SOURCE_CHANGED"), z.null()]),
+    outcome: z.enum(["APPROVED", "REJECTED", "ATTEMPT_STARTED", "SOURCE_CONFLICT", "PREFLIGHT_BLOCKED", "SHADOWED", "UNVERIFIED", "SIMULATED"]),
+    errorClass: z.union([atlasCommentAuditError, atlasCommentPreflightError, z.literal("SOURCE_CHANGED"), z.null()]),
     sourceRevision: z.int().nonnegative().nullable(), fixtureRevision: z.int().min(1).nullable(),
   })).max(projectReportAuditPageSize),
 });
@@ -118,6 +120,7 @@ export const atlasApprovalViewSchema = z.strictObject({
   reason: atlasProposedCommentSchema.optional(),
   receipt: atlasCommentReceiptSchema.nullable(),
   executionPending: z.literal(true).optional(),
+  executionBlocked: z.literal(true).optional(),
   delayReview: z.strictObject({
     schedule: atlasScheduleSchema,
     assessment: atlasDelayAssessmentSchema.nullable(),

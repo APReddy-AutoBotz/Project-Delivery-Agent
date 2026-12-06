@@ -145,7 +145,8 @@ export function AtlasPmApproval({ projectId, scope, request, isCurrent }: {
 
   async function submit(decision?: "APPROVED" | "REJECTED") {
     if (!proposal || sending.current || !isCurrent() || Date.now() >= Date.parse(proposal.expiresAt)) return;
-    if (decision ? proposal.decision !== "PENDING" : proposal.decision !== "APPROVED" || proposal.receipt) return;
+    if (decision ? proposal.decision !== "PENDING" :
+      proposal.decision !== "APPROVED" || proposal.receipt || proposal.executionBlocked) return;
     if (decision && !validReason) return;
     if (decision === "APPROVED" && !validAtlasApprovalComment(proposedComment)) return;
     sending.current = true;
@@ -226,7 +227,8 @@ export function AtlasPmApproval({ projectId, scope, request, isCurrent }: {
             onClick={() => void submit("APPROVED")}>Approve demo comment</Button>
           <Button className="secondary" disabled={busy || expired || !validReason} onClick={() => void submit("REJECTED")}>Reject demo comment</Button>
         </div>}
-      {proposal.decision === "APPROVED" && !proposal.receipt && <>
+      {proposal.executionBlocked && <Message>The comment stopped before dispatch. Confirm a current owner reply and approve a new proposal.</Message>}
+      {proposal.decision === "APPROVED" && !proposal.receipt && !proposal.executionBlocked && <>
         {proposal.executionPending && <Message>The fixture outcome is unverified. Check for the existing comment receipt.</Message>}
         <Button className="primary" disabled={busy || expired} onClick={() => void submit()}>
           {proposal.executionPending ? "Check simulated comment receipt" : "Record simulated comment"}
@@ -243,7 +245,7 @@ export function AtlasPmApproval({ projectId, scope, request, isCurrent }: {
       {proposal.delayReview && !expired && <AtlasDelayConfirmation key={proposal.receipt?.id} projectId={projectId}
         proposal={proposal} request={request} isCurrent={isCurrent} refresh={() => Promise.all([refresh(), clarification.refetch()])} />}
     </>}
-    {failedApprovalId && failedApprovalId === proposal?.approvalId &&
+    {failedApprovalId && failedApprovalId === proposal?.approvalId && !proposal.executionBlocked &&
       <Message error>Could not verify the Atlas update. Review the current proposal before retrying.</Message>}
   </section>;
 }

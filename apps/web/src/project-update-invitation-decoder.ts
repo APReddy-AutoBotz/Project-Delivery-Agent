@@ -337,7 +337,7 @@ export const validAtlasApprovalComment = (value: unknown) => label(value, atlasC
 export function decodeAtlasApproval(value: unknown): AtlasApprovalView | null {
   if (!object(value) || !keys(value, ["approvalId", "responseId", "replyReceivedAt", "confirmedBy", "approver",
     "accessStatus", "target", "currentComment", "proposedComment", "sourceRevision", "expiresAt", "decision", "receipt"],
-  ["delayReview", "replacesApprovalId", "executionPending", "reason", "ownerConfirmation"]) ||
+  ["delayReview", "replacesApprovalId", "executionPending", "executionBlocked", "reason", "ownerConfirmation"]) ||
     !uuid(value.approvalId) || !uuid(value.responseId) || !instant(value.replyReceivedAt) || !instant(value.expiresAt) ||
     !subject(value.confirmedBy) || !subject(value.approver) || !accessStatus(value.accessStatus) ||
     value.target !== "ATLAS-248" || !(value.currentComment === null || validAtlasApprovalComment(value.currentComment)) ||
@@ -345,6 +345,8 @@ export function decodeAtlasApproval(value: unknown): AtlasApprovalView | null {
     (value.reason !== undefined && (value.decision === "PENDING" || !validAtlasApprovalComment(value.reason))) ||
     (value.replacesApprovalId !== undefined && (!uuid(value.replacesApprovalId) || value.replacesApprovalId === value.approvalId)) ||
     (value.executionPending !== undefined && (value.executionPending !== true || value.decision !== "APPROVED" || value.receipt !== null)) ||
+    (value.executionBlocked !== undefined && (value.executionBlocked !== true || value.decision !== "APPROVED" ||
+      value.receipt !== null || value.executionPending !== undefined)) ||
     !(value.decision === "PENDING" || value.decision === "APPROVED" || value.decision === "REJECTED")) return null;
   const confirmation = value.ownerConfirmation;
   if (confirmation !== undefined && (!object(confirmation) || !keys(confirmation, ["id", "confirmedAt"]) ||
