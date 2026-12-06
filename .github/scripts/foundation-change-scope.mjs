@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 
 const evidencePaths = new Set([
+  "docs/00-governance/DECISION_LOG.md",
+  "docs/00-governance/DOCUMENT_CONTROL.md",
   "docs/04-delivery/IMPLEMENTATION_STATUS.md",
   "docs/05-quality/ATLAS_RELEASE_EVIDENCE.md",
   "requirements/traceability/stories.yaml",
@@ -10,9 +12,13 @@ const evidencePaths = new Set([
 const applicationSource = /^(?:apps\/(?:api|web)|packages\/(?:data|domain))\/src\/.+\.(?:ts|tsx|css)$/u;
 const applicationTest = /^tests\/(?!fixtures\/).+\.(?:test|spec)\.ts$/u;
 const executionPlan = /^docs\/04-delivery\/exec-plans\/[^/]+\.md$/u;
+function isEvidencePath(path) {
+  return evidencePaths.has(path) || executionPlan.test(path);
+}
+
 function isApplicationPath(path) {
-  return evidencePaths.has(path) || path === "docs/03-architecture/OPENAPI_FOUNDATION.json" ||
-    applicationSource.test(path) || applicationTest.test(path) || executionPlan.test(path);
+  return isEvidencePath(path) || path === "docs/03-architecture/OPENAPI_FOUNDATION.json" ||
+    applicationSource.test(path) || applicationTest.test(path);
 }
 const sha = /^[0-9a-f]{40}$/u;
 const regularEdit = /^:100644 100644 [0-9a-f]+ [0-9a-f]+ M$/u;
@@ -30,7 +36,7 @@ function classify(event, base, head) {
       if (!regularEdit.test(entries[index])) return "full";
       paths.push(entries[index + 1]);
     }
-    if (paths.every((path) => evidencePaths.has(path))) return "evidence-only";
+    if (paths.every(isEvidencePath)) return "evidence-only";
     return paths.every(isApplicationPath) ? "application" : "full";
   } catch {
     return "full";
