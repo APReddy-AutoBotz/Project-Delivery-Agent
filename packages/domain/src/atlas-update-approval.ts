@@ -97,6 +97,10 @@ export const atlasApprovalViewSchema = z.strictObject({
   approvalId: z.uuid(),
   responseId: z.uuid(),
   replyReceivedAt: z.iso.datetime(),
+  ownerConfirmation: z.strictObject({
+    id: z.uuid(),
+    confirmedAt: z.iso.datetime(),
+  }).optional(),
   confirmedBy: canonicalSubjectSchema,
   approver: canonicalSubjectSchema,
   accessStatus: atlasAccessStatusSchema,

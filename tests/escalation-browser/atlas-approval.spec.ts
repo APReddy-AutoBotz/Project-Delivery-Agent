@@ -298,6 +298,7 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   await expect(proposedComment).toHaveValue("The Atlas owner confirmed that API access is still pending.");
   await expect(approval.getByText("API access pending.", { exact: true })).toBeVisible();
   await expect(approval).toContainText("Response ID " + retained.responseId);
+  await expect(approval).toContainText("Confirmation ID " + approvalId);
   await expect(approval.getByText("pm-atlas", { exact: true })).toBeVisible();
   await expect(approval).toContainText("Recording the approved comment updates the Atlas fixture and creates a simulated receipt.");
   await expect(approval).not.toContainText(text);
@@ -322,6 +323,7 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   });
   expect(persisted.status()).toBe(200);
   expect(await persisted.json()).toMatchObject({ approvalId, decision: "APPROVED", approver: "pm-atlas",
+    ownerConfirmation: { id: approvalId, confirmedAt: expect.any(String) },
     proposedComment: editedComment, reason: decisionReason, receipt: null });
   const replay = await request.post(projectPath + "/atlas-approval", {
     headers: managerHeaders, data: { approvalId, decision: "APPROVED", proposedComment: editedComment, reason: decisionReason },
@@ -777,6 +779,7 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   await expect(approval).toContainText(changedSourceComment);
   await expect(approval.getByText("API access restored.", { exact: true })).toBeVisible();
   await expect(approval).toContainText("Response ID " + nextComment.responseId);
+  await expect(approval).toContainText("Confirmation ID " + nextComment.approvalId);
   await expect(approval.getByRole("button", { name: "Record simulated comment" })).toHaveCount(0);
   expect((await request.post(receiptPath, {
     headers: managerHeaders, data: { approvalId: nextComment.approvalId },
@@ -785,6 +788,7 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   expect(refreshed.status()).toBe(200);
   const newComparison = await refreshed.json();
   expect(newComparison).toMatchObject({ responseId: nextComment.responseId, replacesApprovalId: nextComment.approvalId,
+    ownerConfirmation: { id: nextComment.approvalId, confirmedAt: expect.any(String) },
     sourceRevision: 2, currentComment: changedSourceComment, proposedComment: restoredComment, decision: "PENDING", receipt: null });
   expect(newComparison.approvalId).not.toBe(nextComment.approvalId);
   await approval.getByRole("button", { name: "Approve demo comment" }).click();

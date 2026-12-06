@@ -2541,7 +2541,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       throw new ProjectUpdateError("DENIED");
     const confirmed = await tx.auditEvent.findFirst({
       where: { customerId: current.customerId, event: atlasConfirmedEvent, detail: { path: ["projectId"], equals: projectId } },
-      orderBy: [{ occurredAt: "desc" }, { id: "desc" }], select: { id: true, actor: true, detail: true },
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      select: { id: true, actor: true, detail: true, occurredAt: true },
     });
     if (!confirmed) return null;
     const detail = storedAtlasConfirmation.parse(confirmed.detail);
@@ -2629,6 +2630,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     }
     const view = atlasApprovalViewSchema.parse({
       approvalId, responseId: latest.id, replyReceivedAt: iso(latest.receivedAt),
+      ...(audience === "pm" && { ownerConfirmation: { id: confirmed.id, confirmedAt: iso(confirmed.occurredAt) } }),
       confirmedBy: confirmed.actor, approver: detail.approver, accessStatus: detail.accessStatus,
       target, currentComment: comparison ? comparison.currentComment : detail.currentComment, proposedComment, sourceRevision,
       replacesApprovalId: comparison?.replacesApprovalId,

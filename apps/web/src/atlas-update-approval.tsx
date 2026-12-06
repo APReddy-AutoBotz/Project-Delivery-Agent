@@ -205,8 +205,12 @@ export function AtlasPmApproval({ projectId, scope, request, isCurrent }: {
         </>}
         <dt>Owner-confirmed response</dt>
         <dd>{proposal.accessStatus === "ACCESS_PENDING" ? "API access pending." : "API access restored."}</dd>
-        <dt>Response evidence</dt>
+        <dt>Source response</dt>
         <dd>Reply from {proposal.confirmedBy} received at {proposal.replyReceivedAt}. Response ID {proposal.responseId}.</dd>
+        {proposal.ownerConfirmation && <>
+          <dt>Confirmation evidence</dt>
+          <dd>Confirmed at {proposal.ownerConfirmation.confirmedAt}. Confirmation ID {proposal.ownerConfirmation.id}.</dd>
+        </>}
         <dt>Required approver</dt><dd>{proposal.approver}</dd>
         <dt>Review expires</dt><dd>{proposal.expiresAt}</dd>
       </dl>

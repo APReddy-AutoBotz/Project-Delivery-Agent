@@ -353,6 +353,18 @@ successful simulated execution. This exercises the synthetic portion of
 [Issue #10](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/10).
 For rollback, revert the code and reseed the disposable fixture.
 
+## Show the confirmation behind the comment proposal
+
+For AC-APP-001 and FR-APP-002 in Issue #10, show the authorized PM the
+saved owner confirmation ID and time separately from the source response.
+Read the existing audit record under the same project, invitation and
+retention checks. When a changed fixture requires another approval, keep the
+same confirmation while replacing the proposal and comparison revision.
+The existing Atlas browser journey verifies both references before and after
+a replacement. It also verifies that the PM does not see the raw reply.
+This covers the synthetic review. The API and web roll back together and
+the saved audit records remain usable.
+
 ## Source freshness on the management snapshot
 
 For FR-RPT-007 and INT-RPT-002, show when the owner submitted the reply saved
