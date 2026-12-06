@@ -366,17 +366,20 @@ describe("Jira read adapter synthetic contract (AC-CON-001/002/003, AC-MNT-003, 
     );
   });
 
-  it("rejects search results outside the current trusted project allowlist", async () => {
-    const { adapter } = fake({
-      async searchIssues() {
-        return { issues: [issue("OTHER-2", "OTHER")], isLast: true };
-      },
-    });
-    expect(await adapter.pullChanges({ scope, cursor: null })).toEqual({
-      ok: false,
-      failure: { code: "INVALID_RESPONSE", retryAfterMs: null },
-    });
-  });
+  it.each([issue("OTHER-2", "OTHER"), issue("OTHER-2", "SAFE")])(
+    "rejects an out-of-scope search result with project $fields.project.key",
+    async (outOfScope) => {
+      const { adapter } = fake({
+        async searchIssues() {
+          return { issues: [outOfScope], isLast: true };
+        },
+      });
+      expect(await adapter.pullChanges({ scope, cursor: null })).toEqual({
+        ok: false,
+        failure: { code: "INVALID_RESPONSE", retryAfterMs: null },
+      });
+    },
+  );
 
   it("rejects duplicate Jira issue identities through the shared page contract", async () => {
     let attempts = 0;
