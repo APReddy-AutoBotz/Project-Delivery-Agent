@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import {
   createDatabase,
@@ -117,12 +117,15 @@ function barrier() {
 describe("Project fact persistence and current permission boundaries", () => {
   it("INT-EVD-001 partial: appends durable versions and distinct author streams without overwriting history", async () => {
     const f = await fixture();
-    const before = Date.now();
+    const [before] = await db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(before!.now.getTime() + 60_000));
     const first = await facts.appendHumanStatement(
       f.manager,
       f.request,
       context,
-    );
+    ).finally(() => vi.useRealTimers());
+    const [after] = await db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
     const second = await facts.appendHumanStatement(
       f.manager,
       {
@@ -162,10 +165,10 @@ describe("Project fact persistence and current permission boundaries", () => {
       provenance: "HUMAN_CONFIRMED",
     });
     expect(Date.parse(first.entry.content.observedAt)).toBeGreaterThanOrEqual(
-      before,
+      before!.now.getTime(),
     );
     expect(Date.parse(first.entry.content.observedAt)).toBeLessThanOrEqual(
-      Date.now(),
+      after!.now.getTime(),
     );
     expect(first.entry.content.confirmedAt).toBe(
       first.entry.content.observedAt,

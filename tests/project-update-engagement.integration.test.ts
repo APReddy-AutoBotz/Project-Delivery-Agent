@@ -13,6 +13,7 @@ import {
   createDatabase, DatabaseCanonicalProjectRepository, DatabaseProjectUpdateRepository,
   DatabaseProjectFactRepository, DatabaseAuthorityRepository, DatabaseReplyProviderSelection, DatabaseOutboundShadow,
 } from "../packages/data/dist/index.js";
+import type { DatabaseProjectUpdateRepository as ProjectUpdateRepositorySource } from "../packages/data/src/project-updates.js";
 import { CredentialKeyRingVault, loadConfig, loadReplyProviderCatalog } from "../packages/platform/dist/index.js";
 import { atlasApprovalProjectCode, atlasCommentAuditEvents, atlasCommentTemplate, type Actor, type CapturedReplyInterpreter } from "../packages/domain/src/index.js";
 import { createApp } from "../apps/api/dist/app.js";
@@ -135,6 +136,22 @@ async function captureFixture(atlasApproval = false) {
   return { ...f, capture, owner, configuration };
 }
 
+async function processOnBusinessDay(updates: DatabaseProjectUpdateRepository) {
+  const repository = updates as unknown as {
+    notificationCalendar: ProjectUpdateRepositorySource["notificationCalendar"];
+  };
+  const plan = repository.notificationCalendar.bind(repository);
+  // Use a Monday for the calendar check only. Claims, captures and audit
+  // records still use PostgreSQL's live clock.
+  const planOnMonday: typeof plan = (stage, policy) => plan(stage, policy, "2026-11-30T12:00:00.000Z");
+  const calendar = vi.spyOn(repository, "notificationCalendar").mockImplementation(planOnMonday);
+  try {
+    return await updates.processEngagements(1);
+  } finally {
+    calendar.mockRestore();
+  }
+}
+
 it("AC-UPD-003 / FR-UPD-006: capture commits a complete request, raw retry/correction stay unconfirmed, revocation denies replay", async () => {
   const f = await captureFixture();
   const activation = await f.capture.activateEngagement(f.admin, f.projectId, 1, randomUUID());
@@ -255,12 +272,13 @@ it.each(["service-readable", "reviewer-private"] as const)("AC-EVD-006 / AC-UPD-
   expect(await db.projectFactVersion.count({ where: { customerId, projectId } })).toBe(2);
 });
 
-it.skipIf([0, 6].includes(new Date().getUTCDay()))(
+it(
   "INT-UPD-006 / INT-ADM-004 / INT-AUD-008 / FAIL-027 / AC-AI-002 / FAIL-007 / FAIL-008 / GOLDEN-014: reviews captured replies and preserves the audit trail after a failed Jira comment", async () => {
   const f = await captureFixture(true);
   const { projectId } = f, customerId = f.admin.customerId;
   const pm: Actor = { customerId, subject: f.change.escalationRecipientSubject, roles: ["project_manager"] };
-  const prior = new Date(f.now.getTime() - 7200000);
+  // Leave enough time for a weekend due date to roll forward before the live outbox claim.
+  const prior = new Date(f.now.getTime() - 4 * 24 * 60 * 60 * 1000);
   for (const factType of ["project.status", "project.forecast"]) {
     const statement = await f.append(factType, prior);
     const sourceId = statement.entry.sourceId;
@@ -269,7 +287,7 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
       state: "AVAILABLE", readers: [f.admin.subject, f.owner.subject, f.service, pm.subject] }, { correlationId: randomUUID() });
   }
   const activation = (await f.capture.activateEngagement(f.admin, projectId, 1, randomUUID()))!;
-  await f.capture.processEngagements(1);
+  expect(await processOnBusinessDay(f.capture)).toBe(1);
   const ownerHistory = await f.capture.captureHistory(f.owner, projectId);
   const { requestId, recipientPath, expiresAt } = ownerHistory.entries[0]!;
   const privateNote = "Synthetic private note for the reviewer.";
@@ -327,6 +345,18 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))(
   expect(await db.auditEvent.findFirst({ where: { customerId, correlationId: selectionId } })).toMatchObject({
     actor: operator.subject, event: "ai.reply_provider.selected",
     detail: { providerId: "fixture-a", revision: initial.revision + 1 },
+  });
+  const checkId = randomUUID();
+  const checkedProfile = { providerId: "fixture-a", revision: initial.revision + 1 };
+  await expect(provider.recordCheck(f.admin, checkedProfile, "AVAILABLE", checkId)).rejects.toThrow();
+  expect(await db.auditEvent.count({ where: { customerId, correlationId: checkId } })).toBe(0);
+  await provider.recordCheck(operator, checkedProfile, "AVAILABLE", checkId);
+  expect(await db.auditEvent.findFirst({ where: { customerId, correlationId: checkId },
+    select: { actor: true, event: true, detail: true } })).toEqual({
+    actor: operator.subject, event: "ai.reply_provider.checked",
+    detail: { ...checkedProfile, actorKind: "human", actionKind: "ai_assisted", purpose: "REPLY_PROVIDER_CHECK",
+      provider: "FIXTURE", model: "fixture-model", promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1",
+      sourceIds: [], outcome: "AVAILABLE" },
   });
   const reader = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
     () => ({ globalShadowMode: "false", configuration: f.configuration }), false,
@@ -1368,7 +1398,7 @@ it("processes SHADOW under the API role, records a fenced suppression, and perfo
   } finally { network.mockRestore(); }
 });
 
-it.skipIf([0, 6].includes(new Date().getUTCDay()))("INT-APP-006: a scoped notification shadow suppresses a due capture", async () => {
+it("INT-APP-006: a scoped notification shadow suppresses a due capture", async () => {
   const f = await captureFixture();
   const active = (await f.capture.activateEngagement(f.admin, f.projectId, 1, randomUUID()))!;
   const controls = new DatabaseOutboundShadow(apiDatabase as never, f.admin.customerId);
@@ -1384,7 +1414,7 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))("INT-APP-006: a scoped notifi
     () => ({ globalShadowMode: "false", configuration: f.configuration }), false,
     undefined, undefined, null, controls);
   try {
-    expect(await shadowed.processEngagements(1)).toBe(1);
+    expect(await processOnBusinessDay(shadowed)).toBe(1);
     const request = (await stages(active.engagementId)).find(stage => stage.kind === "REQUEST")!;
     expect(await db.projectUpdateOutbox.findFirst({ where: { stageId: request.id } }))
       .toMatchObject({ state: "SUPPRESSED", reason: "SHADOW_MODE", handoffAt: null });
@@ -1400,7 +1430,7 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))("INT-APP-006: a scoped notifi
   }
 });
 
-it.skipIf([0, 6].includes(new Date().getUTCDay()))("INT-APP-006: project shadow follows the current PMO grant", async () => {
+it("INT-APP-006: project shadow follows the current PMO grant", async () => {
   const own = await captureFixture();
   const other = await captureFixture();
   const controls = new DatabaseOutboundShadow(apiDatabase as never, own.admin.customerId);
@@ -1419,8 +1449,8 @@ it.skipIf([0, 6].includes(new Date().getUTCDay()))("INT-APP-006: project shadow 
   const ownActivation = (await own.capture.activateEngagement(own.admin, own.projectId, 1, randomUUID()))!;
   await other.capture.activateEngagement(other.admin, other.projectId, 1, randomUUID());
   const ownDispatch = captured(own), otherDispatch = captured(other);
-  expect(await ownDispatch.processEngagements(1)).toBe(1);
-  expect(await otherDispatch.processEngagements(1)).toBe(1);
+  expect(await processOnBusinessDay(ownDispatch)).toBe(1);
+  expect(await processOnBusinessDay(otherDispatch)).toBe(1);
   expect((await outbox(ownActivation.engagementId)).some(({ state, reason }) =>
     state === "SUPPRESSED" && reason === "SHADOW_MODE")).toBe(true);
   expect((await ownDispatch.captureHistory(own.owner, own.projectId)).entries).toEqual([]);

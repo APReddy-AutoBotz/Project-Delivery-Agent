@@ -234,6 +234,16 @@ Before implementing any issue, Codex and human contributors must:
 
 The repository issue template is designed to link each implementation unit to requirements, architecture, acceptance criteria, tests, dependencies, and the Definition of Done.
 
+To run selected PostgreSQL integration suites with the local synthetic database
+running and the workspace packages built, pass their paths to the existing command.
+
+```bash
+pnpm test:integration tests/project-update-engagement.integration.test.ts
+```
+
+The selected suites share the standard database setup. CI runs the command
+without an argument to verify the full suite and publish database evidence.
+
 ## Validate the documentation
 
 ```bash
