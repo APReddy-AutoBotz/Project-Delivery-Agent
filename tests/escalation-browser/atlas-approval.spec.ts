@@ -777,7 +777,7 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
     response.url().endsWith(receiptPath) && response.request().method() === "POST");
   await approval.getByRole("button", { name: "Record simulated comment" }).click();
   expect((await staleExecution).status()).toBe(409);
-  await expect(approval).toContainText("The Jira fixture changed. Review the updated diff and approve it again.");
+  await expect(approval).toContainText("The Jira fixture changed. Review the updated diff before approving.");
   await expect(approval).toContainText("Current comment at revision 2");
   await expect(approval).toContainText(changedSourceComment);
   await expect(approval.getByRole("textbox", { name: "Proposed comment" })).toHaveValue(restoredComment);

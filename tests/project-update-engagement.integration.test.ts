@@ -1120,7 +1120,7 @@ async function assertCalendarOutcome(engagementId: string) {
   if (weekend) expect(outcome.availableAt.getTime()).toBeGreaterThan(claimed[0].recordedAt.getTime());
 }
 
-it("AC-APP-004: Atlas approval expiry after claim prevents dispatch and preserves the attempt", async () => {
+it("AC-APP-001 / AC-APP-004: refreshes a stale Atlas diff before approval and blocks expired dispatch", async () => {
   const f = await seedEscalationHistory(url, { isolatedCustomer: true, atlasApproval: true, atlasIntake: false });
   const owner = f.owner as Actor, pm = f.pm as Actor;
   const reply = await db.projectUpdateResponse.findFirstOrThrow({ where: { requestId: f.request.requestId } });
@@ -1128,8 +1128,30 @@ it("AC-APP-004: Atlas approval expiry after claim prevents dispatch and preserve
   const shadow = { blocks: vi.fn<DatabaseOutboundShadow["blocks"]>() };
   const updates = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
     () => ({ globalShadowMode: "false", configuration: f.configuration }), true, undefined, undefined, null, shadow);
-  const { approvalId } = await updates.confirmAtlasReply(owner, f.request.locator,
+  const { approvalId: originalId } = await updates.confirmAtlasReply(owner, f.request.locator,
     { responseId: reply.id, accessStatus: "ACCESS_PENDING" }, randomUUID());
+  const original = await updates.atlasApproval(pm, project);
+  expect(original).toMatchObject({ approvalId: originalId, sourceRevision: 0, decision: "PENDING" });
+  const sourceComment = "Infrastructure is preparing an access verification window.";
+  await db.auditEvent.create({ data: { customerId: f.customerId, actor: "atlas-jira-fixture",
+    event: "atlas_demo.fixture.changed", correlationId: randomUUID(),
+    detail: { projectId: project, fixtureRevision: 1, comment: sourceComment },
+  } });
+  const staleDecision = { approvalId: originalId, decision: "APPROVED",
+    proposedComment: "Access verification remains open.", reason: "Reviewed the earlier source revision." };
+  const staleRequest = randomUUID();
+  await expect(updates.decideAtlasApproval(pm, project, staleDecision, staleRequest))
+    .rejects.toMatchObject({ code: "CONFLICT" });
+  expect(await db.auditEvent.findMany({ where: { customerId: f.customerId, correlationId: staleRequest },
+    select: { event: true },
+  })).toEqual([{ event: "atlas_demo.proposal.refreshed" }]);
+  const replacement = (await updates.atlasApproval(pm, project))!;
+  expect(replacement).toMatchObject({ replacesApprovalId: originalId, responseId: reply.id, sourceRevision: 1,
+    currentComment: sourceComment, proposedComment: original?.proposedComment, decision: "PENDING", receipt: null });
+  expect(replacement.approvalId).not.toBe(originalId);
+  await expect(updates.decideAtlasApproval(pm, project, staleDecision, randomUUID()))
+    .rejects.toMatchObject({ code: "CONFLICT" });
+  const { approvalId } = replacement;
   const reason = "The owner confirmed the dependency is still open.";
   const decision = { approvalId, decision: "APPROVED", reason };
   await expect(updates.decideAtlasApproval(pm, project, { ...decision, reason: "   " }, randomUUID()))

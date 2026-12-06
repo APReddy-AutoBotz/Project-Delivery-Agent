@@ -353,6 +353,16 @@ successful simulated execution. This exercises the synthetic portion of
 [Issue #10](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/10).
 For rollback, revert the code and reseed the disposable fixture.
 
+For AC-APP-001 and FR-APP-002/007, check the fixture when the PM approves a
+pending comparison. If the source changed before approval, save the refreshed
+comparison and return a conflict. The original proposal receives no decision.
+The new comparison keeps the saved draft and owner confirmation. Any edits
+that only reached the stale approval request must be entered on the new
+comparison. The approval audit uses the existing database expiry and issuance
+check. Execution continues to check the source independently. Revert the code
+to restore the earlier approval timing. Existing comparison and audit records
+retain the same shape.
+
 ## Show the confirmation behind the comment proposal
 
 For AC-APP-001 and FR-APP-002 in Issue #10, show the authorized PM the

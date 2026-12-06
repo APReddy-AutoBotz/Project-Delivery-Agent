@@ -4211,7 +4211,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const current = parseActor(actorValue);
     const projectId = parseProjectId(projectValue);
     const correlationId = parseCorrelation(correlationValue);
-    return this.transaction(async (tx) => {
+    const result = await this.transaction(async (tx) => {
       const approval = await this.loadAtlasApproval(tx, current, projectId);
       const view = approval?.view;
       const parsed = atlasApprovalDecisionSchema.safeParse(value);
@@ -4225,16 +4225,20 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           throw new ProjectUpdateError("CONFLICT");
         return view;
       }
+      if (decision === "APPROVED" &&
+          !await this.matchAtlasCommentBase(tx, current, projectId, correlationId, view, approval.confirmationId)) return null;
       const decisionId = await this.engagementAudit(tx, current, projectId, correlationId, atlasDecidedEvent, {
         approvalId, decision, projectId, payloadDigest: hash({
           approvalId, target: view.target, proposedComment, sourceRevision: view.sourceRevision,
         }),
         ...(decision === "APPROVED" && (view.replacesApprovalId || proposedComment !== approval.draftComment) && { proposedComment }),
-      });
+      }, { expiresAt: new Date(view.expiresAt), generation: approval.captureIssuanceEpoch });
       if (reason !== undefined)
         await this.engagementAudit(tx, current, projectId, correlationId, atlasDecisionReasonEvent, { projectId, decisionId, reason });
       return { ...view, proposedComment, decision, ...(reason !== undefined && { reason }) };
     }, "ReadCommitted");
+    if (!result) throw new ProjectUpdateError("CONFLICT");
+    return result;
   }
 
   private async atlasApprovalForComment(tx: Tx, current: Actor, projectId: string, value: unknown) {

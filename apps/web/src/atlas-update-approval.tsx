@@ -219,7 +219,7 @@ export function AtlasPmApproval({ projectId, scope, request, isCurrent }: {
         <dd>Approval records the decision. Recording the approved comment updates the Atlas fixture and creates a simulated receipt.</dd>
       </dl>
       {proposal.replacesApprovalId && proposal.decision === "PENDING" &&
-        <Message>The Jira fixture changed. Review the updated diff and approve it again.</Message>}
+        <Message>The Jira fixture changed. Review the updated diff before approving.</Message>}
       {proposal.decision !== "PENDING" ? <Message>{proposal.decision === "APPROVED" ? "Demo approval recorded." : "Demo rejection recorded."}</Message>
         : <div className="actions">
           <Button className="primary" disabled={busy || expired || !validReason || !validAtlasApprovalComment(proposedComment)}
