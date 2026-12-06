@@ -13,6 +13,7 @@ import {
   createDatabase, DatabaseCanonicalProjectRepository, DatabaseProjectUpdateRepository,
   DatabaseProjectFactRepository, DatabaseAuthorityRepository, DatabaseReplyProviderSelection, DatabaseOutboundShadow,
 } from "../packages/data/dist/index.js";
+import type { DatabaseProjectUpdateRepository as ProjectUpdateRepositorySource } from "../packages/data/src/project-updates.js";
 import { CredentialKeyRingVault, loadConfig, loadReplyProviderCatalog } from "../packages/platform/dist/index.js";
 import { atlasApprovalProjectCode, atlasCommentAuditEvents, atlasCommentTemplate, type Actor, type CapturedReplyInterpreter } from "../packages/domain/src/index.js";
 import { createApp } from "../apps/api/dist/app.js";
@@ -137,7 +138,7 @@ async function captureFixture(atlasApproval = false) {
 
 async function processOnBusinessDay(updates: DatabaseProjectUpdateRepository) {
   const repository = updates as unknown as {
-    notificationCalendar: DatabaseProjectUpdateRepository["notificationCalendar"];
+    notificationCalendar: ProjectUpdateRepositorySource["notificationCalendar"];
   };
   const plan = repository.notificationCalendar.bind(repository);
   // Use a Monday for the calendar check only. Claims, captures and audit
