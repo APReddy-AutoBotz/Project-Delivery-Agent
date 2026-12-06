@@ -214,6 +214,9 @@ export function AtlasPmApproval({ projectId, scope, request, isCurrent }: {
         </>}
         <dt>Reason for change</dt><dd>Record the owner’s confirmed API access status against the blocker.</dd>
         <dt>Requested by</dt><dd>Atlas project update workflow</dd>
+        {proposal.approvalPolicy && <>
+          <dt>Change classification</dt><dd>Material change requiring project manager approval</dd>
+        </>}
         <dt>Required approver</dt><dd>{proposal.approver}</dd>
         <dt>Review expires</dt><dd>{proposal.expiresAt}</dd>
         <dt>Effects</dt>

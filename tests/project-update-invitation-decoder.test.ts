@@ -19,6 +19,9 @@ it("decodes a stopped Atlas approval without treating it as pending recovery", (
     accessStatus: "ACCESS_PENDING", target: "ATLAS-248", currentComment: null, proposedComment: "Synthetic comment.",
     sourceRevision: 0, expiresAt: later, decision: "APPROVED", receipt: null, executionBlocked: true };
   expect(decodeAtlasApproval(view)).toEqual(view);
+  const classified = { ...view, approvalPolicy: { riskClass: "MATERIAL", approvalClass: "PROJECT_MANAGER" } };
+  expect(decodeAtlasApproval(classified)).toEqual(classified);
+  expect(decodeAtlasApproval({ ...classified, approvalPolicy: { ...classified.approvalPolicy, approvalClass: "OWNER" } })).toBeNull();
   expect(decodeAtlasApproval({ ...view, executionPending: true })).toBeNull();
   expect(decodeAtlasApproval({ ...view, decision: "PENDING" })).toBeNull();
 });

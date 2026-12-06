@@ -17,7 +17,7 @@ import {
   projectUpdateEscalationContextSchema, type ProjectUpdateEscalationContext,
   mayAccessProjectUpdateInvitation, isActiveProjectUpdateCapture, isRetainedProjectUpdateCapture, renderProjectUpdateCapture,
   atlasApprovalDecisionSchema, atlasApprovalProjectCode, atlasApprovalViewSchema, atlasComment,
-  atlasCommentTemplate, atlasReplyConfirmationSchema,
+  atlasCommentApprovalPolicy, atlasCommentTemplate, atlasReplyConfirmationSchema,
   atlasCommentCommandSchema, atlasCommentReceiptSchema, type AtlasCommentReceipt,
   atlasCommentAuditEvents, atlasCommentAuditSearchSchema, atlasCommentAuditPageSchema,
   type AtlasCommentAuditSearch, type AtlasCommentAuditError,
@@ -2530,7 +2530,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       const approver = policy.escalationRecipientSubject;
       if (row.code !== atlasApprovalProjectCode || row.stageKind !== "REQUEST" || row.recipientRole !== "OWNER" ||
           !approver || approver === current.subject ||
-          !await this.recipientAuthorized(tx, current.customerId, projectId, approver, "PROJECT_MANAGER"))
+          !await this.recipientAuthorized(tx, current.customerId, projectId, approver, atlasCommentApprovalPolicy.approvalClass))
         throw new ProjectUpdateError("DENIED");
       const parsed = atlasReplyConfirmationSchema.safeParse(value);
       if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
@@ -2603,7 +2603,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       if (current.roles.length !== 1 || current.roles[0] !== "leadership") throw new ProjectUpdateError("DENIED");
       await this.authorize(tx, current, projectId, false);
     }
-    else if (!await this.actorRecipientAuthorized(tx, current, projectId, "PROJECT_MANAGER"))
+    else if (!await this.actorRecipientAuthorized(tx, current, projectId, atlasCommentApprovalPolicy.approvalClass))
       throw new ProjectUpdateError("DENIED");
     const confirmed = await tx.auditEvent.findFirst({
       where: { customerId: current.customerId, event: atlasConfirmedEvent, detail: { path: ["projectId"], equals: projectId } },
@@ -2707,6 +2707,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       approvalId, responseId: latest.id, replyReceivedAt: iso(latest.receivedAt),
       ...(audience === "pm" && { ownerConfirmation: { id: confirmed.id, confirmedAt: iso(confirmed.occurredAt) } }),
       confirmedBy: confirmed.actor, approver: detail.approver, accessStatus: detail.accessStatus,
+      approvalPolicy: atlasCommentApprovalPolicy,
       target, currentComment: comparison ? comparison.currentComment : detail.currentComment, proposedComment, sourceRevision,
       replacesApprovalId: comparison?.replacesApprovalId,
       expiresAt: new Date(Math.min(row.expiresAt.getTime(), row.purgeAfter.getTime(), latest.purgeAfter.getTime())).toISOString(),
