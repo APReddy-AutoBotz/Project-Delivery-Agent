@@ -194,3 +194,8 @@ The read path uses existing grants and needs no migration. Revert the API
 and web changes together to remove the projection. The existing Jira
 reconciliation case verifies the saved worker result and a denied source
 read under the restricted API database role.
+
+The connector job ID filter finds the saved reset and page outcomes together
+when they came from different requests. Apply the exact UUID match inside
+the existing authorized search and pagination. The same Jira fixture
+verifies both request IDs and source denial with the job filter.

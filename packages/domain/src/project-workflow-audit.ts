@@ -57,6 +57,7 @@ export const projectWorkflowAuditSearchSchema = z.strictObject({
   event: workflowEvent.optional(),
   correlationId: z.uuid().optional(),
   workerJobId: workflowJobIdSchema.optional(),
+  connectorJobId: z.uuid().optional(),
 }).refine(validProjectAuditWindow);
 export type ProjectWorkflowAuditSearch = z.infer<typeof projectWorkflowAuditSearchSchema>;
 
