@@ -11,8 +11,11 @@ import { projectAuditFilters, projectReportApprovalRequestSchema, projectReportA
 export const atlasApprovalProjectCode = "ATLAS-APPROVAL-DEMO";
 export const atlasIntegrationMilestoneKey = "INTEGRATION-TESTING";
 export const atlasJiraBlockerKey = "ATLAS-248";
+export const atlasJiraProjectId = "950";
+export const atlasJiraIssueId = "950248";
 export const atlasJiraBlockerClaimText = "The synthetic Jira blocker ATLAS-248 is open.";
 export const atlasSpreadsheetOrigin = "https://atlas-spreadsheet.example.test";
+export const atlasJiraOrigin = "https://atlas-fixture.example.test";
 export const atlasSpreadsheetRow = "ATLAS-DELIVERY";
 export const atlasCommentTemplate = "atlas-comment@1";
 export const atlasAccessStatusSchema = z.enum(["ACCESS_PENDING", "ACCESS_RESTORED"]);

@@ -21,7 +21,10 @@ import {
   atlasCommentCommandSchema, atlasCommentReceiptSchema, type AtlasCommentReceipt,
   atlasCommentAuditEvents, atlasCommentAuditSearchSchema, atlasCommentAuditPageSchema,
   type AtlasCommentAuditSearch, type AtlasCommentAuditError,
-  atlasIntegrationMilestoneKey, atlasJiraBlockerKey, atlasJiraBlockerClaimText, atlasLeadershipAnswerSchema, atlasLeadershipFactsSchema,
+  sameConnectorCommentTarget, type ConnectorCommentTarget, type ConnectorCommentWriter,
+  type PendingConnectorComment, type ProposedConnectorComment,
+  atlasIntegrationMilestoneKey, atlasJiraBlockerKey, atlasJiraIssueId, atlasJiraOrigin, atlasJiraProjectId, atlasJiraBlockerClaimText,
+  atlasLeadershipAnswerSchema, atlasLeadershipFactsSchema,
   atlasScheduleCitationSchema, atlasSpreadsheetOrigin, atlasSpreadsheetRow, IngestionPersistenceError,
   composeAtlasComparisonClaims, composeAtlasDetailClaims, composeAtlasReceiptClaims,
   atlasManagementFactsSchema, atlasManagementSnapshotSchema, calendarDayDifference,
@@ -206,6 +209,11 @@ const storedAtlasComment = z.strictObject({
   payloadDigest: payloadDigestSchema,
 });
 const storedAtlasFixtureComment = storedAtlasComment.extend({ attemptId: z.uuid(), marker: z.string() });
+type AtlasConnectorComment = PendingConnectorComment<number> & {
+  responseId: string;
+  accessStatus: AtlasApprovalView["accessStatus"];
+  captureIssuanceEpoch: string;
+};
 const storedAtlasAttempt = z.strictObject({
   projectId: z.uuid(), approvalId: z.uuid(), responseId: z.uuid(), decisionId: z.uuid(), captureIssuanceEpoch: z.uuid(),
   target: z.literal(atlasJiraBlockerKey), sourceRevision: atlasApprovalViewSchema.shape.sourceRevision,
@@ -379,6 +387,33 @@ function stable(value: unknown): unknown {
 function stringify(value: unknown) { return JSON.stringify(stable(value)); }
 function hash(value: unknown) {
   return createHash("sha256").update(stringify(value)).digest("hex");
+}
+function atlasCommentTarget(customerId: string, projectId: string): ConnectorCommentTarget {
+  return { customerId, projectId, sourceId: "atlas-demo", origin: atlasJiraOrigin,
+    externalProjectId: atlasJiraProjectId, externalRecordId: atlasJiraIssueId };
+}
+function atlasConnectorProposal(customerId: string, projectId: string, view: AtlasApprovalView): ProposedConnectorComment<number> {
+  return {
+    target: atlasCommentTarget(customerId, projectId), text: view.proposedComment,
+    base: { revision: view.sourceRevision, currentComment: view.currentComment, sourceContentHash: hash(view.currentComment) },
+  };
+}
+function atlasConnectorAttempt(customerId: string, projectId: string, approval: {
+  view: AtlasApprovalView; decisionId: string; payloadDigest: string; captureIssuanceEpoch: string;
+}, attemptId: string): AtlasConnectorComment {
+  const { view, decisionId, payloadDigest, captureIssuanceEpoch } = approval;
+  return {
+    approval: { proposal: atlasConnectorProposal(customerId, projectId, view), approvalId: view.approvalId,
+      decisionId, marker: atlasActionMarker(view.approvalId), payloadDigest, expiresAt: view.expiresAt },
+    attemptId, captureIssuanceEpoch, responseId: view.responseId, accessStatus: view.accessStatus,
+  };
+}
+function atlasConnectorReceipt(attempt: AtlasConnectorComment, fixtureRevision: number): z.infer<typeof storedAtlasComment> {
+  const { approval, responseId, accessStatus, captureIssuanceEpoch } = attempt;
+  return {
+    projectId: approval.proposal.target.projectId, approvalId: approval.approvalId, decisionId: approval.decisionId,
+    responseId, accessStatus, captureIssuanceEpoch, fixtureRevision, template: atlasCommentTemplate, payloadDigest: approval.payloadDigest,
+  };
 }
 function parseActor(value: Actor): Actor {
   try { return actorInput(value); }
@@ -4256,14 +4291,56 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
 
   private async matchAtlasCommentBase(tx: Tx, current: Actor, projectId: string, correlationId: string,
     view: AtlasApprovalView, confirmationId: string) {
-    const fixture = await this.atlasFixtureState(tx, current.customerId, projectId);
-    if (fixture.revision === view.sourceRevision && fixture.comment === view.currentComment) return true;
+    const proposal = atlasConnectorProposal(current.customerId, projectId, view);
+    const fixture = await this.atlasCommentWriter(tx, current, projectId, correlationId).proposeWrite(proposal);
+    if (fixture.revision === proposal.base.revision && fixture.sourceContentHash === proposal.base.sourceContentHash) return true;
     if (fixture.revision <= view.sourceRevision) throw new ProjectUpdateError("CONFLICT");
     await this.engagementAudit(tx, current, projectId, correlationId, atlasProposalRefreshedEvent, {
       projectId, confirmationId, responseId: view.responseId, replacesApprovalId: view.approvalId,
-      sourceRevision: fixture.revision, currentComment: fixture.comment, proposedComment: view.proposedComment,
+      sourceRevision: fixture.revision, currentComment: fixture.currentComment, proposedComment: view.proposedComment,
     });
     return false;
+  }
+
+  private atlasCommentWriter(tx: Tx, current: Actor, projectId: string, correlationId: string): ConnectorCommentWriter<number, AtlasConnectorComment> {
+    const target = atlasCommentTarget(current.customerId, projectId);
+    const requireTarget = (requested: ConnectorCommentTarget) => {
+      if (!sameConnectorCommentTarget(requested, target)) throw new ProjectUpdateError("DENIED");
+    };
+    return {
+      proposeWrite: async (proposal) => {
+        requireTarget(proposal.target);
+        const { revision, comment } = await this.atlasFixtureState(tx, current.customerId, projectId);
+        return { revision, currentComment: comment, sourceContentHash: hash(comment) };
+      },
+      executeWrite: async (attempt) => {
+        const { approval, attemptId, captureIssuanceEpoch } = attempt;
+        requireTarget(approval.proposal.target);
+        const revision = approval.proposal.base.revision + 1;
+        const externalId = await this.engagementAudit(tx, current, projectId, correlationId, atlasFixtureCommentPostedEvent, {
+          ...atlasConnectorReceipt(attempt, revision), attemptId, marker: approval.marker,
+        }, { expiresAt: new Date(approval.expiresAt), generation: captureIssuanceEpoch });
+        return { externalId, revision };
+      },
+      reconcileWrite: async (attempt) => {
+        const { approval, attemptId } = attempt;
+        requireTarget(approval.proposal.target);
+        const matches = await tx.auditEvent.findMany({
+          where: { customerId: current.customerId, actor: current.subject, event: atlasFixtureCommentPostedEvent, AND: [
+            { detail: { path: ["projectId"], equals: projectId } },
+            { detail: { path: ["marker"], equals: approval.marker } },
+          ] }, take: 2, select: { id: true, detail: true },
+        });
+        if (matches.length !== 1)
+          return { state: "UNVERIFIED", reason: matches.length === 0 ? "MATCH_NOT_FOUND" : "AMBIGUOUS_MATCH" };
+        const effect = storedAtlasFixtureComment.safeParse(matches[0]!.detail);
+        const revision = approval.proposal.base.revision + 1;
+        const expected = { ...atlasConnectorReceipt(attempt, revision), attemptId, marker: approval.marker };
+        if (!effect.success || stringify(effect.data) !== stringify(expected))
+          return { state: "UNVERIFIED", reason: "EFFECT_MISMATCH" };
+        return { state: "VERIFIED", effect: { externalId: matches[0]!.id, revision } };
+      },
+    };
   }
 
   private async recordUnverifiedAtlasComment(tx: Tx, current: Actor, projectId: string, correlationId: string,
@@ -4312,8 +4389,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     if (claimed.dispatch) {
       try {
         const posted = await this.transaction(async (tx) => {
-          const { view, attemptId, confirmationId, decisionId, payloadDigest, captureIssuanceEpoch } =
-            await this.atlasApprovalForComment(tx, current, projectId, value);
+          const approval = await this.atlasApprovalForComment(tx, current, projectId, value);
+          const { view, attemptId, confirmationId, decisionId } = approval;
           if (attemptId !== claimed.attemptId) throw new ProjectUpdateError("CONFLICT");
           if (!await this.matchAtlasCommentBase(tx, current, projectId, correlationId, view, confirmationId)) return false;
           if (this.captureReader?.().commentShadowed === true ||
@@ -4323,11 +4400,9 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
             });
             return false;
           }
-          await this.engagementAudit(tx, current, projectId, correlationId, atlasFixtureCommentPostedEvent, {
-            projectId, approvalId: view.approvalId, responseId: view.responseId, decisionId,
-            fixtureRevision: view.sourceRevision + 1, accessStatus: view.accessStatus,
-            template: atlasCommentTemplate, payloadDigest, attemptId, marker: atlasActionMarker(view.approvalId),
-          }, { expiresAt: new Date(view.expiresAt), generation: captureIssuanceEpoch });
+          await this.atlasCommentWriter(tx, current, projectId, correlationId).executeWrite(
+            atlasConnectorAttempt(current.customerId, projectId, approval, attemptId),
+          );
           return true;
         }, "ReadCommitted");
         if (!posted) throw new ProjectUpdateError("CONFLICT");
@@ -4346,38 +4421,21 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     }
 
     const receipt = await this.transaction(async (tx) => {
-      const { view, attemptId, decisionId, payloadDigest, captureIssuanceEpoch } =
-        await this.atlasApprovalForComment(tx, current, projectId, value);
+      const approval = await this.atlasApprovalForComment(tx, current, projectId, value);
+      const { view, attemptId, decisionId } = approval;
       if (attemptId !== claimed.attemptId) throw new ProjectUpdateError("CONFLICT");
       if (view.receipt) return view.receipt;
-      const marker = atlasActionMarker(view.approvalId);
-      const matches = await tx.auditEvent.findMany({
-        where: { customerId: current.customerId, actor: current.subject, event: atlasFixtureCommentPostedEvent, AND: [
-          { detail: { path: ["projectId"], equals: projectId } },
-          { detail: { path: ["marker"], equals: marker } },
-        ] }, take: 2, select: { detail: true },
-      });
-      if (matches.length !== 1) {
-        await this.recordUnverifiedAtlasComment(tx, current, projectId, correlationId, view, decisionId,
-          attemptId, matches.length === 0 ? "MATCH_NOT_FOUND" : "AMBIGUOUS_MATCH");
+      const attempt = atlasConnectorAttempt(current.customerId, projectId, approval, attemptId);
+      const result = await this.atlasCommentWriter(tx, current, projectId, correlationId).reconcileWrite(attempt);
+      if (result.state === "UNVERIFIED") {
+        await this.recordUnverifiedAtlasComment(tx, current, projectId, correlationId, view, decisionId, attemptId, result.reason);
         return null;
       }
-      const parsed = storedAtlasFixtureComment.safeParse(matches[0]!.detail);
-      if (parsed.success) {
-        const { marker: postedMarker, attemptId: postedAttempt, ...effect } = parsed.data;
-        if (postedAttempt === attemptId && postedMarker === marker && effect.approvalId === view.approvalId &&
-            effect.decisionId === decisionId && effect.payloadDigest === payloadDigest && effect.responseId === view.responseId &&
-            effect.accessStatus === view.accessStatus && effect.fixtureRevision === view.sourceRevision + 1 &&
-            effect.captureIssuanceEpoch === captureIssuanceEpoch) {
-          const id = await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentEvent, effect);
-          const saved = await tx.auditEvent.findUniqueOrThrow({ where: { id }, select: { occurredAt: true } });
-          return atlasCommentReceiptSchema.parse({ id, approvalId: view.approvalId, target: view.target,
-            fixtureRevision: effect.fixtureRevision, recordedAt: iso(saved.occurredAt), result: "SIMULATED" });
-        }
-      }
-      await this.recordUnverifiedAtlasComment(tx, current, projectId, correlationId, view, decisionId,
-        attemptId, "EFFECT_MISMATCH");
-      return null;
+      const id = await this.engagementAudit(tx, current, projectId, correlationId, atlasCommentEvent,
+        atlasConnectorReceipt(attempt, result.effect.revision));
+      const saved = await tx.auditEvent.findUniqueOrThrow({ where: { id }, select: { occurredAt: true } });
+      return atlasCommentReceiptSchema.parse({ id, approvalId: view.approvalId, target: view.target,
+        fixtureRevision: result.effect.revision, recordedAt: iso(saved.occurredAt), result: "SIMULATED" });
     }, "ReadCommitted");
     if (!receipt) throw new ProjectUpdateError("CONFLICT");
     return receipt;

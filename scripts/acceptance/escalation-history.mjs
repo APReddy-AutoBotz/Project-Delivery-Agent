@@ -4,7 +4,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { createDatabase, DatabaseCanonicalProjectRepository, DatabaseHealthAssessmentRepository, DatabaseIngestionRepository, DatabaseProjectFactRepository,
   DatabaseAuthorityRepository, DatabaseProjectUpdateRepository } from "../../packages/data/dist/index.js";
-import { atlasApprovalProjectCode, atlasIntegrationMilestoneKey, atlasJiraBlockerKey, atlasSpreadsheetOrigin, atlasSpreadsheetRow,
+import { atlasApprovalProjectCode, atlasIntegrationMilestoneKey, atlasJiraBlockerKey, atlasJiraIssueId, atlasJiraOrigin, atlasJiraProjectId, atlasSpreadsheetOrigin, atlasSpreadsheetRow,
   renderProjectUpdateCapture } from "../../packages/domain/dist/index.js";
 import { canonicalFixture } from "./canonical-projects.mjs";
 import { CredentialVault } from "../../packages/platform/dist/index.js";
@@ -52,11 +52,11 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
     const lastPmUpdateAt = atlasApproval ? new Date(now.getTime() - 9 * 86400000) : null;
     const canonical = canonicalFixture(portfolioId);
     let jiraIssue, jiraIntake, spreadsheetIntake;
-    const jiraOrigin = "https://atlas-fixture.example.test";
+    const jiraOrigin = atlasJiraOrigin;
     if (atlasApproval) {
       assert(isolatedCustomer);
-      jiraIssue = { id: "950248", key: atlasJiraBlockerKey, fields: {
-        project: { id: "950", key: "ATLAS" },
+      jiraIssue = { id: atlasJiraIssueId, key: atlasJiraBlockerKey, fields: {
+        project: { id: atlasJiraProjectId, key: "ATLAS" },
         updated: new Date(now.getTime() - 30_000).toISOString(),
         status: { name: "To Do" },
       } };

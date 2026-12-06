@@ -105,6 +105,7 @@ export * from "./milestone-reconciliation.js";
 export * from "./scalar-reconciliation-identity.js";
 export * from "./scalar-reconciliation.js";
 export * from "./connector.js";
+export * from "./connector-comment.js";
 export * from "./spreadsheet-preview.js";
 export * from "./unranked-milestone.js";
 export * from "./ingestion-persistence.js";

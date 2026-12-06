@@ -155,9 +155,16 @@ stories:
   - TR-TEST-003
   acceptance_criteria:
   - AC-MNT-003
-  status: planned
+  status: accepted
   release: R1
   github_issue: https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/7
+  pull_requests:
+  - https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/71
+  - https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/93
+  - https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/354
+  implementation_evidence:
+  - docs/04-delivery/exec-plans/EXEC-009-read-only-ingestion.md
+  - docs/04-delivery/exec-plans/EXEC-051-atlas-comment-attempt-recovery.md
 - id: STORY-007
   epic: EPIC-02
   title: Implement Jira read connector
