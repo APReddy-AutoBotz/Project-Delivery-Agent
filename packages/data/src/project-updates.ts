@@ -96,6 +96,7 @@ import { ProjectUpdateScanCoordinator } from "./project-update-scan.js";
 import { projectEscalationHistoryBody } from "./project-update-history.js";
 import type { DatabaseIngestionRepository } from "./ingestion-persistence.js";
 import type { DatabaseOutboundShadow } from "./outbound-shadow.js";
+import type { DatabaseReplyProviderSelection } from "./reply-provider-selection.js";
 
 type Tx = Prisma.TransactionClient;
 type WorkflowAuditActor = Actor & { workerJobId?: string };
@@ -519,8 +520,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       globalShadowMode: string; configuration: unknown; notificationShadowed?: boolean; commentShadowed?: boolean;
     },
     private readonly atlasDemoEnabled = false,
-    private readonly replyInterpreter?: CapturedReplyInterpreter |
-      ((customerId: string) => Promise<CapturedReplyInterpreter | undefined>),
+    private readonly replyInterpreter?: CapturedReplyInterpreter | Pick<DatabaseReplyProviderSelection, "resolve">,
     private readonly reviewedCsv?: Pick<DatabaseIngestionRepository, "readReviewedCsvRow">,
     private readonly reportSchedule: ProjectReportSchedule | null = null,
     private readonly outboundShadow?: Pick<DatabaseOutboundShadow, "blocks">,
@@ -532,9 +532,12 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       : null;
   }
 
-  private resolveReplyInterpreter(customerId: string) {
-    const interpreter = this.replyInterpreter;
-    return typeof interpreter === "function" ? interpreter(customerId).catch(() => undefined) : interpreter;
+  private async resolveReplyInterpreter(customerId: string, tx?: Tx) {
+    const configured = this.replyInterpreter;
+    if (!configured) return;
+    const binding = "resolve" in configured ? await configured.resolve(customerId, tx)
+      : { providerId: null, revision: 0, interpreter: configured };
+    if (binding?.interpreter) return { ...binding, interpreter: binding.interpreter };
   }
 
   private async transaction<T>(operation: (tx: Tx) => Promise<T>, isolationLevel: "RepeatableRead" | "ReadCommitted" = "RepeatableRead"): Promise<T> {
@@ -2352,8 +2355,15 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const correlationId = parseCorrelation(correlationValue);
     const parsed = capturedReplyInterpretationRequestSchema.safeParse(requestValue);
     if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
-    const interpreter = await this.resolveReplyInterpreter(current.customerId);
-    if (!interpreter) throw new ProjectUpdateError("DENIED");
+    const provider = await this.resolveReplyInterpreter(current.customerId).catch(() => undefined);
+    if (!provider) throw new ProjectUpdateError("DENIED");
+    const { interpreter, providerId, revision } = provider;
+    const routingAudit = providerId === null ? {} : { providerId, providerSelectionRevision: revision };
+    const routingIsCurrent = async (tx: Tx) => {
+      if (providerId === null) return true;
+      const currentProvider = await this.resolveReplyInterpreter(current.customerId, tx);
+      return currentProvider?.providerId === providerId && currentProvider.revision === revision;
+    };
     const { requestId, responseId } = parsed.data;
     const readReply = (tx: Tx) => this.replyInterpretationInput(tx, current, projectId, requestId, responseId);
     const metadata = capturedReplyInterpreterMetadataSchema.parse(interpreter.metadata);
@@ -2361,26 +2371,36 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       const input = await readReply(tx);
       const runId = await this.engagementAudit(tx, current, projectId, correlationId,
         "project_update.response.interpretation_started", {
-          projectId, requestId, responseId, ...aiAssistedAudit, ...metadata, allowedFactTypes: input.allowed,
+          projectId, requestId, responseId, ...aiAssistedAudit, ...metadata, ...routingAudit, allowedFactTypes: input.allowed,
         }, input.captureFence);
       return { ...input, runId };
     }, "ReadCommitted");
-    const dispatchAt = await this.transaction((tx) => this.now(tx), "ReadCommitted");
-    if (dispatchAt >= previous.captureFence.expiresAt) throw new ProjectUpdateError("CONFLICT");
+    const canDispatch = await this.transaction(async (tx) => {
+      const currentRouting = await routingIsCurrent(tx);
+      if (await this.now(tx) >= previous.captureFence.expiresAt) throw new ProjectUpdateError("CONFLICT");
+      return currentRouting;
+    }, "ReadCommitted");
     let suggestions: CapturedReplyInterpretation["suggestions"] = [];
-    let outcome = "UNAVAILABLE";
-    try {
-      const output = await interpreter.interpret(previous.text, previous.allowed);
-      suggestions = readGroundedReplySuggestions(previous.text, previous.allowed, output);
-      outcome = suggestions.length ? "PROPOSED" : "MANUAL_REVIEW";
-    } catch { /* Manual review remains available. */ }
+    let outcome = "ROUTING_CHANGED";
+    if (canDispatch) {
+      outcome = "UNAVAILABLE";
+      try {
+        const output = await interpreter.interpret(previous.text, previous.allowed);
+        suggestions = readGroundedReplySuggestions(previous.text, previous.allowed, output);
+        outcome = suggestions.length ? "PROPOSED" : "MANUAL_REVIEW";
+      } catch { /* Manual review remains available. */ }
+    }
 
     return this.transaction(async (tx) => {
       const latest = await readReply(tx);
       if (latest.captureFence.generation !== previous.captureFence.generation || latest.text !== previous.text ||
           JSON.stringify(latest.allowed) !== JSON.stringify(previous.allowed)) throw new ProjectUpdateError("CONFLICT");
+      if (canDispatch && !await routingIsCurrent(tx)) {
+        suggestions = [];
+        outcome = "ROUTING_CHANGED";
+      }
       await this.engagementAudit(tx, current, projectId, correlationId, "project_update.response.interpreted", {
-        projectId, requestId, responseId, ...aiAssistedAudit, ...metadata, outcome, runId: previous.runId,
+        projectId, requestId, responseId, ...aiAssistedAudit, ...metadata, ...routingAudit, outcome, runId: previous.runId,
         proposedFactTypes: suggestions.map(({ factType }) => factType),
       }, latest.captureFence);
       return capturedReplyInterpretationSchema.parse({ requestId, responseId, classification: "AGENT_INFERENCE", suggestions });
@@ -4453,7 +4473,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const projectId = parseProjectId(projectValue);
     if (cursorValue && !projectUpdateInvitationLocatorSchema.safeParse(cursorValue).success)
       throw new ProjectUpdateError("INVALID_REQUEST");
-    const interpretationAvailable = Boolean(await this.resolveReplyInterpreter(current.customerId));
+    const interpretationAvailable = Boolean(await this.resolveReplyInterpreter(current.customerId).catch(() => undefined));
     return this.transaction(async (tx) => {
       const projects = await tx.$queryRawUnsafe<{ id: string }[]>(
         'SELECT id FROM public."Project" WHERE "customerId"=$1::uuid AND id=$2::uuid FOR UPDATE',

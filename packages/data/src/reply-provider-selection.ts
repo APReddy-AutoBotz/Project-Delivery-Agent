@@ -42,9 +42,9 @@ export class DatabaseReplyProviderSelection {
     return this.view(await this.readSelection(this.db));
   }
 
-  async resolve(customerId: string) {
+  async resolve(customerId: string, tx: Pick<Prisma.TransactionClient, "$queryRaw"> = this.db) {
     if (customerId.toLowerCase() !== this.customerId) return undefined;
-    const { providerId, revision } = await this.readSelection(this.db);
+    const { providerId, revision } = await this.readSelection(tx);
     const interpreter = providerId === null ? undefined : this.approved.get(providerId);
     return { providerId, interpreter, revision };
   }

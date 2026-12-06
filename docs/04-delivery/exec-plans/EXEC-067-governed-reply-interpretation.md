@@ -150,3 +150,20 @@ leaves the reply available for manual review and records the existing
 unavailable outcome. The focused tests use an inert provider response and
 verify that the run leaves facts, approval decisions and dispatch attempts
 untouched.
+
+## Recheck the selected provider for each reply
+
+For FR-ADM-008, NFR-PRV-002/003 and AC-PRV-001, use the existing provider
+selection ID and revision to check the routing policy after recording the
+start and immediately before dispatch. A changed selection prevents the
+original request from going to either provider. If the operator changes
+the selection while the call is in flight, withhold its suggestions.
+Selecting Off and then restoring the same provider still changes the
+revision. A request already handed to the provider can finish there.
+
+Keep the retained reply available for manual review. The existing audit
+events record the original profile and selection revision and record the
+known routing-change outcome without response content. Verify both cases
+using the current native engagement test and the customer adapter's inert
+transport fixture. No schema, dependency or connector scope changes.
+Reverting the change restores the earlier routing checks.
