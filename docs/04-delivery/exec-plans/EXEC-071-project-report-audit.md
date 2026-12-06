@@ -181,3 +181,16 @@ keep their existing shape for rollout and rollback.
 Verify the classifications through the existing Atlas approval browser
 journey, captured reply provider case and scheduled report reference workload.
 Reverting the API and web change removes the labels from the search results.
+
+## Committed Jira sync outcomes
+
+For FR-AUD-003, FR-AUD-006 and AC-AUD-001 in Issue #14, include the existing
+receipt-linked Jira sync outcome in Project workflow audit. Require the
+existing PMO project grant, a saved receipt covering that project and
+current source-reader access. Show the request and connector job IDs,
+service or worker attribution, and the saved page or cursor-reset outcome.
+Failures without a linked project receipt stay in the connector ledger.
+The read path uses existing grants and needs no migration. Revert the API
+and web changes together to remove the projection. The existing Jira
+reconciliation case verifies the saved worker result and a denied source
+read under the restricted API database role.

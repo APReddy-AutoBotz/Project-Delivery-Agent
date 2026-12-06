@@ -51298,6 +51298,7 @@
                 "ingestion.reassessment.failed",
                 "ingestion.reassessment.contention",
                 "ingestion.reassessment.retried",
+                "ingestion.connector_job.outcome",
                 "project_update.stage.claimed",
                 "project_update.stage.released",
                 "project_update.stage.deferred",
@@ -51395,6 +51396,7 @@
                               "ingestion.reassessment.failed",
                               "ingestion.reassessment.contention",
                               "ingestion.reassessment.retried",
+                              "ingestion.connector_job.outcome",
                               "project_update.stage.claimed",
                               "project_update.stage.released",
                               "project_update.stage.deferred",
@@ -51422,6 +51424,7 @@
                             "type": "string",
                             "enum": [
                               "human",
+                              "service",
                               "worker"
                             ]
                           },
@@ -51430,6 +51433,28 @@
                             "enum": [
                               true
                             ]
+                          },
+                          "connectorJob": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "outcome": {
+                                "type": "string",
+                                "enum": [
+                                  "PAGE_COMMITTED",
+                                  "CURSOR_RESET"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "outcome"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
