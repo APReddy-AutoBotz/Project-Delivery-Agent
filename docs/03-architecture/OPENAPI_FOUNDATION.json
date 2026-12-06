@@ -40217,6 +40217,12 @@
                         true
                       ]
                     },
+                    "executionBlocked": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
                     "delayReview": {
                       "nullable": true,
                       "type": "object",
@@ -40787,6 +40793,12 @@
                       "additionalProperties": false
                     },
                     "executionPending": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "executionBlocked": {
                       "type": "boolean",
                       "enum": [
                         true
@@ -51775,6 +51787,7 @@
                 "atlas_demo.approval.decided",
                 "atlas_demo.comment.attempt_started",
                 "atlas_demo.comment.source_conflict",
+                "atlas_demo.comment.preflight_blocked",
                 "atlas_demo.comment.shadow_suppressed",
                 "atlas_demo.comment.reconciliation_unverified",
                 "atlas_demo.comment.recorded"
@@ -51894,6 +51907,7 @@
                               "atlas_demo.approval.decided",
                               "atlas_demo.comment.attempt_started",
                               "atlas_demo.comment.source_conflict",
+                              "atlas_demo.comment.preflight_blocked",
                               "atlas_demo.comment.shadow_suppressed",
                               "atlas_demo.comment.reconciliation_unverified",
                               "atlas_demo.comment.recorded"
@@ -51917,6 +51931,7 @@
                               "REJECTED",
                               "ATTEMPT_STARTED",
                               "SOURCE_CONFLICT",
+                              "PREFLIGHT_BLOCKED",
                               "SHADOWED",
                               "UNVERIFIED",
                               "SIMULATED"
@@ -51931,6 +51946,14 @@
                                   "MATCH_NOT_FOUND",
                                   "AMBIGUOUS_MATCH",
                                   "EFFECT_MISMATCH"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "APPROVAL_EXPIRED",
+                                  "APPROVAL_UNAVAILABLE",
+                                  "ACCESS_CHANGED"
                                 ]
                               },
                               {

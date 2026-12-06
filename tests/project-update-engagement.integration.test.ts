@@ -1252,6 +1252,51 @@ it("INT-AUD-008: records a source conflict after an Atlas attempt starts", async
   expect(await effectCount()).toBe(1);
 });
 
+it("INT-AUD-008: stops a claimed Atlas attempt when the PM loses access", async () => {
+  const f = await seedEscalationHistory(url, { isolatedCustomer: true, atlasApproval: true, atlasIntake: false });
+  const { customerId, projectId } = f;
+  const owner = f.owner as Actor, pm = f.pm as Actor, admin = f.admin as Actor;
+  const reply = await db.projectUpdateResponse.findFirstOrThrow({ where: { requestId: f.request.requestId } });
+  const options = () => ({ globalShadowMode: "false", configuration: f.configuration });
+  const updates = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones, options, true);
+  const { approvalId } = await updates.confirmAtlasReply(owner, f.request.locator,
+    { responseId: reply.id, accessStatus: "ACCESS_PENDING" }, randomUUID());
+  await updates.decideAtlasApproval(pm, projectId, { approvalId, decision: "APPROVED" }, randomUUID());
+  const grant = await db.accessGrant.findFirstOrThrow({ where: { customerId, subject: pm.subject, role: "project_manager" } });
+  let changeAccess = true;
+  const dispatchDatabase = { ...apiDatabase, $transaction: async (...args: Parameters<typeof apiDatabase.$transaction>) => {
+    const result = await apiDatabase.$transaction(...args);
+    if (changeAccess) {
+      changeAccess = false;
+      await db.accessGrant.delete({ where: { id: grant.id } });
+    }
+    return result;
+  } };
+  const dispatch = new DatabaseProjectUpdateRepository(dispatchDatabase as never, f.service, f.zones, options, true);
+  const correlationId = randomUUID();
+  try {
+    await expect(dispatch.recordAtlasComment(pm, projectId, { approvalId }, correlationId))
+      .rejects.toMatchObject({ code: "DENIED" });
+  } finally {
+    if (!changeAccess) await db.accessGrant.create({ data: grant });
+  }
+  const audit = await updates.atlasCommentAudit(admin, projectId, { approvalId });
+  const attempt = audit.entries.find(({ event }) => event === atlasCommentAuditEvents.attempt);
+  expect(attempt).toBeDefined();
+  expect(audit.entries).toContainEqual(expect.objectContaining({
+    event: atlasCommentAuditEvents.blocked, outcome: "PREFLIGHT_BLOCKED", errorClass: "ACCESS_CHANGED",
+    approvalId, attemptId: attempt!.id, decisionId: attempt!.decisionId, correlationId, sourceRevision: 0, fixtureRevision: null,
+  }));
+  const restored = await updates.atlasApproval(pm, projectId);
+  expect(restored).toMatchObject({ approvalId, decision: "APPROVED", executionBlocked: true, receipt: null });
+  expect(restored?.executionPending).toBeUndefined();
+  await expect(updates.recordAtlasComment(pm, projectId, { approvalId }, randomUUID()))
+    .rejects.toMatchObject({ code: "CONFLICT" });
+  expect((await updates.atlasCommentAudit(admin, projectId, { approvalId })).entries).toEqual(audit.entries);
+  expect(await db.auditEvent.count({ where: { customerId, event: "atlas_demo.fixture.comment_posted",
+    detail: { path: ["projectId"], equals: projectId } } })).toBe(0);
+});
+
 it("AC-APP-001 / AC-APP-004: refreshes a stale Atlas diff before approval and blocks expired dispatch", async () => {
   const f = await seedEscalationHistory(url, { isolatedCustomer: true, atlasApproval: true, atlasIntake: false });
   const owner = f.owner as Actor, pm = f.pm as Actor;
@@ -1323,8 +1368,14 @@ it("AC-APP-001 / AC-APP-004: refreshes a stale Atlas diff before approval and bl
     expect(history).toEqual([approved[0], expect.objectContaining({
       event: atlasCommentAuditEvents.attempt, actor: pm.subject, correlationId,
       detail: expect.objectContaining({ projectId: project, approvalId, decisionId: approved[0]?.id }),
+    }), expect.objectContaining({
+      event: atlasCommentAuditEvents.blocked, actor: pm.subject, correlationId,
+      detail: expect.objectContaining({ projectId: project, approvalId, decisionId: approved[0]?.id,
+        attemptId: history[1]?.id, sourceRevision: 1, errorClass: "APPROVAL_EXPIRED" }),
     })]);
     expect(history[1]!.occurredAt.getTime()).toBeLessThan(expiry.getTime());
+    expect(await db.auditEvent.count({ where: { customerId: f.customerId, event: "atlas_demo.fixture.comment_posted",
+      detail: { path: ["projectId"], equals: project } } })).toBe(0);
     await expect(updates.recordAtlasComment(pm, project, { approvalId }, randomUUID()))
       .rejects.toMatchObject({ code: "DENIED" });
     expect(await events()).toEqual(history);

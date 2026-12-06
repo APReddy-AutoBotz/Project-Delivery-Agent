@@ -65,3 +65,22 @@ that the replacement needs an independent decision. The change uses existing
 audit storage and permissions. No live Jira scope or data migration is needed.
 Reverting the API and web together restores the earlier audit view. The
 saved events and superseded approvals remain available in the audit ledger.
+
+## Audit approval and access denials after a claim
+
+For AC-APP-008, FR-AUD-002, FR-WRB-007 and FR-APP-006, record a terminal
+pre-dispatch stop when a claimed Atlas comment loses its approval or access.
+Use the approval, decision, source revision and attempt IDs saved by the
+claim. The event records the outcome and request correlation without reply
+or comment text. It covers expiry at the fixture's last database-time check.
+
+PMO can find the reason through the existing scoped audit. A restored grant
+does not make the old attempt eligible for dispatch or receipt recovery.
+The PM can review a fresh proposal from a current reply. Keep the existing
+source-change and shadow behavior and reconcile genuinely uncertain outcomes
+through the existing marker lookup.
+
+Extend the existing native engagement cases to check expiry and revoked PM
+access, no fixture effect, and terminal behavior after access is restored.
+No schema, runtime dependency or live connector scope change. Revert the
+web and API changes together to restore the earlier view.

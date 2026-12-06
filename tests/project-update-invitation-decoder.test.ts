@@ -5,7 +5,7 @@ import { composeLeadershipDelayClarificationClaim, composeLeadershipUpdateClaim,
   composeProjectLeadershipClaims, projectDelayClarificationReviewSchema, projectLeadershipAnswerSchema } from "../packages/domain/src/project-leadership-answer.js";
 import { atlasLeadershipAnswerSchema, composeAtlasComparisonClaims, composeAtlasDetailClaims, composeAtlasReceiptClaims } from "../packages/domain/src/atlas-update-approval.js";
 import { decodeInvitation, decodeInvitationReceipt, decodeProjectDelayClarificationReview,
-  decodeAtlasLeadershipAnswer, decodeProjectLeadershipAnswer } from "../apps/web/src/project-update-invitation-decoder.js";
+  decodeAtlasApproval, decodeAtlasLeadershipAnswer, decodeProjectLeadershipAnswer } from "../apps/web/src/project-update-invitation-decoder.js";
 
 const id = "30000000-0000-4000-8000-000000000001", other = "40000000-0000-4000-8000-000000000001";
 const at = "2026-01-01T00:00:00.000Z", later = "2026-01-02T00:00:00.000Z";
@@ -13,6 +13,15 @@ const base = { requestId: id, project: { id, code: "S", name: "Synthetic" }, sta
   expiresAt: later, body: "Synthetic request", requiredFacts: [{ factType: "project.forecast", label: "Forecast" }],
   rawResponseReaders: ["recipient"], responses: [], escalationContext: null };
 const receipt = { responseId: other, requestId: id, receivedAt: at, state: "UNCONFIRMED", message: "Response recorded; required facts remain unconfirmed." };
+
+it("decodes a stopped Atlas approval without treating it as pending recovery", () => {
+  const view = { approvalId: id, responseId: other, replyReceivedAt: at, confirmedBy: "owner", approver: "pm",
+    accessStatus: "ACCESS_PENDING", target: "ATLAS-248", currentComment: null, proposedComment: "Synthetic comment.",
+    sourceRevision: 0, expiresAt: later, decision: "APPROVED", receipt: null, executionBlocked: true };
+  expect(decodeAtlasApproval(view)).toEqual(view);
+  expect(decodeAtlasApproval({ ...view, executionPending: true })).toBeNull();
+  expect(decodeAtlasApproval({ ...view, decision: "PENDING" })).toBeNull();
+});
 
 it("validates both sets of scoped evidence in a leadership comparison", () => {
   const priorSnapshot = { id: other, asOf: at, schedule: { revision: 1, baseline: "2026-01-01", forecast: "2026-01-03", movementDays: 2 },
