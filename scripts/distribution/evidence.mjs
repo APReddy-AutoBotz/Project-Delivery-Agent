@@ -1,9 +1,72 @@
 // AC-MNT-004: validate evidence, retain unresolved release blockers.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readSync,
+} from "node:fs";
 import { join, posix } from "node:path";
 export const hash = (value) => createHash("sha256").update(value).digest("hex");
+const evidenceFileLimit = 256 * 1024 * 1024;
+
+export function readBoundedEvidenceFile(path, maximum, expectedSize) {
+  assert(
+    Number.isSafeInteger(maximum) &&
+      maximum > 0 &&
+      maximum <= evidenceFileLimit,
+    "Invalid evidence file read bound",
+  );
+  const entry = lstatSync(path);
+  assert(entry.isFile(), "Evidence must be a regular file");
+  const fd = openSync(
+    path,
+    constants.O_RDONLY |
+      (constants.O_NOFOLLOW ?? 0) |
+      (constants.O_NONBLOCK ?? 0),
+  );
+  try {
+    const stat = fstatSync(fd);
+    assert(
+      stat.isFile() &&
+      stat.dev === entry.dev &&
+      stat.ino === entry.ino &&
+      stat.size > 0 &&
+      stat.size <= maximum,
+      "Evidence file exceeds read bound or type differs",
+    );
+    if (expectedSize !== undefined)
+      assert.equal(
+        stat.size,
+        expectedSize,
+        "Evidence file size differs before read",
+      );
+    const bytes = Buffer.alloc(stat.size);
+    for (let offset = 0; offset < bytes.length; ) {
+      const count = readSync(fd, bytes, offset, bytes.length - offset, offset);
+      assert(count > 0, "Evidence file shortened during read");
+      offset += count;
+    }
+    assert.equal(
+      readSync(fd, Buffer.alloc(1), 0, 1, bytes.length),
+      0,
+      "Evidence file grew during read",
+    );
+    assert.equal(
+      fstatSync(fd).size,
+      stat.size,
+      "Evidence file changed size during read",
+    );
+    return bytes;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 const digest = /^sha256:[a-f0-9]{64}$/;
 export const customerTargets = [
   "api",
@@ -668,6 +731,10 @@ export function assertReleaseReady(report) {
 }
 
 export function verifyEvidenceFiles(directory, report) {
+  assert(
+    lstatSync(directory).isDirectory(),
+    "Evidence directory must be a regular directory",
+  );
   assert.equal(
     report.schemaVersion,
     11,
@@ -755,7 +822,7 @@ export function verifyEvidenceFiles(directory, report) {
     );
     assert(/^[a-f0-9]{64}$/.test(checksum), "Invalid evidence checksum");
     assert.equal(
-      hash(readFileSync(join(directory, name))),
+      hash(readBoundedEvidenceFile(join(directory, name), evidenceFileLimit)),
       checksum,
       "Evidence file changed: " + name,
     );

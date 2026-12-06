@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   assertReleaseReady,
+  readBoundedEvidenceFile,
   verifyEvidenceFiles,
 } from "./distribution/evidence.mjs";
 import { verifyGoNoticeReports } from "./distribution/go-notices.mjs";
@@ -21,7 +21,10 @@ try {
   if (option !== undefined && !evidenceOnly && !signedRelease)
     throw new Error("Unknown or incomplete distribution check option");
 
-  const evidenceBytes = readFileSync("artifacts/distribution-evidence.json");
+  const evidenceBytes = readBoundedEvidenceFile(
+    "artifacts/distribution-evidence.json",
+    64 * 1024 * 1024,
+  );
   const report = JSON.parse(evidenceBytes.toString("utf8"));
   if (!/^pdaa-distribution-\d+-[a-f0-9]{8}$/u.test(report.runId))
     throw new Error("Invalid distribution evidence run ID");

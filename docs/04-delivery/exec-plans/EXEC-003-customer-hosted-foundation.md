@@ -874,6 +874,13 @@ and hosted validation. The Product Owner, legal, and security reviews
 remain prerequisites to signing the customer release. Revert the verifier
 and instructions together if the release approval format is withdrawn.
 
+Apply the same regular-file check and bounded reader to the top-level report
+and every file in its evidence manifest. This keeps offline verification
+self-contained and caps memory use before reading or hashing each file.
+Verify the existing bundle fixture with a linked scan whose target matches
+the manifest checksum. Use the existing exact-image and signing checks for
+the resulting candidate. A code revert restores the previous reader.
+
 ## Operations client-only image
 
 Issue #5 and NFR-SEC-010 / AC-MNT-004. The operations image uses PostgreSQL
