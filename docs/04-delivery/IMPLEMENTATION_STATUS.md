@@ -99,6 +99,11 @@ of the Jira comment proposal (FR-APP-002). The hosted Atlas test passed the
 revised comparison and retained draft after a fixture change.
 [Approval diff evidence](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/349)
 
+Acceptance-only PRs use the evidence-only Foundation path for edits to existing
+governance records and Markdown execution plans. Application checks still apply
+to app changes, and main runs full Foundation (AC-MNT-002).
+[CI routing evidence](exec-plans/EXEC-069-evidence-only-validation.md#verification-evidence)
+
 Customer release work centers on the foundation security and distribution review,
 production notifications, approved provider routing, and live Jira execution.
 Use existing acceptance evidence and address demonstrated gaps in the related

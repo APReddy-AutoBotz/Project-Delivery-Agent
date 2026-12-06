@@ -32,3 +32,15 @@ application and evidence change, a mixed workflow or dependency change,
 additions, removals, an incorrect parent and a main push with the same
 classifier. A workflow or classifier edit itself takes the full path.
 Revert the classifier to restore the prior routing for acceptance records.
+
+## Verification evidence
+
+[PR #350](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/350)
+merged the reviewed classifier as `e6c79eea0a5c2a028d4d9d3891bb3e6b02030bd6`.
+Fourteen Git routing checks passed locally. The exact PR #348 prospective
+merge routed to evidence-only, the exact PR #349 prospective merge kept
+application scope, and workflow, lockfile, mode and uncertain comparisons
+kept full scope. [PR #350 Foundation](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47656899657)
+and [Documentation](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47656899738)
+passed. The previous classifier ran a [27-minute packaged check for PR #348](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47654028243/job/146096299996),
+which contained only acceptance records.
