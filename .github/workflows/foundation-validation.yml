@@ -41,7 +41,7 @@ jobs:
           printf 'Foundation validation scope is %s\n' "$scope"
   xlsx-isolation:
     needs: change-scope
-    if: needs.change-scope.outputs.scope != 'evidence-only'
+    if: needs.change-scope.outputs.scope == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -103,7 +103,8 @@ jobs:
       - run: pnpm setup:local
       - run: pnpm build
       - run: pnpm check:architecture && pnpm check:contracts
-      - run: pnpm typecheck && pnpm test
+      - name: Type-check the built workspace and run unit tests
+        run: pnpm -r typecheck && pnpm test
       - run: node scripts/check-dependencies.mjs
       - name: Mandatory dependency audit
         if: always()
@@ -191,29 +192,39 @@ jobs:
       - if: always()
         run: docker compose down
   verify:
-    needs: [change-scope, code-checks, database-and-browser]
+    needs: [change-scope, code-checks, database-and-browser, xlsx-isolation]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require code, database and browser checks
+      - name: Require applicable Foundation checks
         shell: bash
         env:
           CHANGE_SCOPE: ${{ needs.change-scope.outputs.scope }}
           CHANGE_SCOPE_RESULT: ${{ needs.change-scope.result }}
           CODE_RESULT: ${{ needs.code-checks.result }}
           DATABASE_AND_BROWSER_RESULT: ${{ needs.database-and-browser.result }}
+          XLSX_ISOLATION_RESULT: ${{ needs.xlsx-isolation.result }}
         run: |
           test "$CHANGE_SCOPE_RESULT" = success
-          if [[ "$CHANGE_SCOPE" == evidence-only ]]; then
-            test "$GITHUB_EVENT_NAME" = pull_request
-            test "$CODE_RESULT" = skipped
-            test "$DATABASE_AND_BROWSER_RESULT" = skipped
-          else
-            test "$CHANGE_SCOPE" = full
-            test "$CODE_RESULT" = success
-            test "$DATABASE_AND_BROWSER_RESULT" = success
-          fi
+          case "$GITHUB_EVENT_NAME/$CHANGE_SCOPE" in
+            pull_request/evidence-only)
+              test "$CODE_RESULT" = skipped
+              test "$DATABASE_AND_BROWSER_RESULT" = skipped
+              test "$XLSX_ISOLATION_RESULT" = skipped
+              ;;
+            pull_request/application)
+              test "$CODE_RESULT" = success
+              test "$DATABASE_AND_BROWSER_RESULT" = success
+              test "$XLSX_ISOLATION_RESULT" = skipped
+              ;;
+            */full)
+              test "$CODE_RESULT" = success
+              test "$DATABASE_AND_BROWSER_RESULT" = success
+              test "$XLSX_ISOLATION_RESULT" = success
+              ;;
+            *) exit 1 ;;
+          esac
   production-boundary:
     needs: change-scope
     if: needs.change-scope.outputs.scope != 'evidence-only'
