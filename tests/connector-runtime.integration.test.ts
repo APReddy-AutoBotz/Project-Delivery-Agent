@@ -13,6 +13,7 @@ import {
   DatabaseMilestoneConsistencyRepository,
   DatabaseMilestoneReconciliationRepository,
   DatabaseProjectFactRepository,
+  DatabaseProjectUpdateRepository,
 } from "../packages/data/src/index.js";
 import type { Prisma } from "../packages/data/src/generated/prisma/client.js";
 import { CredentialKeyRingVault, CredentialVault } from "../packages/platform/src/index.js";
@@ -960,6 +961,30 @@ describe("durable Jira connector runtime", () => {
       return operation(tx);
     }, options);
     const api = { $transaction: asApi } as never;
+    const workflow = new DatabaseProjectUpdateRepository(api);
+    const search = { event: "ingestion.connector_job.outcome" as const, correlationId: requestCorrelationId };
+    expect(await workflow.projectWorkflowAudit(pmo, projectId, search)).toEqual({
+      projectId, next: null,
+      entries: [{
+        id: workerAudit[2]!.id, actor: "connector:jira-runtime", event: search.event,
+        occurredAt: workerAudit[2]!.occurredAt.toISOString(), correlationId: requestCorrelationId,
+        actorKind: "worker", connectorJob: { id: job.id, outcome: "PAGE_COMMITTED" },
+      }],
+    });
+    const reset = await db.ingestionOperationReceipt.findFirstOrThrow({
+      where: { customerId: isolatedCustomerId, sourceId, kind: "SYNC_RESET" },
+      select: { syncJobId: true },
+    });
+    expect(reset.syncJobId).toBeTruthy();
+    expect(await workflow.projectWorkflowAudit(pmo, projectId, { ...search, correlationId: reset.syncJobId! }))
+      .toMatchObject({ entries: [{ actorKind: "service", connectorJob: { id: reset.syncJobId, outcome: "CURSOR_RESET" } }] });
+    const projectOnly = { ...pmo, subject: "reconciliation-project-only-" + randomUUID() };
+    await db.accessGrant.create({ data: {
+      customerId: isolatedCustomerId, subject: projectOnly.subject, role: "pmo_admin",
+      scopeType: "project", scopeId: projectId,
+    } });
+    expect(await workflow.projectWorkflowAudit(projectOnly, projectId, search)).toEqual({ projectId, next: null, entries: [] });
+    await expect(workflow.projectWorkflowAudit(manager, projectId, search)).rejects.toMatchObject({ code: "DENIED" });
     const facts = new DatabaseProjectFactRepository(api);
     const factReaders = [manager.subject, otherManager.subject, pmo.subject, workbookReader.subject];
     await facts.setSourceAccess(pmo, {

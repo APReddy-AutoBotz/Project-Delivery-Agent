@@ -23,6 +23,8 @@ export const scheduledReportAuditEvents = {
   rendered: "project_report.scheduled_draft.rendered",
 } as const;
 
+export const connectorJobOutcomeAuditEvent = "ingestion.connector_job.outcome";
+
 export const projectWorkflowAuditEvents = [
   "project_update.policy.changed",
   "project_update.assessed",
@@ -39,6 +41,7 @@ export const projectWorkflowAuditEvents = [
   "ingestion.reassessment.queued",
   ...scheduledReassessmentAuditEvents,
   "ingestion.reassessment.retried",
+  connectorJobOutcomeAuditEvent,
   ...projectDispatchAuditEvents,
   ...Object.values(scheduledReportAuditEvents),
 ] as const;
@@ -64,8 +67,12 @@ export const projectWorkflowAuditPageSchema = z.strictObject({
     id: z.uuid(), actor: canonicalSubjectSchema, event: workflowEvent,
     occurredAt: z.iso.datetime({ precision: 3 }), correlationId: z.uuid(),
     workerJobId: workflowJobIdSchema.optional(),
-    actorKind: z.enum(["human", "worker"]).optional(),
+    actorKind: z.enum(["human", "service", "worker"]).optional(),
     aiAssisted: z.literal(true).optional(),
+    connectorJob: z.strictObject({
+      id: z.uuid(),
+      outcome: z.enum(["PAGE_COMMITTED", "CURSOR_RESET"]),
+    }).optional(),
   })).max(projectReportAuditPageSize),
 });
 export type ProjectWorkflowAuditPage = z.infer<typeof projectWorkflowAuditPageSchema>;

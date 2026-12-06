@@ -39,7 +39,7 @@ import {
   projectReportApprovalSchema, projectReportApprovalRequestSchema, projectReportDecisionSchema,
   projectReportVersionSchema, projectReportDeliverySchema, projectReportEvents,
   projectReportAuditSearchSchema, projectReportAuditPageSchema, projectReportAuditPageSize, type ProjectReportAuditSearch,
-  projectDispatchAuditEvents, projectWorkflowAuditEvents, projectWorkflowAuditPageSchema, projectWorkflowAuditSearchSchema,
+  connectorJobOutcomeAuditEvent, projectDispatchAuditEvents, projectWorkflowAuditEvents, projectWorkflowAuditPageSchema, projectWorkflowAuditSearchSchema,
   scheduledReassessmentAuditEvents, scheduledReportAuditEvents, workflowJobIdSchema,
   type ProjectWorkflowAuditSearch,
   type ProjectManagementDraft, type ProjectManagementSnapshot, type ProjectReportApproval, type ProjectReportDecision, type ProjectReportVersion,
@@ -3647,6 +3647,24 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         ${workerJobId ? Prisma.sql`AND (${workerJob})=${workerJobId}` : Prisma.empty}`;
       const projectScope = Prisma.sql`
         CASE
+          WHEN event=${connectorJobOutcomeAuditEvent} THEN detail->>'actorKind' IN ('service', 'worker') AND EXISTS (
+            SELECT 1 FROM public."IngestionSyncReceiptProjectScope" receipt_scope
+            JOIN public."IngestionOperationReceipt" receipt
+              ON receipt."customerId"=receipt_scope."customerId" AND receipt."sourceId"=receipt_scope."sourceId" AND receipt.id=receipt_scope."receiptId"
+            JOIN public."IngestionSource" source
+              ON source."customerId"=receipt_scope."customerId" AND source.id=receipt_scope."sourceId"
+            JOIN public."IngestionConfigurationReader" reader
+              ON reader."customerId"=source."customerId" AND reader."sourceId"=source.id
+              AND reader."configRevision"=source."currentConfigRevision" AND reader."projectId"=receipt_scope."projectId"
+            JOIN public."IngestionConfigurationRevision" configuration
+              ON configuration."customerId"=reader."customerId" AND configuration."sourceId"=reader."sourceId"
+              AND configuration.revision=reader."configRevision" AND configuration.sealed
+            WHERE receipt_scope."customerId"=audit."customerId" AND receipt_scope."projectId"=${projectId}::uuid AND reader.subject=${current.subject}
+              AND receipt.id::text=audit.detail->>'receiptId' AND receipt."sourceId"::text=audit.detail->>'sourceId'
+              AND receipt."syncJobId"::text=audit.detail->>'jobId' AND receipt.subject=audit.actor
+              AND receipt."executionMode"='CONNECTOR_SYNC'
+              AND (receipt.kind, audit.detail->>'outcome') IN (('CONNECTOR_PAGE','PAGE_COMMITTED'), ('SYNC_RESET','CURSOR_RESET'))
+          )
           WHEN event IN (${Prisma.join([...projectDispatchAuditEvents])}) THEN EXISTS (
             SELECT 1 FROM public."ProjectUpdateDispatchAttempt" attempt
             WHERE attempt."customerId"=audit."customerId" AND attempt."projectId"=${projectId}::uuid
@@ -3661,12 +3679,22 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           WHEN event IN (${Prisma.join(reportEvents)}) THEN detail->>'projectId'=${projectId} AND (${hasWorkerJob})
           ELSE detail->>'projectId'=${projectId}
         END`;
-      type AuditRow = Omit<z.input<typeof projectWorkflowAuditPageSchema.shape.entries.element>, "occurredAt" | "workerJobId"> &
-        { occurredAt: Date; workerJobId: string | null };
+      type AuditRow = Omit<z.input<typeof projectWorkflowAuditPageSchema.shape.entries.element>, "occurredAt" | "workerJobId" | "connectorJob"> & {
+        occurredAt: Date;
+        workerJobId: string | null;
+        connectorJob: { id: string; outcome: "PAGE_COMMITTED" | "CURSOR_RESET" } | null;
+        connectorActorKind: "service" | "worker" | null;
+      };
       const page = await this.readProjectAuditPage<AuditRow>(tx, current.customerId, projectId,
-        parsed.data, [...projectWorkflowAuditEvents], { filter, projectScope, projection: Prisma.sql`${workerJob} AS "workerJobId"` });
+        parsed.data, [...projectWorkflowAuditEvents], { filter, projectScope, projection: Prisma.sql`
+          ${workerJob} AS "workerJobId",
+          CASE WHEN event=${connectorJobOutcomeAuditEvent} THEN detail->>'actorKind' END AS "connectorActorKind",
+          CASE WHEN event=${connectorJobOutcomeAuditEvent}
+            THEN jsonb_build_object('id', detail->>'jobId', 'outcome', detail->>'outcome') END AS "connectorJob"
+        ` });
       return projectWorkflowAuditPageSchema.parse({
-        ...page, entries: page.entries.map(({ workerJobId, ...entry }) => {
+        ...page, entries: page.entries.map(({ workerJobId, connectorJob, connectorActorKind, ...entry }) => {
+          if (connectorJob && connectorActorKind) return { ...entry, actorKind: connectorActorKind, connectorJob };
           if (workerJobId !== null) return { ...entry, actorKind: "worker", workerJobId };
           if (aiAssistedWorkflowAuditEvents.has(entry.event)) return { ...entry, actorKind: "human", aiAssisted: true };
           if (humanWorkflowAuditEvents.has(entry.event)) return { ...entry, actorKind: "human" };

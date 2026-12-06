@@ -39,6 +39,7 @@ const workflowEvents = {
   "ingestion.reassessment.failed": "Reassessment failed",
   "ingestion.reassessment.contention": "Reassessment deferred due to contention",
   "ingestion.reassessment.retried": "Reassessment retried",
+  "ingestion.connector_job.outcome": "Jira sync outcome",
   "project_update.stage.claimed": "Update stage claimed",
   "project_update.stage.released": "Update stage released",
   "project_update.stage.deferred": "Update stage deferred",
@@ -68,7 +69,8 @@ const errorLabels = {
 };
 const identifier = (value: unknown) => typeof value === "string" && uuid.test(value);
 const workerJobIdPattern = /^[1-9][0-9]{0,18}$/;
-const actorKinds = { human: "Human", worker: "Scheduled worker" } as const;
+const actorKinds = { human: "Human", service: "Service", worker: "Scheduled worker" } as const;
+const connectorOutcomes = { PAGE_COMMITTED: "Page saved", CURSOR_RESET: "Sync cursor reset" } as const;
 const revision = (value: unknown) => value === null || Number.isSafeInteger(value);
 
 function validAuditPage(page: AuditPage, projectId: string, kind: AuditKind) {
@@ -89,6 +91,11 @@ function validAuditPage(page: AuditPage, projectId: string, kind: AuditKind) {
     if ("snapshotId" in entry)
       return kind === "report" && Object.hasOwn(reportEvents, entry.event) && identifier(entry.snapshotId) &&
         (entry.decision === null || entry.decision === "APPROVED" || entry.decision === "REJECTED");
+    if (entry.event === "ingestion.connector_job.outcome") {
+      if (!entry.connectorJob || !identifier(entry.connectorJob.id) ||
+        !Object.hasOwn(connectorOutcomes, entry.connectorJob.outcome) ||
+        (entry.actorKind !== "service" && entry.actorKind !== "worker")) return false;
+    } else if (entry.connectorJob !== undefined) return false;
     return kind === "workflow" && Object.hasOwn(workflowEvents, entry.event) &&
       (entry.workerJobId === undefined || (typeof entry.workerJobId === "string" && workerJobIdPattern.test(entry.workerJobId)));
   });
@@ -201,7 +208,10 @@ function ProjectAuditSearch({ kind, projectId, request, isCurrent }: AuditScope 
             </> : "snapshotId" in entry ? <>
               <p>Snapshot {entry.snapshotId} · Request {entry.correlationId}</p>
               {entry.decision && <p>{entry.decision === "APPROVED" ? "Approved" : "Rejected"}</p>}
-            </> : <p>Request {entry.correlationId}{entry.workerJobId && <> · Worker job {entry.workerJobId}</>}</p>}
+            </> : <>
+              <p>Request {entry.correlationId}{entry.workerJobId && <> · Worker job {entry.workerJobId}</>}</p>
+              {entry.connectorJob && <p>{connectorOutcomes[entry.connectorJob.outcome]} · Connector job {entry.connectorJob.id}</p>}
+            </>}
           </li>)}
         </ul>
         {result.page.next && <Button className="secondary"
