@@ -365,6 +365,17 @@ a replacement. It also verifies that the PM does not see the raw reply.
 This covers the synthetic review. The API and web roll back together and
 the saved audit records remain usable.
 
+## Complete the Atlas approval diff
+
+For FR-APP-002 and AC-APP-001, the Atlas PM review gives the proposal's
+reason and originating update workflow alongside the existing target,
+source revision, current and proposed comment, assigned approver, and
+confirmation evidence. It presents the effects alongside the approval details.
+The source reply remains identified by its authorized reference. The existing
+Atlas browser journey checks this context and verifies the revised current
+comment and retained draft after a fixture change. Customer Jira approval and
+execution remain open in Issue #10. Roll back by reverting the web change.
+
 ## Source freshness on the management snapshot
 
 For FR-RPT-007 and INT-RPT-002, show when the owner submitted the reply saved

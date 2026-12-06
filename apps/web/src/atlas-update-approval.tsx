@@ -211,10 +211,13 @@ export function AtlasPmApproval({ projectId, scope, request, isCurrent }: {
           <dt>Confirmation evidence</dt>
           <dd>Confirmed at {proposal.ownerConfirmation.confirmedAt}. Confirmation ID {proposal.ownerConfirmation.id}.</dd>
         </>}
+        <dt>Reason for change</dt><dd>Record the owner’s confirmed API access status against the blocker.</dd>
+        <dt>Requested by</dt><dd>Atlas project update workflow</dd>
         <dt>Required approver</dt><dd>{proposal.approver}</dd>
         <dt>Review expires</dt><dd>{proposal.expiresAt}</dd>
+        <dt>Effects</dt>
+        <dd>Approval records the decision. Recording the approved comment updates the Atlas fixture and creates a simulated receipt.</dd>
       </dl>
-      <p>Approval records the decision. Recording the approved comment updates the Atlas fixture and creates a simulated receipt.</p>
       {proposal.replacesApprovalId && proposal.decision === "PENDING" &&
         <Message>The Jira fixture changed. Review the updated diff and approve it again.</Message>}
       {proposal.decision !== "PENDING" ? <Message>{proposal.decision === "APPROVED" ? "Demo approval recorded." : "Demo rejection recorded."}</Message>

@@ -299,6 +299,8 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   await expect(approval.getByText("API access pending.", { exact: true })).toBeVisible();
   await expect(approval).toContainText("Response ID " + retained.responseId);
   await expect(approval).toContainText("Confirmation ID " + approvalId);
+  await expect(approval).toContainText("Record the owner’s confirmed API access status against the blocker.");
+  await expect(approval).toContainText("Atlas project update workflow");
   await expect(approval.getByText("pm-atlas", { exact: true })).toBeVisible();
   await expect(approval).toContainText("Recording the approved comment updates the Atlas fixture and creates a simulated receipt.");
   await expect(approval).not.toContainText(text);
@@ -776,7 +778,9 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   await approval.getByRole("button", { name: "Record simulated comment" }).click();
   expect((await staleExecution).status()).toBe(409);
   await expect(approval).toContainText("The Jira fixture changed. Review the updated diff and approve it again.");
+  await expect(approval).toContainText("Current comment at revision 2");
   await expect(approval).toContainText(changedSourceComment);
+  await expect(approval.getByRole("textbox", { name: "Proposed comment" })).toHaveValue(restoredComment);
   await expect(approval.getByText("API access restored.", { exact: true })).toBeVisible();
   await expect(approval).toContainText("Response ID " + nextComment.responseId);
   await expect(approval).toContainText("Confirmation ID " + nextComment.approvalId);
