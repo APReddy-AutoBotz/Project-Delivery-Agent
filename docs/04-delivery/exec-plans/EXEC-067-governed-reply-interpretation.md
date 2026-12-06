@@ -28,6 +28,14 @@ shape, invalid output and timeout fallback through the same interface. Customer
 routing and a real endpoint acceptance require configured data policy and
 provider access. Recovery disables interpretation in deployment configuration.
 
+For NFR-PRV-004 and AC-PRV-002, use PostgreSQL time for the expiry check
+immediately after the start audit commits and before invoking the provider.
+If the invitation or retained content has expired, keep the start audit
+and end the request before dispatch. The existing engagement integration
+case verifies expiry at the start write, between commit and dispatch, and
+before suggestions are returned. Revert the clock change to recover the
+earlier behavior.
+
 For local synthetic use, set `PDAA_REPLY_INTERPRETATION_FILE` to a JSON file
 with `dataClass` set to `SYNTHETIC_INTERNAL`, the approved HTTPS `endpoint`
 ending in `/chat/completions`, the `model`, and `bearerFile` pointing to an
