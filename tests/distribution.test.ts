@@ -3,6 +3,7 @@ import {
   mkdtempSync,
   writeFileSync,
   readdirSync,
+  symlinkSync,
   unlinkSync,
   rmdirSync,
 } from "node:fs";
@@ -10,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   hash,
+  readBoundedEvidenceFile,
   validateImageReports,
   requireCompleteTargets,
   assertReleaseReady,
@@ -859,7 +861,7 @@ describe("application inventory reconciliation", () => {
   });
 });
 
-it("rejects changed or missing files in a complete evidence bundle", () => {
+it("requires unchanged regular files in a complete evidence bundle", () => {
   const directory = mkdtempSync(join(tmpdir(), "pdaa-evidence-test-"));
   try {
     const images = Object.fromEntries(
@@ -934,7 +936,21 @@ it("rejects changed or missing files in a complete evidence bundle", () => {
     images.api!.allLayers.scope = "all-layers";
     writeFileSync(join(directory, "api.grype.json"), "changed");
     expect(() => verifyEvidenceFiles(directory, report)).toThrow(/changed/);
-    writeFileSync(join(directory, "api.grype.json"), "api.grype.json");
+    const apiScan = join(directory, "api.grype.json");
+    writeFileSync(apiScan, "api.grype.json");
+    expect(() => readBoundedEvidenceFile(apiScan, 4)).toThrow(/read bound/);
+    if (process.platform !== "win32") {
+      const target = join(directory, "worker.grype.json");
+      unlinkSync(apiScan);
+      symlinkSync(target, apiScan);
+      report.files["api.grype.json"] = hash("worker.grype.json");
+      expect(() => verifyEvidenceFiles(directory, report)).toThrow(
+        /regular file/,
+      );
+      unlinkSync(apiScan);
+      writeFileSync(apiScan, "api.grype.json");
+      report.files["api.grype.json"] = hash("api.grype.json");
+    }
     delete report.files["browser.scan-receipt.json"];
     expect(() => verifyEvidenceFiles(directory, report)).toThrow(
       /Required evidence/,

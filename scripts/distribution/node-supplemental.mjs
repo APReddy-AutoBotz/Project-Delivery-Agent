@@ -1,16 +1,12 @@
 // NFR-SEC-010 / AC-MNT-004: original source extracts are evidence, not license approval.
 import assert from "node:assert/strict";
-import {
-  readFileSync,
-  lstatSync,
-  openSync,
-  fstatSync,
-  readSync,
-  closeSync,
-  constants,
-} from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
-import { hash, customerTargets } from "./evidence.mjs";
+import {
+  hash,
+  customerTargets,
+  readBoundedEvidenceFile as readBoundedNodeFile,
+} from "./evidence.mjs";
 import {
   nodeTargets,
   validateNodePolicy,
@@ -19,56 +15,8 @@ import {
 
 export const nodeSupplementRoot = "/usr/local/share/doc/node/supplements";
 export const nodeSupplementIndex = nodeSupplementRoot + "/index.json";
-export function readBoundedNodeFile(path, maximum, expectedSize) {
-  assert(
-    Number.isSafeInteger(maximum) &&
-      maximum > 0 &&
-      maximum <= 256 * 1024 * 1024,
-    "Invalid Node file read bound",
-  );
-  assert(
-    lstatSync(path).isFile() && !lstatSync(path).isSymbolicLink(),
-    "Node source must be a regular file",
-  );
-  const fd = openSync(
-    path,
-    constants.O_RDONLY |
-      (constants.O_NOFOLLOW ?? 0) |
-      (constants.O_NONBLOCK ?? 0),
-  );
-  try {
-    const stat = fstatSync(fd);
-    assert(
-      stat.isFile() && stat.size > 0 && stat.size <= maximum,
-      "Node file exceeds read bound or type differs",
-    );
-    if (expectedSize !== undefined)
-      assert.equal(
-        stat.size,
-        expectedSize,
-        "Node file size differs before read",
-      );
-    const bytes = Buffer.alloc(stat.size);
-    for (let offset = 0; offset < bytes.length; ) {
-      const count = readSync(fd, bytes, offset, bytes.length - offset, offset);
-      assert(count > 0, "Node file shortened during read");
-      offset += count;
-    }
-    assert.equal(
-      readSync(fd, Buffer.alloc(1), 0, 1, bytes.length),
-      0,
-      "Node file grew during read",
-    );
-    assert.equal(
-      fstatSync(fd).size,
-      stat.size,
-      "Node file changed size during read",
-    );
-    return bytes;
-  } finally {
-    closeSync(fd);
-  }
-}
+// Retain the reader name used by the Node-specific evidence checks.
+export { readBoundedNodeFile };
 const sourceCounts = new Map([
   ["deps/nbytes/LICENSE", 1],
   ["deps/sqlite/sqlite3.c", 145],
