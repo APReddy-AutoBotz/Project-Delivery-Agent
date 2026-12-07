@@ -207,8 +207,6 @@ try {
       has_table_privilege('pdaa_worker','public."BlockerAgeThresholdPolicy"','INSERT') AS worker_threshold_insert,
       has_table_privilege('pdaa_worker','public."BlockerAgeThresholdPolicy"','UPDATE') AS worker_threshold_update,
       has_table_privilege('pdaa_worker','public."BlockerAgeThresholdPolicy"','DELETE') AS worker_threshold_delete,
-      has_function_privilege('pdaa_worker','public.purge_expired_blocker_age_threshold_audit_events()','EXECUTE') AS worker_threshold_purge_execute,
-      has_function_privilege('pdaa_api','public.purge_expired_blocker_age_threshold_audit_events()','EXECUTE') AS api_threshold_purge_execute,
       has_table_privilege('pdaa_worker','public."HealthAssessment"','SELECT') AS worker_assessment_select,
       has_table_privilege('pdaa_worker','public."HealthAssessment"','INSERT') AS worker_assessment_insert,
       has_table_privilege('pdaa_worker','public."HealthAssessment"','UPDATE') AS worker_assessment_update,
@@ -216,8 +214,11 @@ try {
       has_table_privilege('pdaa_worker','public."HealthAssessmentCommandReceipt"','SELECT') AS worker_receipt_select,
       has_table_privilege('pdaa_worker','public."HealthAssessmentCommandReceipt"','INSERT') AS worker_receipt_insert,
       has_table_privilege('pdaa_worker','public."HealthAssessmentRetentionPolicy"','UPDATE') AS worker_policy_update,
-      has_function_privilege('pdaa_worker','public.purge_expired_health_assessments()','EXECUTE') AS worker_purge_execute,
-      has_function_privilege('pdaa_api','public.purge_expired_health_assessments()','EXECUTE') AS api_purge_execute`;
+      has_function_privilege('pdaa_worker','public.purge_expired_health_retention(uuid,text)','EXECUTE') AS worker_purge_execute,
+      has_function_privilege('pdaa_api','public.purge_expired_health_retention(uuid,text)','EXECUTE') AS api_purge_execute,
+      has_function_privilege('pdaa_backup','public.purge_expired_health_retention(uuid,text)','EXECUTE') AS backup_purge_execute,
+      to_regprocedure('public.purge_expired_health_assessments()') IS NULL
+        AND to_regprocedure('public.purge_expired_blocker_age_threshold_audit_events()') IS NULL AS legacy_purges_removed`;
   assert.deepEqual(healthPrivileges, {
     api_assessment_select: true,
     api_assessment_insert: true,
@@ -246,8 +247,6 @@ try {
     worker_threshold_insert: false,
     worker_threshold_update: false,
     worker_threshold_delete: false,
-    worker_threshold_purge_execute: true,
-    api_threshold_purge_execute: false,
     worker_assessment_select: false,
     worker_assessment_insert: false,
     worker_assessment_update: false,
@@ -257,6 +256,8 @@ try {
     worker_policy_update: false,
     worker_purge_execute: true,
     api_purge_execute: false,
+    backup_purge_execute: false,
+    legacy_purges_removed: true,
   });
   const [raidReopenPrivileges] = await migrated.$queryRaw`SELECT
       has_table_privilege('pdaa_api','public."RaidReopenReceipt"','SELECT') AS api_reopen_receipt_select,
@@ -351,6 +352,7 @@ async function verifyHealthAssessmentRetention(databaseUrl) {
   const customerId = randomUUID();
   const portfolioId = randomUUID();
   const projectId = randomUUID();
+  const foreignScope = { customerId: randomUUID(), portfolioId: randomUUID(), projectId: randomUUID() };
   const subject = "health-retention-reviewer";
   const policyEventId = randomUUID();
   const policy = {
@@ -368,27 +370,15 @@ async function verifyHealthAssessmentRetention(databaseUrl) {
   const digest = (value) =>
     createHash("sha256").update(value).digest("hex");
   try {
-    await db.$executeRawUnsafe(
-      'INSERT INTO public."Customer" (id,name) VALUES ($1::uuid,$2)',
-      customerId,
-      "Synthetic health-retention customer",
-    );
-    await db.$executeRawUnsafe(
-      'INSERT INTO public."Portfolio" (id,"customerId",name) VALUES ($1::uuid,$2::uuid,$3)',
-      portfolioId,
-      customerId,
-      "Synthetic health-retention portfolio",
-    );
-    await db.$executeRawUnsafe(
-      'INSERT INTO public."Project" (id,"customerId","portfolioId",code,name,description,"reportedStatus") VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7)',
-      projectId,
-      customerId,
-      portfolioId,
-      "HLT-" + projectId.slice(0, 8),
-      "Synthetic health-retention project",
-      "Isolated worker-retention fixture",
-      "UNKNOWN",
-    );
+    for (const scope of [{ customerId, portfolioId, projectId }, foreignScope]) {
+      await db.$executeRaw`INSERT INTO public."Customer" (id,name)
+        VALUES (${scope.customerId}::uuid,'Synthetic health-retention customer')`;
+      await db.$executeRaw`INSERT INTO public."Portfolio" (id,"customerId",name)
+        VALUES (${scope.portfolioId}::uuid,${scope.customerId}::uuid,'Synthetic health-retention portfolio')`;
+      await db.$executeRaw`INSERT INTO public."Project" (id,"customerId","portfolioId",code,name,description,"reportedStatus")
+        VALUES (${scope.projectId}::uuid,${scope.customerId}::uuid,${scope.portfolioId}::uuid,
+          ${"HLT-" + scope.projectId.slice(0, 8)},'Synthetic health-retention project','Isolated worker-retention fixture','UNKNOWN')`;
+    }
     await db.$executeRawUnsafe(
       'INSERT INTO public."AccessGrant" (id,"customerId",subject,"scopeType","scopeId",role) VALUES ($1::uuid,$2::uuid,$3,$4,$5::uuid,$6)',
       randomUUID(),
@@ -509,7 +499,7 @@ async function verifyHealthAssessmentRetention(databaseUrl) {
       (error) => error?.code === "CONFLICT",
     );
 
-    const fixture = async (commandKey, ageHours) => {
+    const fixture = async (commandKey, ageHours, scope = { customerId, projectId }) => {
       const assessmentId = randomUUID();
       const commandKeyHash = digest(commandKey);
       const assessedAt = new Date(Date.now() - ageHours * 3600000);
@@ -517,15 +507,15 @@ async function verifyHealthAssessmentRetention(databaseUrl) {
       const auditExpiresAt = new Date(assessedAt.getTime() + 48 * 3600000);
       const receiptExpiresAt = new Date(assessedAt.getTime() + 120 * 3600000);
       const requestHash = digest(
-        JSON.stringify({ operation: "health.assessment", projectId }),
+        JSON.stringify({ operation: "health.assessment", projectId: scope.projectId }),
       );
       const input = { privateFixture: commandKey };
       const result = { coverage: "SCHEDULE_ONLY", status: "UNKNOWN" };
       await db.$executeRawUnsafe(
         'INSERT INTO public."HealthAssessment" (id,"customerId","projectId","actorSubject","assessedAt","commandKeyHash","ruleRevision",input,result,"envelopeHash","contentExpiresAt","auditExpiresAt") VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,\'schedule-health@1\',$7::jsonb,$8::jsonb,$9,$10,$11)',
         assessmentId,
-        customerId,
-        projectId,
+        scope.customerId,
+        scope.projectId,
         subject,
         assessedAt,
         commandKeyHash,
@@ -537,8 +527,8 @@ async function verifyHealthAssessmentRetention(databaseUrl) {
       );
       await db.$executeRawUnsafe(
         'INSERT INTO public."HealthAssessmentCommandReceipt" ("customerId","projectId","commandKeyHash","actorSubject","requestHash","assessmentId","createdAt","expiresAt") VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6::uuid,$7,$8)',
-        customerId,
-        projectId,
+        scope.customerId,
+        scope.projectId,
         commandKeyHash,
         subject,
         requestHash,
@@ -549,10 +539,10 @@ async function verifyHealthAssessmentRetention(databaseUrl) {
       await db.$executeRawUnsafe(
         'INSERT INTO public."AuditEvent" (id,"customerId",actor,event,"correlationId",detail,"occurredAt") VALUES ($1::uuid,$2::uuid,$3,\'health.assessment.created\',$4,$5::jsonb,$6)',
         randomUUID(),
-        customerId,
+        scope.customerId,
         subject,
         "health-retention-fixture",
-        JSON.stringify({ healthAssessmentId: assessmentId, projectId }),
+        JSON.stringify({ healthAssessmentId: assessmentId, projectId: scope.projectId }),
         assessedAt,
       );
       return { assessmentId, commandKey, commandKeyHash };
@@ -560,6 +550,21 @@ async function verifyHealthAssessmentRetention(databaseUrl) {
     const redaction = await fixture("redaction-replay", 2);
     const tombstone = await fixture("tombstone-before-idempotency", 80);
     const expiredReceipt = await fixture("expired-receipt", 200);
+    const foreignExpired = await fixture("expired-foreign", 200, foreignScope);
+    async function thresholdEvent(tenant, revision, hours) {
+      const id = randomUUID();
+      const detail = { objectType: "BlockerAgeThresholdPolicy", objectId: tenant,
+        minimumBlockerAgeDays: 15, auditRetentionHours: hours, revision };
+      await db.$executeRaw`INSERT INTO public."AuditEvent"
+        (id,"customerId",actor,event,"correlationId",detail,"occurredAt")
+        VALUES (${id}::uuid,${tenant}::uuid,'health-retention-admin',
+          'health.blocker_age.threshold.changed','health-retention-fixture',
+          ${JSON.stringify(detail)}::jsonb,${policyChangedAt})`;
+      return id;
+    }
+    const expiredThreshold = await thresholdEvent(customerId, 1, 24);
+    const retainedThreshold = await thresholdEvent(customerId, 2, 96);
+    const foreignThreshold = await thresholdEvent(foreignScope.customerId, 1, 24);
 
     const hiddenReplay = await repository.create(
       actor,
@@ -579,7 +584,7 @@ async function verifyHealthAssessmentRetention(databaseUrl) {
     assert(beforeRedaction[0]?.input);
     assert(beforeRedaction[0]?.result);
 
-    const purge = async () =>
+    const purge = async (tenant = customerId, jobId = "318") =>
       db.$transaction(async (tx) => {
         await tx.$executeRawUnsafe(
           'SET SESSION AUTHORIZATION "pdaa_worker"',
@@ -588,9 +593,7 @@ async function verifyHealthAssessmentRetention(databaseUrl) {
           "SELECT session_user::text AS role",
         );
         assert.equal(identity[0]?.role, "pdaa_worker");
-        const rows = await tx.$queryRawUnsafe(
-          "SELECT * FROM public.purge_expired_health_assessments()",
-        );
+        const rows = await tx.$queryRaw`SELECT * FROM public.purge_expired_health_retention(${tenant}::uuid,${jobId}::text)`;
         await tx.$executeRawUnsafe("RESET SESSION AUTHORIZATION");
         return rows[0];
       });
@@ -598,7 +601,17 @@ async function verifyHealthAssessmentRetention(databaseUrl) {
       redacted_count: 3,
       purged_assessment_count: 2,
       purged_receipt_count: 1,
+      purged_policy_audit_count: 1,
+      purged_threshold_audit_count: 1,
     });
+    const [foreignState] = await db.$queryRaw`SELECT
+      EXISTS (SELECT 1 FROM public."HealthAssessment" WHERE id=${foreignExpired.assessmentId}::uuid AND input IS NOT NULL) AS assessment,
+      EXISTS (SELECT 1 FROM public."HealthAssessmentCommandReceipt" WHERE "assessmentId"=${foreignExpired.assessmentId}::uuid) AS receipt,
+      EXISTS (SELECT 1 FROM public."AuditEvent" WHERE id=${foreignThreshold}::uuid) AS threshold_audit`;
+    assert.deepEqual(foreignState, { assessment: true, receipt: true, threshold_audit: true });
+    const thresholdAudits = await db.$queryRaw`SELECT id FROM public."AuditEvent"
+      WHERE id IN (${expiredThreshold}::uuid,${retainedThreshold}::uuid)`;
+    assert.deepEqual(thresholdAudits, [{ id: retainedThreshold }]);
 
     const redacted = await db.$queryRawUnsafe(
       'SELECT input,result,"redactedAt" FROM public."HealthAssessment" WHERE id=$1::uuid',
@@ -669,6 +682,24 @@ async function verifyHealthAssessmentRetention(databaseUrl) {
       redacted_count: 0,
       purged_assessment_count: 0,
       purged_receipt_count: 0,
+      purged_policy_audit_count: 0,
+      purged_threshold_audit_count: 0,
+    });
+    const batchAudits = await db.$queryRaw`SELECT actor,"correlationId",detail FROM public."AuditEvent"
+      WHERE "customerId"=${customerId}::uuid AND event='health.retention.purged'`;
+    assert.deepEqual(batchAudits, [{
+      actor: "health_assessment_retention_worker",
+      correlationId: "health-retention:318",
+      detail: { actorKind: "worker", jobId: "318", redactedCount: 3,
+        purgedAssessmentCount: 2, purgedReceiptCount: 1, purgedPolicyAuditCount: 1,
+        purgedThresholdAuditCount: 1 },
+    }]);
+    assert.deepEqual(await purge(foreignScope.customerId, "319"), {
+      redacted_count: 1,
+      purged_assessment_count: 1,
+      purged_receipt_count: 1,
+      purged_policy_audit_count: 0,
+      purged_threshold_audit_count: 1,
     });
     await db.$executeRawUnsafe(
       'DELETE FROM public."AccessGrant" WHERE "customerId"=$1::uuid AND subject=$2 AND "scopeId"=$3::uuid',
@@ -681,7 +712,7 @@ async function verifyHealthAssessmentRetention(databaseUrl) {
       (error) => error?.code === "DENIED",
     );
     console.log(
-      "Health retention database checks passed: content redaction, policy-event expiry, tombstone purge, receipt horizon, replay and repeat sweep.",
+      "Health retention database checks passed: customer isolation, redaction, audit and receipt expiry, replay and job correlation.",
     );
   } finally {
     await db.$disconnect();
@@ -690,7 +721,6 @@ async function verifyHealthAssessmentRetention(databaseUrl) {
 let engagementStorage;
 if (fullRun) {
   engagementStorage = await verifyUpdateEngagementStorage(source.toString());
-  await verifyHealthAssessmentRetention(source.toString());
 } else {
   // Match the runtime grants used by integration tests without running the
   // separate populated engagement and retention rehearsals.
@@ -701,6 +731,9 @@ if (fullRun) {
   } finally {
     await grantPool.end();
   }
+}
+if (fullRun || selectedSuites.includes("tests/blocker-age-threshold.integration.test.ts")) {
+  await verifyHealthAssessmentRetention(source.toString());
 }
 
 // Guard-valid stored request/reminder/PM history is prepared outside timed view

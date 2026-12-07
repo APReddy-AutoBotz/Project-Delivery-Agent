@@ -130,9 +130,7 @@ describe("EXEC-011 customer blocker-age threshold persistence", () => {
       ),
     ).rejects.toThrow();
     await expect(
-      db.$queryRawUnsafe(
-        "SELECT public.purge_expired_blocker_age_threshold_audit_events()",
-      ),
-    ).rejects.toThrow();
+      db.$queryRaw`SELECT * FROM public.purge_expired_health_retention(${customerId}::uuid,'1')`,
+    ).rejects.toThrow("Health retention worker role required");
   });
 });

@@ -175,6 +175,40 @@ export async function applyBusinessTableGrants(client: Pick<Client, "query">) {
         GRANT EXECUTE ON FUNCTION public.purge_expired_ingestion_proposal_content(uuid,text) TO pdaa_worker;
       END IF;
     END $ingestion_retention_acl$;
+    DO $health_retention_acl$
+    DECLARE
+      target regprocedure := to_regprocedure('public.purge_expired_health_retention(uuid,text)');
+      legacy_assessment regprocedure := to_regprocedure('public.purge_expired_health_assessments()');
+      legacy_threshold regprocedure := to_regprocedure('public.purge_expired_blocker_age_threshold_audit_events()');
+      recorded boolean := false;
+    BEGIN
+      IF to_regclass('public._prisma_migrations') IS NOT NULL THEN
+        SELECT EXISTS (SELECT 1 FROM public."_prisma_migrations"
+          WHERE migration_name='202612070001_scoped_health_retention') INTO recorded;
+      END IF;
+      IF target IS NOT NULL THEN
+        IF legacy_assessment IS NOT NULL OR legacy_threshold IS NOT NULL
+          OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid=target
+            AND p.proowner=to_regrole('pdaa_migrate') AND p.prosecdef
+            AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp','TimeZone=UTC']) THEN
+          RAISE EXCEPTION 'Unexpected health retention function boundary';
+        END IF;
+        REVOKE ALL ON FUNCTION public.purge_expired_health_retention(uuid,text) FROM PUBLIC,pdaa_api,pdaa_worker,pdaa_backup;
+        GRANT EXECUTE ON FUNCTION public.purge_expired_health_retention(uuid,text) TO pdaa_worker;
+      ELSIF recorded THEN
+        RAISE EXCEPTION 'Missing scoped health retention function';
+      ELSE
+        -- Historical restores retain only the grants their worker version needs.
+        IF legacy_assessment IS NOT NULL THEN
+          REVOKE ALL ON FUNCTION public.purge_expired_health_assessments() FROM PUBLIC,pdaa_api,pdaa_worker,pdaa_backup;
+          GRANT EXECUTE ON FUNCTION public.purge_expired_health_assessments() TO pdaa_worker;
+        END IF;
+        IF legacy_threshold IS NOT NULL THEN
+          REVOKE ALL ON FUNCTION public.purge_expired_blocker_age_threshold_audit_events() FROM PUBLIC,pdaa_api,pdaa_worker,pdaa_backup;
+          GRANT EXECUTE ON FUNCTION public.purge_expired_blocker_age_threshold_audit_events() TO pdaa_worker;
+        END IF;
+      END IF;
+    END $health_retention_acl$;
     -- pg_restore --no-acl recreates PUBLIC EXECUTE. Historical rehearsal
     -- prefixes can omit this family only before the recorded migration.
     DO $xlsx_acl$

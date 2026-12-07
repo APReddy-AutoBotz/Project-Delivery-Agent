@@ -27,7 +27,7 @@ export function createTasks(
   config?: WorkerConnectorConfig,
   fetchImpl: typeof fetch = fetch,
   signTaskRequest?: TaskSigner,
-  purgeHealthAssessments?: () => Promise<void>,
+  purgeHealthRetention?: (jobId: string) => Promise<void>,
 ) {
   async function dispatchUpdateRetention(_payload?: unknown, helpers?: WorkflowTaskHelpers) {
     if (!config?.INTERNAL_API_URL || !config.projectUpdateTaskKeys) return;
@@ -47,9 +47,11 @@ export function createTasks(
   return {
     project_update_content_retention: dispatchUpdateRetention,
     foundation_heartbeat: async () => heartbeat.recordHeartbeat(new Date()),
-    health_assessment_retention: async () => {
-      if (!purgeHealthAssessments) throw new Error("health_assessment_retention_unavailable");
-      await purgeHealthAssessments();
+    health_assessment_retention: async (_payload?: unknown, helpers?: WorkflowTaskHelpers) => {
+      if (!purgeHealthRetention || !helpers?.job.id) {
+        throw new Error("health_assessment_retention_unavailable");
+      }
+      await purgeHealthRetention(helpers.job.id);
     },
     project_update_scan_dispatch: async (_payload?: unknown, helpers?: WorkflowTaskHelpers) => {
       if (!config?.INTERNAL_API_URL || !config.projectUpdateTaskKeys) return;

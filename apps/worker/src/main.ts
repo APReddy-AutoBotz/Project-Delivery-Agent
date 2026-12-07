@@ -80,11 +80,8 @@ try {
       config,
       fetch,
       signConnectorTaskRequest,
-      async () => {
-        await db.$queryRawUnsafe("SELECT public.purge_expired_health_assessments()");
-        await db.$queryRawUnsafe(
-          "SELECT public.purge_expired_blocker_age_threshold_audit_events()",
-        );
+      async (jobId) => {
+        await db.$queryRaw`SELECT * FROM public.purge_expired_health_retention(${config.CUSTOMER_ID}::uuid,${jobId}::text)`;
         lastProgress = Date.now();
       },
     ), ...reportTasks, ingestion_content_retention: async (_payload, { job }) => {
