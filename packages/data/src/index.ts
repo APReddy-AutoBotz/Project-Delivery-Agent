@@ -254,7 +254,8 @@ export class DatabaseProjectRepository implements ProjectRepository {
         END AS counts
       FROM public."AuditEvent"
       WHERE "customerId"=${actor.customerId}::uuid
-        AND "occurredAt">=(CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '30 days'
+        AND "occurredAt" BETWEEN (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '30 days'
+          AND (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
         AND event IN ('health.retention.purged', 'ingestion.content.purged', 'project_update.content.retention_batch')
         AND detail->>'actorKind'='worker'
       ORDER BY "occurredAt" DESC, id DESC LIMIT 30`;

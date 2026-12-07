@@ -447,6 +447,8 @@ describe("Real database and HTTP foundation boundaries", () => {
       { ...healthRow, id: randomUUID(), actor: "other-customer", customerId: foreignCustomer },
       { ...healthRow, id: randomUUID(), actor: "out-of-window",
         occurredAt: new Date(now - 31 * 86_400_000) },
+      { ...healthRow, id: randomUUID(), actor: "future-dated",
+        occurredAt: new Date(now + 86_400_000) },
       { ...auditRows[1]!, id: randomUUID(), actor: "manual", detail: { redactedCount: 1 } },
       { ...healthRow, id: randomUUID(), event: "health.assessment.redacted" },
     ] });
