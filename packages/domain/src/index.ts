@@ -1,7 +1,9 @@
 import type { Actor, Role } from "./actor.js";
 import type { AccessOperation } from "./access-operation.js";
+import type { ScheduledRetentionRuns } from "./retention-run.js";
 export type { AccessOperation } from "./access-operation.js";
 export * from "./access-operation-search.js";
+export * from "./retention-run.js";
 export { roles, roleSchema, type Role, type Actor } from "./actor.js";
 export * from "./project-facts.js";
 export * from "./evidence-responses.js";
@@ -91,6 +93,7 @@ export interface ProjectRepository {
     actor: Actor,
   ): Promise<{ id: string; event: string; actor: string; occurredAt: Date }[]>;
   listAccessOperations(actor: Actor): Promise<AccessOperation[]>;
+  listScheduledRetentionRuns(actor: Actor): Promise<ScheduledRetentionRuns>;
   ready(): Promise<boolean>;
   heartbeat(): Promise<Date | null>;
 }

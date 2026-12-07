@@ -155,6 +155,7 @@ const repository: ProjectRepository = {
     actor: "operator",
     occurredAt: new Date("2026-09-06T00:00:00.000Z"),
   }]),
+  listScheduledRetentionRuns: vi.fn(async () => []),
   ready: async () => ready,
   heartbeat: async () => new Date(),
 };
@@ -1031,6 +1032,29 @@ it("fails access operation history closed on invalid data and repository errors"
     event: "health.assessed", actor: "synthetic", occurredAt: new Date() }] as never);
   const legacy = await request("/api/audit", 503, operator);
   expect(JSON.stringify(legacy)).not.toContain("health.assessed");
+});
+it("returns only valid scheduled retention history to the deployment administrator", async () => {
+  const path = "/api/platform/retention-runs";
+  const list = vi.mocked(repository.listScheduledRetentionRuns);
+  list.mockClear();
+  await request(path, 401);
+  await request(path, 403, pmoPortfolio);
+  await request(path + "?customerId=" + project.id, 400, operator);
+  expect(list).not.toHaveBeenCalled();
+
+  const run = {
+    id: "50000000-0000-4000-8000-000000000001",
+    event: "ingestion.content.purged" as const,
+    actor: "system:ingestion-content-retention",
+    occurredAt: "2026-12-06T00:00:00.000Z",
+    correlationId: "ingestion-retention:798",
+    workerJobId: "798",
+    counts: { redactedCount: 2 },
+  };
+  list.mockResolvedValueOnce([run]);
+  expect(await request(path, 200, operator)).toEqual([run]);
+  list.mockResolvedValueOnce([{ ...run, counts: { redactedCount: 2, private: "private fixture" } }] as never);
+  expect(JSON.stringify(await request(path, 503, operator))).not.toContain("private fixture");
 });
 it("SEC-ADM-004: administrators check fixed samples and only system administrators can change the approved selection", async () => {
   const path = "/api/platform/reply-provider/check";

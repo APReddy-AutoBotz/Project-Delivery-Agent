@@ -410,6 +410,59 @@ describe("Real database and HTTP foundation boundaries", () => {
     } finally { await isolated.app.close(); }
     expect(await snapshot()).toEqual(before);
   });
+  it("INT-PRV-002: projects only the installed customer's recent scheduled retention runs under the API role", async () => {
+    const customerId = randomUUID();
+    const foreignCustomer = randomUUID();
+    await db.customer.createMany({ data: [customerId, foreignCustomer].map((id) => ({
+      id, name: "Synthetic retention history",
+    })) });
+    const now = Date.now();
+    const occurredAt = new Date(now - 1_000);
+    const records = [
+      {
+        event: "health.retention.purged", correlationId: "health-retention:318",
+        counts: { redactedCount: 3, purgedAssessmentCount: 2, purgedReceiptCount: 1,
+          purgedPolicyAuditCount: 1, purgedThresholdAuditCount: 1 },
+      },
+      {
+        event: "ingestion.content.purged", correlationId: "ingestion-retention:318",
+        counts: { redactedCount: 2 },
+      },
+      {
+        event: "project_update.content.retention_batch", correlationId: randomUUID(),
+        counts: { purgedCount: 4 },
+      },
+    ].map((record) => ({ ...record, id: randomUUID(), actor: "retention-fixture",
+      occurredAt: occurredAt.toISOString(), workerJobId: "318" }));
+    const auditRows = records.map(({ id, actor, event, correlationId, counts }) => ({
+      id, actor, event, correlationId, customerId, occurredAt,
+      detail: { ...counts, actorKind: "worker", jobId: "318", raw: "synthetic private value" },
+    }));
+    const healthRow = auditRows[0]!;
+    await db.auditEvent.createMany({ data: [
+      ...auditRows,
+      ...Array.from({ length: 30 }, () => ({
+        ...healthRow, id: randomUUID(), occurredAt: new Date(now - 2_000),
+      })),
+      { ...healthRow, id: randomUUID(), actor: "other-customer", customerId: foreignCustomer },
+      { ...healthRow, id: randomUUID(), actor: "out-of-window",
+        occurredAt: new Date(now - 31 * 86_400_000) },
+      { ...healthRow, id: randomUUID(), actor: "future-dated",
+        occurredAt: new Date(now + 86_400_000) },
+      { ...auditRows[1]!, id: randomUUID(), actor: "manual", detail: { redactedCount: 1 } },
+      { ...healthRow, id: randomUUID(), event: "health.assessment.redacted" },
+    ] });
+    const admin: Actor = { subject: "retention-operator", customerId, roles: ["system_admin"] };
+    const rows = await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe("SET LOCAL ROLE pdaa_api");
+      return new DatabaseProjectRepository(tx as unknown as typeof db).listScheduledRetentionRuns(admin);
+    });
+    expect(rows).toHaveLength(30);
+    expect(rows.slice(0, 3)).toEqual(records.sort((a, b) => b.id.localeCompare(a.id)));
+    expect(rows.every((row) => row.actor === "retention-fixture")).toBe(true);
+    expect(JSON.stringify(rows)).not.toContain("synthetic private value");
+    await expect(repository.listScheduledRetentionRuns({ ...admin, roles: ["pmo_admin"] })).rejects.toThrow();
+  });
   it("INT-DATA-001: enforces customer/portfolio ownership and customer-scoped project-code uniqueness", async () => {
     const other = "10000000-0000-4000-8000-000000000090";
     const portfolio = "20000000-0000-4000-8000-000000000090";

@@ -22,6 +22,7 @@ it("reports database unready and stale worker without exposing infrastructure er
     revokeGrant: async () => {},
     listAudit: async () => [],
     listAccessOperations: async () => [],
+    listScheduledRetentionRuns: async () => [],
     ready: async () => false,
     heartbeat: async () => new Date(0),
   };

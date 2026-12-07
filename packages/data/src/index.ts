@@ -1,6 +1,6 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient, type Prisma } from "./generated/prisma/client.js";
-import { AccessAdministrationDenied, ProjectFactError } from "@pdaa/domain";
+import { AccessAdministrationDenied, ProjectFactError, scheduledRetentionRunsSchema } from "@pdaa/domain";
 import { authorizeFactProject } from "./fact-authorization.js";
 export { DatabasePmActionQueueRepository } from "./pm-action-queue.js";
 export { DatabaseBlockerAgeAdviceRepository } from "./blocker-age-advice.js";
@@ -26,6 +26,7 @@ import type {
   Grant,
   AccessOperation,
   ProjectRepository,
+  ScheduledRetentionRuns,
   WorkerHeartbeatRepository,
 } from "@pdaa/domain";
 
@@ -234,6 +235,33 @@ export class DatabaseProjectRepository implements ProjectRepository {
         throw new Error("Invalid access operation");
       return { ...row, event: row.event };
     });
+  }
+  async listScheduledRetentionRuns(actor: Actor): Promise<ScheduledRetentionRuns> {
+    if (!actor.roles.includes("system_admin"))
+      throw new Error("Scheduled retention history denied");
+    const rows = await this.db.$queryRaw<({ occurredAt: Date } & Record<string, unknown>)[]>`
+      SELECT id, actor, event, "correlationId", "occurredAt",
+        detail->>'jobId' AS "workerJobId",
+        CASE event
+          WHEN 'health.retention.purged' THEN jsonb_build_object(
+            'redactedCount',detail->'redactedCount',
+            'purgedAssessmentCount',detail->'purgedAssessmentCount',
+            'purgedReceiptCount',detail->'purgedReceiptCount',
+            'purgedPolicyAuditCount',detail->'purgedPolicyAuditCount',
+            'purgedThresholdAuditCount',detail->'purgedThresholdAuditCount')
+          WHEN 'ingestion.content.purged' THEN jsonb_build_object('redactedCount',detail->'redactedCount')
+          WHEN 'project_update.content.retention_batch' THEN jsonb_build_object('purgedCount',detail->'purgedCount')
+        END AS counts
+      FROM public."AuditEvent"
+      WHERE "customerId"=${actor.customerId}::uuid
+        AND "occurredAt" BETWEEN (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '30 days'
+          AND (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
+        AND event IN ('health.retention.purged', 'ingestion.content.purged', 'project_update.content.retention_batch')
+        AND detail->>'actorKind'='worker'
+      ORDER BY "occurredAt" DESC, id DESC LIMIT 30`;
+    return scheduledRetentionRunsSchema.parse(
+      rows.map((row) => ({ ...row, occurredAt: row.occurredAt.toISOString() })),
+    );
   }
   async ready() {
     let timeout: ReturnType<typeof setTimeout> | undefined;

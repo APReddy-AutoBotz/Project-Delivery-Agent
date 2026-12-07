@@ -99,6 +99,7 @@ import {
   readGroundedReplySuggestions,
   replyProviderSelectionCommandSchema,
   outboundShadowCommandSchema,
+  scheduledRetentionRunsSchema,
   type Actor,
   type CapturedReplyInterpreter,
   type ReplyProviderSelectionCommand,
@@ -456,6 +457,19 @@ class FoundationController {
       return wire;
     } catch {
       throw new HttpException("Access operation history unavailable", 503);
+    }
+  }
+  @Get("platform/retention-runs")
+  async scheduledRetentionRuns(@Req() req: Request, @Query() query: unknown) {
+    const actor = await this.actor(req);
+    if (!actor.roles.includes("system_admin"))
+      throw new ForbiddenException("Administrator access required");
+    if (!z.strictObject({}).safeParse(query).success)
+      throw new BadRequestException("Invalid request");
+    try {
+      return scheduledRetentionRunsSchema.parse(await this.repository.listScheduledRetentionRuns(actor));
+    } catch {
+      throw new HttpException("Scheduled retention history unavailable", 503);
     }
   }
   @Post("access-grants")
