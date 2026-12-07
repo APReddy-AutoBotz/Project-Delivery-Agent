@@ -25,6 +25,13 @@ export const scheduledReportAuditEvents = {
 
 export const connectorJobOutcomeAuditEvent = "ingestion.connector_job.outcome";
 
+export const replyInterpretationAuditEvents = {
+  started: "project_update.response.interpretation_started",
+  finished: "project_update.response.interpreted",
+  blocked: "project_update.response.interpretation_dispatch_blocked",
+  withheld: "project_update.response.interpretation_result_withheld",
+} as const;
+
 export const projectWorkflowAuditEvents = [
   "project_update.policy.changed",
   "project_update.assessed",
@@ -32,8 +39,7 @@ export const projectWorkflowAuditEvents = [
   "project_update.response.recorded",
   "project_update.response.status_confirmed",
   "project_update.response.forecast_confirmed",
-  "project_update.response.interpretation_started",
-  "project_update.response.interpreted",
+  ...Object.values(replyInterpretationAuditEvents),
   "leadership.draft.started",
   "leadership.draft.finished",
   "project_delay.clarification_requested",

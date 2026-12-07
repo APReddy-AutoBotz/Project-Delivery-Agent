@@ -185,3 +185,16 @@ Extend the existing native engagement case to revoke the reviewing
 administrator's project grant after the start commits and verify zero
 provider calls for that request. Use the existing scoped audit and response
 storage. Revert the application change to restore the earlier timing.
+
+## Audit access changes and expired replies
+
+For AC-AUD-001, FR-AUD-001, FR-AUD-003 and FR-AUD-004, link a stopped
+interpretation to its original run and request ID. The scoped project workflow
+audit shows whether the request stopped before provider handoff or a result
+was withheld. Store the original actor and provider versions and a bounded
+reason. The stop event contains no reply text, suggestions or provider payload.
+Keep the existing API denial or conflict and response-retention policy.
+
+Extend the existing native expiry and grant-revocation cases. Verify zero
+handoffs when access stops before dispatch and no result disclosure after
+handoff. Revert the API and web changes together to roll back.

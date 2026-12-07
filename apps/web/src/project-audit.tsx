@@ -30,6 +30,8 @@ const workflowEvents = {
   "project_update.response.forecast_confirmed": "Reply forecast confirmed",
   "project_update.response.interpretation_started": "Reply interpretation started",
   "project_update.response.interpreted": "Reply interpretation finished",
+  "project_update.response.interpretation_dispatch_blocked": "Reply interpretation stopped before provider handoff",
+  "project_update.response.interpretation_result_withheld": "Reply interpretation result withheld",
   "leadership.draft.started": "Leadership draft started",
   "leadership.draft.finished": "Leadership draft finished",
   "project_delay.clarification_requested": "Delay clarification requested",
