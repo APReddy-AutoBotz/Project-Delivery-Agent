@@ -1499,8 +1499,9 @@ it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagemen
   const nonces = () => db.connectorTaskReceipt.count({ where: { keyId } });
   const taskKey = (phase: typeof checkpoint) => `${keyId}:${phase}`;
   const queued = (client: Pick<typeof db, "$queryRaw"> = db) => client.$queryRaw<{ id: string; key: string; lockedBy: string | null }[]>`
-    SELECT id::text, key, locked_by AS "lockedBy" FROM graphile_worker.jobs
-    WHERE key IN (${taskKey("before-dispatch")}, ${taskKey("before-ack")}, ${taskKey("replacement")}) ORDER BY id`;
+    SELECT job.id::text, job.key, job.locked_by AS "lockedBy" FROM graphile_worker.jobs job
+    WHERE job.key IN (${taskKey("before-dispatch")}, ${taskKey("before-ack")}, ${taskKey("replacement")})
+    ORDER BY job.id`;
   const cleanup = () => db.$transaction(async (tx) => {
     const [schema] = await tx.$queryRaw<{ present: boolean }[]>`
       SELECT to_regclass('graphile_worker.jobs') IS NOT NULL AS present`;
