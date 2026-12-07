@@ -757,14 +757,15 @@ tests:
   evidence: []
 - id: FAIL-027
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-UPD-006
   specification: docs/05-quality/FAILURE_AND_RECOVERY_TESTS.md
   behavior: Confirmation commits satisfied fact state and reminder suppression atomically, independent of delayed
     or failed optional Jira write-back. Workers recheck current state before sending; unresolved facts retain clarification
     actions.
-  evidence: []
+  evidence:
+  - tests/project-update-engagement.integration.test.ts
 - id: FAIL-028
   release: R1
   status: implemented
@@ -1304,14 +1305,15 @@ tests:
   evidence: []
 - id: INT-UPD-006
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-UPD-006
   specification: docs/04-delivery/ACCEPTANCE_CRITERIA.md
   behavior: Confirmation commits satisfied fact state and reminder suppression atomically, independent of delayed
     or failed optional Jira write-back. Workers recheck current state before sending; unresolved facts retain clarification
     actions.
-  evidence: []
+  evidence:
+  - tests/project-update-engagement.integration.test.ts
 - id: INT-WFL-001
   release: R1
   status: planned

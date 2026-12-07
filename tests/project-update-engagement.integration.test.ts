@@ -886,10 +886,12 @@ it("NFR-REL-002: disabling and rotating issuance denies old locators and replay 
   const nextEpoch = randomUUID();
   const audit = await db.auditEvent.create({ data: { customerId: f.admin.customerId, actor: "synthetic-operator",
     event: "project_update.issuance.changed", correlationId: randomUUID(), detail: { enabled: false } } });
-  await db.projectUpdateIssuanceGate.update({ where: { customerId: f.admin.customerId }, data: {
-    issuanceEnabled: false, issuanceEpoch: nextEpoch, revision: previous.revision + 1,
-    changedAt: new Date(), auditEventId: audit.id,
-  } });
+  expect(await db.$executeRaw`
+    UPDATE public."ProjectUpdateIssuanceGate"
+    SET "issuanceEnabled"=false, "issuanceEpoch"=${nextEpoch}::uuid, revision=revision+1,
+      "changedAt"=date_trunc('milliseconds',clock_timestamp()), "auditEventId"=${audit.id}::uuid
+    WHERE "customerId"=${f.admin.customerId}::uuid AND revision=${previous.revision}
+  `).toBe(1);
   await expect(f.capture.invitation(f.owner, locator)).rejects.toMatchObject({ code: "DENIED" });
   await expect(f.capture.submitResponse(f.owner, locator, command, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
   expect((await f.capture.captureHistory(f.owner, f.projectId)).entries[0]).toMatchObject({
@@ -897,9 +899,12 @@ it("NFR-REL-002: disabling and rotating issuance denies old locators and replay 
   });
   const enableAudit = await db.auditEvent.create({ data: { customerId: f.admin.customerId, actor: "synthetic-operator",
     event: "project_update.issuance.changed", correlationId: randomUUID(), detail: { enabled: true } } });
-  await db.projectUpdateIssuanceGate.update({ where: { customerId: f.admin.customerId }, data: {
-    issuanceEnabled: true, revision: previous.revision + 2, changedAt: new Date(), auditEventId: enableAudit.id,
-  } });
+  expect(await db.$executeRaw`
+    UPDATE public."ProjectUpdateIssuanceGate"
+    SET "issuanceEnabled"=true, revision=revision+1,
+      "changedAt"=date_trunc('milliseconds',clock_timestamp()), "auditEventId"=${enableAudit.id}::uuid
+    WHERE "customerId"=${f.admin.customerId}::uuid AND revision=${previous.revision + 1}
+  `).toBe(1);
   f.configuration.issuanceEpoch = nextEpoch;
   await expect(f.capture.invitation(f.owner, locator)).rejects.toMatchObject({ code: "DENIED" });
   await expect(f.capture.submitResponse(f.owner, locator, command, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
@@ -1175,6 +1180,57 @@ const outbox = async (engagementId: string) => {
   const ids = (await stages(engagementId)).map((stage) => stage.id);
   return db.projectUpdateOutbox.findMany({ where: { stageId: { in: ids } } });
 };
+
+it("AC-UPD-006: a worker skips due reminders when confirmation commits after project selection", async () => {
+  const f = await seedEscalationHistory(url, {
+    isolatedCustomer: true, atlasApproval: true, atlasIntake: false, captureLaterStages: false,
+  });
+  const { customerId, projectId, engagementId } = f;
+  const scope = { customerId, projectId };
+  const boundary = () => ({ globalShadowMode: "false", configuration: f.configuration });
+  const reviewer = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones, boundary);
+  const reminder = (await stages(engagementId)).find((stage) => stage.kind === "REMINDER" && stage.ordinal === 1)!;
+  const reminderOutbox = () => db.projectUpdateOutbox.findFirstOrThrow({ where: { ...scope, stageId: reminder.id } });
+  const ready = await reminderOutbox();
+  const [clock] = await db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+  expect(ready).toMatchObject({ state: "READY", claimGeneration: 0, handoffAt: null });
+  expect(ready.availableAt.getTime()).toBeLessThan(clock!.now.getTime());
+
+  const { requestId } = f.request;
+  const { id: responseId } = await db.projectUpdateResponse.findFirstOrThrow({ where: { ...scope, requestId } });
+  expect(await db.projectUpdateCapturedRequest.count({ where: scope })).toBe(1);
+  const confirmationId = randomUUID(), wakeId = randomUUID();
+  let transactions = 0;
+  const dbWithConfirmation = { ...apiDatabase, $transaction: async (...args: Parameters<typeof apiDatabase.$transaction>) => {
+    const result = await apiDatabase.$transaction(...args);
+    if (++transactions === 1) {
+      expect(result).toBe(projectId);
+      expect(await reminderOutbox()).toEqual(ready);
+      const receipts = await reviewer.confirmCapturedFacts(f.admin as Actor, projectId, { requestId, responseId, facts: [
+        { factType: "project.status", expectedRevision: 1, value: "Integration verification has resumed." },
+        { factType: "project.forecast", expectedRevision: 1, value: "2026-12-08" },
+      ] }, confirmationId);
+      expect(receipts.map(({ factSatisfied }) => factSatisfied)).toEqual([true, true]);
+      expect(await reminderOutbox()).toMatchObject({
+        state: "SUPPRESSED", reason: "REQUIRED_FACTS_SATISFIED", claimGeneration: 0, handoffAt: null,
+      });
+    }
+    return result;
+  } };
+  const worker = new DatabaseProjectUpdateRepository(dbWithConfirmation as never, f.service, f.zones, boundary);
+  expect(await worker.processEngagements(1, wakeId, "42")).toBe(0);
+  expect(transactions).toBe(2);
+  expect(await db.projectUpdateEngagement.findUniqueOrThrow({ where: { id: engagementId } })).toMatchObject({
+    state: "CLOSED", sourceSatisfiedFactTypes: ["project.forecast", "project.status"],
+  });
+  const intents = (await outbox(engagementId)).filter((row) => row.stageId !== f.request.stageId);
+  expect(intents).toHaveLength(4);
+  expect(intents.every((intent) => intent.state === "SUPPRESSED" && intent.claimGeneration === 0 && !intent.handoffAt)).toBe(true);
+  expect(await db.projectUpdateDispatchAttempt.count({
+    where: { outboxId: { in: intents.map(({ id }) => id) }, event: "CLAIMED" },
+  })).toBe(0);
+  expect(await db.projectUpdateCapturedRequest.count({ where: scope })).toBe(1);
+});
 
 async function assertCalendarOutcome(engagementId: string) {
   const ids = (await outbox(engagementId)).map((row) => row.id);
