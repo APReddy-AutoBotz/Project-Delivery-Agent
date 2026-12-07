@@ -137,7 +137,7 @@ async function captureFixture(atlasApproval = false) {
   return { ...f, capture, owner, configuration };
 }
 
-async function processOnBusinessDay(updates: DatabaseProjectUpdateRepository) {
+function useBusinessDayCalendar(updates: DatabaseProjectUpdateRepository) {
   const repository = updates as unknown as {
     notificationCalendar: ProjectUpdateRepositorySource["notificationCalendar"];
   };
@@ -145,7 +145,11 @@ async function processOnBusinessDay(updates: DatabaseProjectUpdateRepository) {
   // Use a Monday for the calendar check only. Claims, captures and audit
   // records still use PostgreSQL's live clock.
   const planOnMonday: typeof plan = (stage, policy) => plan(stage, policy, "2026-11-30T12:00:00.000Z");
-  const calendar = vi.spyOn(repository, "notificationCalendar").mockImplementation(planOnMonday);
+  return vi.spyOn(repository, "notificationCalendar").mockImplementation(planOnMonday);
+}
+
+async function processOnBusinessDay(updates: DatabaseProjectUpdateRepository) {
+  const calendar = useBusinessDayCalendar(updates);
   try {
     return await updates.processEngagements(1);
   } finally {
@@ -1494,8 +1498,8 @@ it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagemen
   });
   const nonces = () => db.connectorTaskReceipt.count({ where: { keyId } });
   const taskKey = (phase: typeof checkpoint) => `${keyId}:${phase}`;
-  const queued = (client: Pick<typeof db, "$queryRaw"> = db) => client.$queryRaw<{ key: string; lockedBy: string | null }[]>`
-    SELECT key, locked_by AS "lockedBy" FROM graphile_worker.jobs
+  const queued = (client: Pick<typeof db, "$queryRaw"> = db) => client.$queryRaw<{ id: string; key: string; lockedBy: string | null }[]>`
+    SELECT id::text, key, locked_by AS "lockedBy" FROM graphile_worker.jobs
     WHERE key IN (${taskKey("before-dispatch")}, ${taskKey("before-ack")}, ${taskKey("replacement")}) ORDER BY id`;
   const cleanup = () => db.$transaction(async (tx) => {
     const [schema] = await tx.$queryRaw<{ present: boolean }[]>`
@@ -1508,11 +1512,10 @@ it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagemen
       expect(await queued(tx)).toEqual([]);
     }
   });
-  const worker = async (phase: typeof checkpoint) => {
+  const worker = async (phase: typeof checkpoint, enqueue = true) => {
     checkpoint = phase;
     reached = Promise.withResolvers<Boundary>();
-    // One normal wake job per process, without the unrelated recurring tasks.
-    // The previous job may still have its dead worker's lock.
+    // A worker either starts with a normal wake job or drains unlocked work.
     const child = spawn(process.execPath, ["--input-type=module", "--eval", `
       import { addJobAdhoc, Logger, runOnce } from "graphile-worker";
       import { signConnectorTaskRequest } from "@pdaa/platform";
@@ -1523,13 +1526,14 @@ it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagemen
         projectUpdateTaskKeys: JSON.parse(process.env.PDAA_RESTART_KEYS) };
       const tasks = createTasks({ recordHeartbeat: async () => {} }, config, fetch, signConnectorTaskRequest);
       const task = "project_update_engagement_dispatch";
-      await addJobAdhoc(options, task, {}, { jobKey: process.env.PDAA_RESTART_JOB });
+      if (process.env.PDAA_RESTART_JOB)
+        await addJobAdhoc(options, task, {}, { jobKey: process.env.PDAA_RESTART_JOB });
       await runOnce({ ...options, taskList: { [task]: tasks[task] },
         preset: { worker: { completeJobBatchDelay: 0, failJobBatchDelay: 0 } } });
     `], {
       cwd: fileURLToPath(new URL("../apps/worker/", import.meta.url)),
       env: { ...process.env, PDAA_RESTART_API: await app.getUrl(),
-        PDAA_RESTART_KEYS: JSON.stringify(keys), PDAA_RESTART_JOB: taskKey(phase) },
+        PDAA_RESTART_KEYS: JSON.stringify(keys), PDAA_RESTART_JOB: enqueue ? taskKey(phase) : "" },
       stdio: "ignore", windowsHide: true,
     });
     const exited = once(child, "close");
@@ -1544,6 +1548,8 @@ it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagemen
     })]);
     return { boundary, exited, end };
   };
+  const calendar = useBusinessDayCalendar(f.capture);
+  const dispatch = vi.spyOn(f.capture, "processEngagements");
   let current: Awaited<ReturnType<typeof worker>> | undefined;
   try {
     await app.listen(0, "127.0.0.1");
@@ -1557,7 +1563,9 @@ it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagemen
     expect(await current.end()).toEqual([null, "SIGKILL"]);
     expect(await nonces()).toBe(0);
     expect(await state()).toEqual(pending);
-    expect(await queued()).toEqual([{ key: taskKey("before-dispatch"), lockedBy: expect.any(String) }]);
+    expect(await queued()).toEqual([{
+      id: expect.stringMatching(/^[1-9][0-9]*$/u), key: taskKey("before-dispatch"), lockedBy: expect.any(String),
+    }]);
 
     current = await worker("before-ack");
     const dispatched = await current.boundary;
@@ -1567,16 +1575,15 @@ it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagemen
     const committed = await state();
     const claimed = committed.attempts.filter((row) => row.event === "CLAIMED");
     expect(claimed).toHaveLength(1);
-    const weekend = [0, 6].includes(claimed[0]!.recordedAt.getUTCDay());
     expect(committed.obligation).toMatchObject({ state: "OPEN" });
     expect(committed.outbox.find((row) => row.id === claimed[0]!.outboxId)).toMatchObject({
-      state: weekend ? "READY" : "CAPTURED", claimGeneration: 1, reason: weekend ? "WEEKEND" : null,
+      state: "CAPTURED", claimGeneration: 1, reason: null,
     });
-    expect(committed.captures).toHaveLength(weekend ? 0 : 1);
-    expect(committed.invitations).toHaveLength(weekend ? 0 : 1);
+    expect(committed.captures).toHaveLength(1);
+    expect(committed.invitations).toHaveLength(1);
     const attempts = committed.attempts.filter((row) => row.outboxId === claimed[0]!.outboxId);
     expect(attempts.map((row) => row.event).sort())
-      .toEqual(["CLAIMED", "ENQUEUED", weekend ? "RELEASED" : "CAPTURED"].sort());
+      .toEqual(["CAPTURED", "CLAIMED", "ENQUEUED"]);
     const dispatchAudit = await db.auditEvent.findMany({ where: {
       id: { in: attempts.filter((row) => row.event !== "ENQUEUED").map((row) => row.auditEventId) },
     }, select: { correlationId: true, detail: true } });
@@ -1591,12 +1598,13 @@ it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagemen
       { correlationId: String(dispatched.requestId).toUpperCase() });
     const auditedAttempts = workflow.entries.filter((entry) => entry.event.startsWith("project_update.stage."));
     expect(auditedAttempts.map((entry) => entry.event).sort()).toEqual([
-      "project_update.stage.claimed", weekend ? "project_update.stage.deferred" : "project_update.stage.captured",
+      "project_update.stage.claimed", "project_update.stage.captured",
     ].sort());
     expect(auditedAttempts.map((entry) => entry.correlationId)).toEqual([dispatched.requestId, dispatched.requestId]);
     expect(auditedAttempts.map((entry) => entry.workerJobId)).toEqual([dispatchJob!.id, dispatchJob!.id]);
     const orphaned = await queued();
     expect(orphaned).toEqual(["before-dispatch", "before-ack"].map((phase) => ({
+      id: expect.stringMatching(/^[1-9][0-9]*$/u),
       key: `${keyId}:${phase}`, lockedBy: expect.any(String),
     })));
 
@@ -1609,8 +1617,27 @@ it("FAIL-012 / AC-WFL-001: replacement Graphile workers resume durable engagemen
     expect(await nonces()).toBe(2);
     expect(await state()).toEqual(committed);
     expect(await queued()).toEqual(orphaned);
+
+    // Both owning processes have exited. Recover just their queue claims and
+    // run the existing tasks on the original job IDs without adding a wake job.
+    const abandonedWorkers = orphaned.map(({ lockedBy }) => lockedBy!);
+    await db.$executeRaw`SELECT graphile_worker.force_unlock_workers(${abandonedWorkers}::text[])`;
+    expect(await queued()).toEqual(orphaned.map((job) => ({ ...job, lockedBy: null })));
+    await f.retryEligible();
+    dispatch.mockClear();
+    current = await worker("replacement", false);
+    expect(await current.boundary).toMatchObject({ status: 200, processed: 0 });
+    expect(await Promise.race([current.exited, once(AbortSignal.timeout(5_000), "abort")])).toEqual([0, null]);
+    expect(dispatch.mock.calls.map(([, , jobId]) => jobId).sort()).toEqual(orphaned.map(({ id }) => id).sort());
+    expect(await nonces()).toBe(4);
+    expect(await state()).toEqual(committed);
+    expect(await queued()).toEqual([]);
   } finally {
-    try { await current?.end(); } finally { await Promise.all([app.close(), cleanup()]); }
+    try { await current?.end(); } finally {
+      calendar.mockRestore();
+      dispatch.mockRestore();
+      await Promise.all([app.close(), cleanup()]);
+    }
   }
 }, 55_000);
 
