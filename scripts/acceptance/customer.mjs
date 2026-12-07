@@ -666,7 +666,8 @@ try {
     const migrations = readMigrations(
       "/workspace/packages/data/prisma/migrations",
     );
-    assert.equal(migrations.length, 44);
+    assert.equal(migrations.length, 45);
+    assert.equal(migrations[44].name, "202612070001_scoped_health_retention");
     assert.equal(migrations[43].name, "202612020002_scheduled_ingestion_retention");
     assert.equal(migrations[39].name, "202611230001_delivery_concern");
     assert.equal(migrations[40].name, "202611280001_scrum_master_role");
@@ -950,7 +951,7 @@ try {
       csvComparisonPrivileges,
       xlsxReceiptCodec,
       engagementStorageTables,
-      migrationCount: 44,
+      migrationCount: 45,
       scalarReconciliationWorkerDenied:
         await verifyScalarReconciliationWorkerDenials(
           loadDatabaseConfig({

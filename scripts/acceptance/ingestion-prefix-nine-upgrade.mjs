@@ -115,7 +115,7 @@ export async function verifyIngestionPrefixNineUpgrade(sourceUrl) {
       ssl: false,
     };
     const migrations = readMigrations("packages/data/prisma/migrations");
-    assert.equal(migrations.length, 44);
+    assert.equal(migrations.length, 45);
     assert.equal(migrations[39].name, "202611230001_delivery_concern");
     assert.equal(migrations[40].name, "202611280001_scrum_master_role");
     assert.equal(migrations[41].name, "202611280002_canonical_work_item_capacity");
@@ -211,6 +211,8 @@ export async function verifyIngestionPrefixNineUpgrade(sourceUrl) {
 
     await migrateDatabase(databaseConfig, migrations);
     await assignSyntheticTableOwners(pool);
+    // Match the default function grant that a --no-acl restore must remove.
+    await pool.query("GRANT EXECUTE ON FUNCTION public.purge_expired_health_retention(uuid,text) TO PUBLIC");
     await applyBusinessTableGrants(pool);
     const after = createDatabase(databaseUrl.toString());
     try {
@@ -317,8 +319,9 @@ export async function verifyIngestionPrefixNineUpgrade(sourceUrl) {
         has_table_privilege('pdaa_worker','public."HealthAssessment"','UPDATE') AS worker_assessment_update,
         has_table_privilege('pdaa_worker','public."HealthAssessmentCommandReceipt"','DELETE') AS worker_receipt_delete,
         has_table_privilege('pdaa_worker','public."HealthAssessmentRetentionPolicy"','UPDATE') AS worker_policy_update,
-        has_function_privilege('pdaa_worker','public.purge_expired_health_assessments()','EXECUTE') AS worker_purge_execute,
-        has_function_privilege('pdaa_api','public.purge_expired_health_assessments()','EXECUTE') AS api_purge_execute`);
+        has_function_privilege('pdaa_worker','public.purge_expired_health_retention(uuid,text)','EXECUTE') AS worker_purge_execute,
+        has_function_privilege('pdaa_api','public.purge_expired_health_retention(uuid,text)','EXECUTE') AS api_purge_execute,
+        has_function_privilege('pdaa_backup','public.purge_expired_health_retention(uuid,text)','EXECUTE') AS backup_purge_execute`);
       assert.deepEqual(healthAcl.rows, [{
         api_assessment_read: true,
         api_assessment_insert: true,
@@ -333,6 +336,7 @@ export async function verifyIngestionPrefixNineUpgrade(sourceUrl) {
         worker_policy_update: false,
         worker_purge_execute: true,
         api_purge_execute: false,
+        backup_purge_execute: false,
       }]);
       // The pristine-upgrade assertions above precede this separate populated
       // health journey, which uses the already isolated, regranted database.

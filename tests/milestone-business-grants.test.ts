@@ -190,7 +190,12 @@ it("rebuilds finite released and ingestion function boundaries before granting o
     "public.require_canonical_state_binding_sealed()",
   ];
   const ingestionRetentionFunction = "public.purge_expired_ingestion_proposal_content(uuid,text)";
-  expect(revoked).toHaveLength(21);
+  const healthRetentionFunctions = [
+    "public.purge_expired_health_retention(uuid,text)",
+    "public.purge_expired_health_assessments()",
+    "public.purge_expired_blocker_age_threshold_audit_events()",
+  ];
+  expect(revoked).toHaveLength(24);
   expect(
     revoked
       .flatMap((match) => splitFunctionSignatures(match[1]!))
@@ -205,6 +210,7 @@ it("rebuilds finite released and ingestion function boundaries before granting o
       "public.guard_ingestion_reconfiguration_scope()",
       "public.guard_ingestion_retention()",
       ingestionRetentionFunction,
+      ...healthRetentionFunctions,
       ...updateValidators,
       ...updateGuards,
       ...captureGuards,
@@ -261,7 +267,12 @@ it("rebuilds finite released and ingestion function boundaries before granting o
       ...sourceObservationApi,
     ].sort(),
   );
-  for (const grant of granted)
+  const workerGrants = [...sql.matchAll(/GRANT EXECUTE ON FUNCTION ([^;]+) TO pdaa_worker;/g)];
+  expect(workerGrants.map((match) => match[1])).toEqual([
+    ingestionRetentionFunction,
+    ...healthRetentionFunctions,
+  ]);
+  for (const grant of [...granted, ...workerGrants])
     for (const signature of splitFunctionSignatures(grant[1]!)) {
       const revoke = revoked.find((match) =>
         splitFunctionSignatures(match[1]!).includes(signature),
@@ -271,9 +282,7 @@ it("rebuilds finite released and ingestion function boundaries before granting o
     }
   expect([
     ...sql.matchAll(/^\s*(?:GRANT|REVOKE) [^;]*ON FUNCTION [^;]+;/gm),
-  ]).toHaveLength(38);
-  expect(Array.from(sql.matchAll(/GRANT EXECUTE ON FUNCTION ([^;]+) TO pdaa_worker;/g), (match) => match[1]))
-    .toEqual([ingestionRetentionFunction]);
+  ]).toHaveLength(44);
   expect(sql).toContain(
     "REVOKE ALL ON FUNCTION public.admit_source_observation(uuid,uuid,uuid,uuid,integer,text,uuid) FROM pdaa_source_acceptance;",
   );
