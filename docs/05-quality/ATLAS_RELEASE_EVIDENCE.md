@@ -79,10 +79,19 @@ uses the decision service.
 
 ## Jira source projection
 
-The Jira adapter contract exercises an unsolicited synthetic comment in an issue
-response. The approved issue fields and cursor still normalize, and comment text
-stays outside the observations. This covers source admission for GOLDEN-007.
-Customer Jira comment ingestion remains gated by OD-014.
+The Jira adapter contract and the existing scheduled sync rehearsal exercise an
+unrequested synthetic comment in an issue response. The authorized status
+still reaches the proposal projection and the worker records the successful
+page with its job and request IDs. The comment is absent from the Jira field
+request, the stored proposal and the job audit. The rehearsal uses the local
+fixture for all Jira traffic. This covers the source-side behavior in
+GOLDEN-007 and FAIL-019. Customer Jira comment ingestion remains gated by OD-014.
+
+The shared completion adapter sends no tools and rejects tool or function calls
+even when the response contains valid output. The leadership route gives the
+model only claim slot names and checks the returned order against the authorized
+claims. It uses the deterministic order after rejected output and records the
+outcome. The PM approval case above covers the separate human decision path.
 
 ## Secure invitation and reply proposal acceptance
 
