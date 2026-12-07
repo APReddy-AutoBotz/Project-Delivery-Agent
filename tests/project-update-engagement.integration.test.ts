@@ -16,6 +16,7 @@ import {
 import type { DatabaseProjectUpdateRepository as ProjectUpdateRepositorySource } from "../packages/data/src/project-updates.js";
 import { CredentialKeyRingVault, loadConfig, loadReplyProviderCatalog } from "../packages/platform/dist/index.js";
 import { atlasApprovalProjectCode, atlasCommentAuditEvents, atlasCommentTemplate, type Actor, type CapturedReplyInterpreter } from "../packages/domain/src/index.js";
+import { replyInterpretationAuditEvents } from "../packages/domain/src/project-workflow-audit.js";
 import { createApp } from "../apps/api/dist/app.js";
 import { installConnectorRoutes } from "../apps/api/dist/connector-routes.js";
 import { canonicalFixture } from "../scripts/acceptance/canonical-projects.mjs";
@@ -372,6 +373,20 @@ it(
   await expect(reader.interpretCapturedReply(f.owner, projectId, command, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
   expect(interpret).not.toHaveBeenCalled();
   expect((await reader.captureHistory(f.admin, projectId)).entries[0]?.interpretationAvailable).toBe(true);
+  const expectStoppedRun = async (requestCorrelation: string,
+    event: typeof replyInterpretationAuditEvents.blocked | typeof replyInterpretationAuditEvents.withheld,
+    outcome: "ACCESS_CHANGED" | "REPLY_UNAVAILABLE") => {
+    const events = await db.auditEvent.findMany({ where: { customerId, correlationId: requestCorrelation } });
+    expect(events).toHaveLength(2);
+    const run = events.find((entry) => entry.event === replyInterpretationAuditEvents.started);
+    expect(run).toBeDefined();
+    expect(events.find((entry) => entry.event === event)).toMatchObject({
+      actor: f.admin.subject, detail: { projectId, requestId, responseId, runId: run!.id, outcome, proposedFactTypes: [],
+        actorKind: "human", actionKind: "ai_assisted" },
+    });
+    expect(JSON.stringify(events)).not.toContain(privateNote);
+    expect(JSON.stringify(events)).not.toContain(status.value);
+  };
   const [clock] = await db.$queryRaw<{ now: Date }[]>`SELECT date_trunc('milliseconds',clock_timestamp()) AS now`;
   const checkedAt = clock!.now, expiry = new Date(expiresAt);
   const auditClock = vi.spyOn(reader as unknown as { now(tx: unknown): Promise<Date> }, "now");
@@ -389,8 +404,7 @@ it(
     await expect(reader.interpretCapturedReply(f.admin, projectId, command, afterStart))
       .rejects.toMatchObject({ code: "CONFLICT" });
     expect(interpret).not.toHaveBeenCalled();
-    expect(await db.auditEvent.findMany({ where: { customerId, correlationId: afterStart }, select: { event: true } }))
-      .toEqual([{ event: "project_update.response.interpretation_started" }]);
+    await expectStoppedRun(afterStart, replyInterpretationAuditEvents.blocked, "REPLY_UNAVAILABLE");
 
     const beforeDisclosure = randomUUID();
     for (let i = 0; i < 6; i++) auditClock.mockResolvedValueOnce(checkedAt);
@@ -398,8 +412,7 @@ it(
     await expect(reader.interpretCapturedReply(f.admin, projectId, command, beforeDisclosure))
       .rejects.toMatchObject({ code: "CONFLICT" });
     expect(interpret).toHaveBeenCalledTimes(1);
-    expect(await db.auditEvent.findMany({ where: { customerId, correlationId: beforeDisclosure }, select: { event: true } }))
-      .toEqual([{ event: "project_update.response.interpretation_started" }]);
+    await expectStoppedRun(beforeDisclosure, replyInterpretationAuditEvents.withheld, "REPLY_UNAVAILABLE");
   } finally { auditClock.mockRestore(); }
   const correlationId = randomUUID();
   expect(await reader.interpretCapturedReply(f.admin, projectId, command, correlationId))
@@ -428,9 +441,11 @@ it(
     await db.accessGrant.delete({ where: { id: grant.id } });
     return { suggestions: proposed };
   });
+  const revokedResult = randomUUID();
   try {
-    await expect(reader.interpretCapturedReply(f.admin, projectId, command, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
+    await expect(reader.interpretCapturedReply(f.admin, projectId, command, revokedResult)).rejects.toMatchObject({ code: "DENIED" });
   } finally { await db.accessGrant.create({ data: grant }); }
+  await expectStoppedRun(revokedResult, replyInterpretationAuditEvents.withheld, "ACCESS_CHANGED");
   const content = () => db.projectUpdateResponseContent.findFirstOrThrow({ where: { ...scope, responseId } });
   const original = await content();
   expect(original.body).toBe(reply);
@@ -506,9 +521,12 @@ it(
     await expect(revokedReader.interpretCapturedReply(f.admin, projectId, command, revokedReview))
       .rejects.toMatchObject({ code: "DENIED" });
     expect(transport).toHaveBeenCalledTimes(4);
-    expect(await db.auditEvent.findMany({ where: { customerId, correlationId: revokedReview }, select: { event: true } }))
-      .toEqual([{ event: "project_update.response.interpretation_started" }]);
   } finally { await db.accessGrant.create({ data: grant }); }
+  await expectStoppedRun(revokedReview, replyInterpretationAuditEvents.blocked, "ACCESS_CHANGED");
+  const stoppedAudit = await reader.projectWorkflowAudit(f.admin, projectId, { correlationId: revokedReview });
+  expect(stoppedAudit.entries).toContainEqual(expect.objectContaining({
+    event: replyInterpretationAuditEvents.blocked, correlationId: revokedReview, actorKind: "human", aiAssisted: true,
+  }));
 
   const changingReader = interruptAfterStart(async () => {
     expect(await chooseProvider(null, revision)).toMatchObject({ state: "SELECTED" });

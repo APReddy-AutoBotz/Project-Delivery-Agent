@@ -43,6 +43,7 @@ import {
   projectReportVersionSchema, projectReportDeliverySchema, projectReportEvents,
   projectReportAuditSearchSchema, projectReportAuditPageSchema, projectReportAuditPageSize, type ProjectReportAuditSearch,
   connectorJobOutcomeAuditEvent, projectDispatchAuditEvents, projectWorkflowAuditEvents, projectWorkflowAuditPageSchema, projectWorkflowAuditSearchSchema,
+  replyInterpretationAuditEvents,
   scheduledReassessmentAuditEvents, scheduledReportAuditEvents, workflowJobIdSchema,
   type ProjectWorkflowAuditSearch,
   type ProjectManagementDraft, type ProjectManagementSnapshot, type ProjectReportApproval, type ProjectReportDecision, type ProjectReportVersion,
@@ -147,8 +148,7 @@ const humanWorkflowAuditEvents = new Set<string>([
   projectDelayCauseConfirmedEvent,
 ]);
 const aiAssistedWorkflowAuditEvents = new Set<string>([
-  "project_update.response.interpretation_started",
-  "project_update.response.interpreted",
+  ...Object.values(replyInterpretationAuditEvents),
   leadershipDraftStartedEvent,
   leadershipDraftFinishedEvent,
 ]);
@@ -2368,14 +2368,24 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const { requestId, responseId } = parsed.data;
     const readReply = (tx: Tx) => this.replyInterpretationInput(tx, current, projectId, requestId, responseId);
     const metadata = capturedReplyInterpreterMetadataSchema.parse(interpreter.metadata);
+    const auditDetail = { projectId, requestId, responseId, ...aiAssistedAudit, ...metadata, ...routingAudit };
     const previous = await this.transaction(async (tx) => {
       const input = await readReply(tx);
       const runId = await this.engagementAudit(tx, current, projectId, correlationId,
-        "project_update.response.interpretation_started", {
-          projectId, requestId, responseId, ...aiAssistedAudit, ...metadata, ...routingAudit, allowedFactTypes: input.allowed,
-        }, input.captureFence);
+        replyInterpretationAuditEvents.started, { ...auditDetail, allowedFactTypes: input.allowed }, input.captureFence);
       return { ...input, runId };
     }, "ReadCommitted");
+    const finishDetail = { ...auditDetail, runId: previous.runId };
+    const recordStop = async (tx: Tx, event: typeof replyInterpretationAuditEvents.blocked | typeof replyInterpretationAuditEvents.withheld,
+      error: unknown) => {
+      if (!(error instanceof ProjectUpdateError) || (error.code !== "DENIED" && error.code !== "CONFLICT")) throw error;
+      // A stop records the result of the authorization check even if the original reply expired.
+      await this.engagementAudit(tx, current, projectId, correlationId, event, {
+        ...finishDetail, outcome: error.code === "DENIED" ? "ACCESS_CHANGED" : "REPLY_UNAVAILABLE",
+        proposedFactTypes: [],
+      });
+      return { error };
+    };
     const routingChanged = { suggestions: [], outcome: "ROUTING_CHANGED" };
     const recheckReply = async (tx: Tx) => {
       const latest = await readReply(tx);
@@ -2393,25 +2403,35 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       }
     };
     const dispatch = await this.transaction(async (tx) => {
-      if (await this.now(tx) >= previous.captureFence.expiresAt) throw new ProjectUpdateError("CONFLICT");
-      const reply = await recheckReply(tx);
-      if (!await routingIsCurrent(tx)) return null;
-      if (await this.now(tx) >= reply.captureFence.expiresAt) throw new ProjectUpdateError("CONFLICT");
-      // Handoff happens while the project and any managed selection are locked.
-      // Return the promise without awaiting the provider response in this transaction.
-      return { completion: interpret(reply) };
+      try {
+        if (await this.now(tx) >= previous.captureFence.expiresAt) throw new ProjectUpdateError("CONFLICT");
+        const reply = await recheckReply(tx);
+        if (!await routingIsCurrent(tx)) return null;
+        if (await this.now(tx) >= reply.captureFence.expiresAt) throw new ProjectUpdateError("CONFLICT");
+        // Handoff happens while the project and any managed selection are locked.
+        // Return the promise without awaiting the provider response in this transaction.
+        return { completion: interpret(reply) };
+      } catch (error) {
+        return recordStop(tx, replyInterpretationAuditEvents.blocked, error);
+      }
     }, "ReadCommitted");
+    if (dispatch && "error" in dispatch) throw dispatch.error;
     const result = dispatch ? await dispatch.completion : routingChanged;
 
-    return this.transaction(async (tx) => {
-      const latest = await recheckReply(tx);
-      const { suggestions, outcome } = dispatch && !await routingIsCurrent(tx) ? routingChanged : result;
-      await this.engagementAudit(tx, current, projectId, correlationId, "project_update.response.interpreted", {
-        projectId, requestId, responseId, ...aiAssistedAudit, ...metadata, ...routingAudit, outcome, runId: previous.runId,
-        proposedFactTypes: suggestions.map(({ factType }) => factType),
-      }, latest.captureFence);
-      return capturedReplyInterpretationSchema.parse({ requestId, responseId, classification: "AGENT_INFERENCE", suggestions });
+    const reviewed = await this.transaction(async (tx) => {
+      try {
+        const latest = await recheckReply(tx);
+        const { suggestions, outcome } = dispatch && !await routingIsCurrent(tx) ? routingChanged : result;
+        await this.engagementAudit(tx, current, projectId, correlationId, replyInterpretationAuditEvents.finished, {
+          ...finishDetail, outcome, proposedFactTypes: suggestions.map(({ factType }) => factType),
+        }, latest.captureFence);
+        return capturedReplyInterpretationSchema.parse({ requestId, responseId, classification: "AGENT_INFERENCE", suggestions });
+      } catch (error) {
+        return recordStop(tx, dispatch ? replyInterpretationAuditEvents.withheld : replyInterpretationAuditEvents.blocked, error);
+      }
     }, "ReadCommitted");
+    if ("error" in reviewed) throw reviewed.error;
+    return reviewed;
   }
 
   async requestCapturedStatusClarification(actorValue: Actor, projectValue: string, value: unknown, correlationValue: string) {
