@@ -88,8 +88,12 @@ processes against isolated PostgreSQL and the signed loopback API route. The fir
 dies before the API dispatches the pending request. The second processes that request and
 dies before it receives the API acknowledgement. The next wake job runs while both abandoned
 queue jobs are still locked. It leaves the obligation, outbox, attempt history and captured
-request or weekend deferral intact. The fixture advances only the per-project wake throttle
-before that last tick. Existing transaction fault cases cover the stage/outbox and claim
+request intact. A final worker then drains both original job IDs after the test releases
+the locks held by the two confirmed-dead workers. It leaves one capture and invitation,
+preserves the attempt history, and exits with the obligation open for the owner. The
+fixture fixes the notification calendar to a business day and resets the per-project
+wake throttle. Claims and audit records still use the database clock. Existing
+transaction fault cases cover the stage/outbox and claim
 rollback boundaries. The `FAIL-013` Atlas case kills the API process after it commits the
 PM's decision and before the client receives its response. A separately started API process
 recovers that exact approval. Two execution requests return the same simulated receipt,
