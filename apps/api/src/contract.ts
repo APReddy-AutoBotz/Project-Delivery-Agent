@@ -12,6 +12,7 @@ import {
   replyProviderSelectionViewSchema,
   outboundShadowCommandSchema,
   outboundShadowViewSchema,
+  scheduledRetentionRunsSchema,
   roleSchema,
   canonicalSetupSchema,
   canonicalProgrammeSchema,
@@ -968,6 +969,11 @@ export const contracts: Record<string, RouteContract> = {
     status: 200,
     errors: [400, 503],
     response: accessOperationWireSchema,
+  },
+  "get /api/platform/retention-runs": {
+    status: 200,
+    errors: [400, 503],
+    response: scheduledRetentionRunsSchema,
   },
   "post /api/access-grants": {
     status: 204,

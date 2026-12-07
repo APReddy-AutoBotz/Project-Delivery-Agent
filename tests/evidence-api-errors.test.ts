@@ -38,6 +38,7 @@ const foundation: ProjectRepository = {
   revokeGrant: async () => {},
   listAudit: async () => [],
   listAccessOperations: async () => [],
+  listScheduledRetentionRuns: async () => [],
   ready: async () => true,
   heartbeat: async () => null,
 };
