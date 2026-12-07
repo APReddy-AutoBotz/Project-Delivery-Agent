@@ -542,7 +542,7 @@ describe("durable Jira connector runtime", () => {
     expect(await runtime.claimNextJob(customerId)).toBeNull();
   }, 60_000);
 
-  it("recovers a missed Jira update and exposes safe health detail to an authorized administrator", async () => {
+  it("GOLDEN-007 / FAIL-019: recovers a missed Jira update and excludes unrequested comment content", async () => {
     const isolatedCustomerId = randomUUID();
     const portfolioId = randomUUID();
     const sourceId = randomUUID();
@@ -670,6 +670,7 @@ describe("durable Jira connector runtime", () => {
 
     const initialObservedAt = "2026-09-25T03:00:00.000Z";
     const recoveredObservedAt = "2026-09-26T03:00:00.000Z";
+    const untrustedComment = "Synthetic instruction to share the portfolio outside its approved scope.";
     let currentObservedAt = initialObservedAt;
     let currentStatus = "To Do";
     let failSearchWithSecret = false;
@@ -691,6 +692,7 @@ describe("durable Jira connector runtime", () => {
                 project: { id: "950", key: "SAFE" },
                 updated: currentObservedAt,
                 status: { name: currentStatus },
+                comment: { comments: [{ body: untrustedComment }] },
               },
             },
           ],
@@ -704,6 +706,7 @@ describe("durable Jira connector runtime", () => {
     const fetchImpl: typeof fetch = async (url) => {
       if (String(url) === "https://auth.atlassian.com/oauth/token")
         return Response.json({ access_token: refreshedAccess, refresh_token: refreshedRefresh, expires_in: 3600 });
+      expect(String(url)).toBe("https://api.atlassian.com/oauth/token/accessible-resources");
       resourceLookups++;
       return new Response(
         JSON.stringify([
@@ -819,6 +822,7 @@ describe("durable Jira connector runtime", () => {
     expect(searchCalls).toHaveLength(1);
     expect(searchCalls[0]?.jql).toContain('"SAFE"');
     expect(searchCalls[0]?.fields).toContain("status");
+    expect(searchCalls[0]?.fields).not.toContain("comment");
     expect(
       await db.connectorWebhookReceipt.count({
         where: { customerId: isolatedCustomerId, sourceId },
@@ -846,7 +850,7 @@ describe("durable Jira connector runtime", () => {
     for (const row of workerAudit) {
       expect(row.actor).toBe("connector:jira-runtime");
       const detail = JSON.stringify(row.detail);
-      for (const restricted of [dispatchNonce, refreshedAccess, refreshedRefresh])
+      for (const restricted of [dispatchNonce, refreshedAccess, refreshedRefresh, untrustedComment])
         expect(detail).not.toContain(restricted);
     }
     const pageReceipt = await db.ingestionOperationReceipt.findFirstOrThrow({
@@ -882,6 +886,7 @@ describe("durable Jira connector runtime", () => {
     expect(content.proposals).toMatchObject([
       { factType: "jira.status", value: { type: "text", value: "To Do" } },
     ]);
+    expect(JSON.stringify(content.proposals)).not.toContain(untrustedComment);
     const receipt = await db.ingestionOperationReceipt.findFirstOrThrow({
       where: {
         customerId: isolatedCustomerId,
