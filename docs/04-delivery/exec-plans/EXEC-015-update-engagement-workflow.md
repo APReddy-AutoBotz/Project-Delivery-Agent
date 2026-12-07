@@ -282,6 +282,15 @@ apply. The owner invitation and generic response review still require an
 active engagement. Reverting the authorization change restores the earlier
 Atlas review gate. The change uses the existing audit records and schema.
 
+Exercise the dispatch race with a native fixture that has a captured owner
+request and due reminders. Commit the reviewer’s confirmation after the
+worker's project-selection transaction, before its dispatch transaction.
+Verify that the already-selected worker rechecks the closed engagement,
+claims no suppressed intent and creates no second capture. The existing
+partial-response and failed-comment cases cover clarification and confirmation
+without optional write-back. This evidence uses capture mode and needs no
+mail delivery, schema change or change to the dispatch policy.
+
 ## Completion summary
 
 Pending staged implementation and criterion-specific evidence. Issue #9 remains open; accepted-story totals remain R0 3/5 and R1 2/33.

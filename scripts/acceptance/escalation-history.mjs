@@ -12,7 +12,7 @@ import { atlasSpreadsheetDates, reviewAtlasSpreadsheet } from "./atlas-spreadshe
 const { Pool } = createRequire(new URL("../../packages/data/package.json", import.meta.url))("pg");
 
 export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = false, customerId: selectedCustomerId,
-  includeOlderCycle = false, atlasApproval = false, atlasIntake = true } = {}) {
+  includeOlderCycle = false, atlasApproval = false, atlasIntake = true, captureLaterStages = true } = {}) {
   const target = new URL(databaseUrl);
   assert(process.env.NODE_ENV !== "production" && process.env.DATA_MODE === "synthetic");
   assert(["localhost", "127.0.0.1"].includes(target.hostname));
@@ -209,7 +209,10 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
         }, { correlationId: randomUUID() });
       }
     }
-    const sourceA = await append(atlasApproval ? pm : admin, "project.status", { type: "text", value: sourceMarkerA }, sourceMarkerA, lastPmUpdateAt);
+    // The request-only case leaves due stages for the real worker. Its reviewer
+    // can confirm new versions of the already-authorized stale fact streams.
+    const updateAuthor = atlasApproval && captureLaterStages ? pm : admin;
+    const sourceA = await append(updateAuthor, "project.status", { type: "text", value: sourceMarkerA }, sourceMarkerA, lastPmUpdateAt);
     await authority.appendPolicy(admin, { projectId, factType: "project.status", expectedRevision: 0,
       idempotencyKey: randomUUID(), effectiveAt: "2026-01-01T00:00:00.000Z",
       definition: { tiers: [{ selectors: [selector(sourceA)] }], conflictBehavior: "REQUEST_RECONCILIATION" } },
@@ -307,15 +310,19 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
       assert(pmStage && ownerStages.length === 4);
     }
     const request = await capture(ownerStages[0], initial, ownerStages[0].assessmentId, sameClockIds[1]);
-    const reminder = await capture(ownerStages[1], initial, ownerStages[1].assessmentId,
-      sameClockIds[0], new Date(request.capturedAt));
-    assert(reminder.requestId < request.requestId && reminder.capturedAt === request.capturedAt);
-    const secondReminder = await capture(ownerStages[2], initial, ownerStages[2].assessmentId);
-    const sourceB = await append(writer, "project.status", { type: "text", value: sourceMarkerB }, sourceMarkerB, lastPmUpdateAt);
-    await authority.appendPolicy(admin, { projectId, factType: "project.status", expectedRevision: 1,
-      idempotencyKey: randomUUID(), effectiveAt: "2026-01-02T00:00:00.000Z",
-      definition: { tiers: [{ selectors: [selector(sourceB)] }, { selectors: [selector(sourceA)] }],
-        conflictBehavior: "REQUEST_RECONCILIATION" } }, { correlationId: randomUUID() });
+    const reminder = captureLaterStages ? await capture(ownerStages[1], initial, ownerStages[1].assessmentId,
+      sameClockIds[0], new Date(request.capturedAt)) : undefined;
+    if (reminder) assert(reminder.requestId < request.requestId && reminder.capturedAt === request.capturedAt);
+    const secondReminder = captureLaterStages ? await capture(ownerStages[2], initial, ownerStages[2].assessmentId) : undefined;
+    const sourceB = captureLaterStages
+      ? await append(writer, "project.status", { type: "text", value: sourceMarkerB }, sourceMarkerB, lastPmUpdateAt)
+      : sourceA;
+    if (captureLaterStages) {
+      await authority.appendPolicy(admin, { projectId, factType: "project.status", expectedRevision: 1,
+        idempotencyKey: randomUUID(), effectiveAt: "2026-01-02T00:00:00.000Z",
+        definition: { tiers: [{ selectors: [selector(sourceB)] }, { selectors: [selector(sourceA)] }],
+          conflictBehavior: "REQUEST_RECONCILIATION" } }, { correlationId: randomUUID() });
+    }
     const correlationId = randomUUID();
     const current = await updates.assess(admin, projectId, correlationId);
     assert.deepEqual(current.knownPosition.map((entry) => entry.sourceId), [sourceB.sourceId]);
@@ -327,17 +334,17 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
     configuration.contentRetentionSeconds = 172800;
     // A same-cycle capture can complete after the PM's own capture. It belongs
     // in the current history at read-as-of, with its actual later timestamp.
-    const earlyPm = includeOlderCycle ? await capture(pmStage, current, assessments[0].id) : null;
-    const ownerEscalation = await capture(ownerStages[3], current, assessments[0].id);
-    const escalation = earlyPm ?? await capture(pmStage, current, assessments[0].id);
-    if (earlyPm) assert(Date.parse(ownerEscalation.capturedAt) > Date.parse(escalation.capturedAt));
+    const earlyPm = includeOlderCycle && captureLaterStages ? await capture(pmStage, current, assessments[0].id) : null;
+    const ownerEscalation = captureLaterStages ? await capture(ownerStages[3], current, assessments[0].id) : undefined;
+    const escalation = earlyPm ?? (captureLaterStages ? await capture(pmStage, current, assessments[0].id) : undefined);
+    if (earlyPm) assert(Date.parse(ownerEscalation.capturedAt) > Date.parse(earlyPm.capturedAt));
     let lastForecast;
     if (lastPmUpdateAt) {
       // The original incomplete cycle uses project creation time, so all its
       // captured stages are already due. Recovering the older forecast supplies
       // complete stale evidence without rescheduling the existing request.
       const { forecastEnd } = atlasSpreadsheetDates();
-      lastForecast = await append(pm, "project.forecast", { type: "date", value: forecastEnd },
+      lastForecast = await append(updateAuthor, "project.forecast", { type: "date", value: forecastEnd },
         `The PM last reported a forecast finish of ${forecastEnd}.`, lastPmUpdateAt);
       await authority.appendPolicy(admin, { projectId, factType: "project.forecast", expectedRevision: 0,
         idempotencyKey: randomUUID(), effectiveAt: lastPmUpdateAt.toISOString(),
@@ -352,7 +359,7 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
     const privateResponse = "PRIVATE_OWNER_RESPONSE_" + randomUUID();
     await updates.submitResponse(owner, request.locator,
       { text: privateResponse, idempotencyKey: randomUUID(), correctsResponseId: null }, randomUUID());
-    await updates.submitResponse(pm, escalation.locator,
+    if (escalation) await updates.submitResponse(pm, escalation.locator,
       { text: "PM own unconfirmed reply", idempotencyKey: randomUUID(), correctsResponseId: null }, randomUUID());
     return { customerId, projectId, admin, writer, owner, pm, service, zones, configuration, readers,
       sourceA, sourceB, sourceMarkerA, sourceMarkerB, privateResponse,
