@@ -600,24 +600,28 @@ tests:
   evidence: []
 - id: FAIL-012
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-WFL-001
   specification: docs/05-quality/FAILURE_AND_RECOVERY_TESTS.md
   behavior: Crash before/after domain-plus-outbox commit and dispatch, then restart Graphile Worker. Obligation,
     approval and attempt history recover consistently, with atomic claims and no duplicate material action; waiting
     for humans holds no process.
-  evidence: []
+  evidence:
+  - tests/project-update-engagement.integration.test.ts
+  - docs/05-quality/ATLAS_RELEASE_EVIDENCE.md
 - id: FAIL-013
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-WFL-001
   specification: docs/05-quality/FAILURE_AND_RECOVERY_TESTS.md
   behavior: Crash before/after domain-plus-outbox commit and dispatch, then restart Graphile Worker. Obligation,
     approval and attempt history recover consistently, with atomic claims and no duplicate material action; waiting
     for humans holds no process.
-  evidence: []
+  evidence:
+  - tests/update-invitation-http.integration.test.ts
+  - docs/05-quality/ATLAS_RELEASE_EVIDENCE.md
 - id: FAIL-014
   release: R1
   status: planned
@@ -1316,14 +1320,17 @@ tests:
   - tests/project-update-engagement.integration.test.ts
 - id: INT-WFL-001
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-WFL-001
   specification: docs/04-delivery/ACCEPTANCE_CRITERIA.md
   behavior: Crash before/after domain-plus-outbox commit and dispatch, then restart Graphile Worker. Obligation,
     approval and attempt history recover consistently, with atomic claims and no duplicate material action; waiting
     for humans holds no process.
-  evidence: []
+  evidence:
+  - tests/project-update-engagement.integration.test.ts
+  - tests/update-invitation-http.integration.test.ts
+  - docs/05-quality/ATLAS_RELEASE_EVIDENCE.md
 - id: INT-WRB-002
   release: R1
   status: planned
