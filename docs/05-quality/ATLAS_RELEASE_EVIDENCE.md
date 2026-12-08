@@ -296,6 +296,20 @@ Customer email delivery and configurable channels retain their own criteria.
 [Main native checks](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/46079535098/job/140775052476) ·
 [Packaged evidence](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/46079535098/artifacts/15236598510).
 
+## Confirmation and engagement recovery
+
+Issue [#9](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/9)
+software evidence for the synthetic Atlas workflow.
+
+| Criterion | Verified behavior | Hosted evidence |
+| --- | --- | --- |
+| AC-UPD-006, INT-UPD-006, FAIL-027 | An injected suppression failure leaves fact versions, audit and outbox rows intact. Successful confirmation still closes the cycle after an optional simulated Jira comment fails, and the PM can reconcile the existing attempt. A worker that already selected the project rechecks the closed cycle, makes no claim on the suppressed reminders and creates no further capture. When only the forecast is confirmed, the owner still has a focused status clarification. | [Atomic rollback](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/46677867209/job/142750746346) · [Failed comment, worker recheck and partial confirmation](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47725120750/job/146321504518) |
+| AC-WFL-001, INT-WFL-001, FAIL-012, FAIL-013 | Faults before stage and outbox commit and after a claim roll back without leaving duplicate stages or a dispatch attempt. Separate Graphile Worker processes stop before dispatch and after capture commits but before acknowledgement. The replacement keeps the original obligation, invitation and attempts, then drains the original jobs after the test releases the confirmed-dead workers' locks. The worker exits while the obligation awaits its owner. A separately restarted API recovers the persisted PM approval and returns the same receipt twice, with one recorded attempt and simulated Jira effect. | [Outbox, original-job recovery and API restart](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/48145277249/job/147757531036) |
+
+The evidence covers the existing CAPTURE and SHADOW paths and simulated Jira
+execution. Customer message delivery and permitted live Jira execution still
+require their deployment checks. STORY-016 through STORY-019 remain open.
+
 ## Packaged monitoring and reporting with AI disabled
 
 AC-DEP-004 uses the packaged customer deployment with its configured
