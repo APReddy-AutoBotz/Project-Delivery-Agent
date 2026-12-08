@@ -5,6 +5,8 @@ const events = new Set([
   "api.fatal",
   "auth.oidc.rejected",
   "auth.application.sign_out_audit_unavailable",
+  "audit.access_search.cursor_issued",
+  "audit.access_search.unavailable",
   "ai.reply_provider_check.available",
   "ai.reply_provider_check.unavailable",
   "worker.started",

@@ -1,6 +1,7 @@
 import {
   createDatabase,
   DatabaseProjectRepository,
+  DatabaseAccessOperationSearchRepository,
   DatabaseCanonicalProjectRepository,
   DatabaseProjectFactRepository,
   DatabaseAuthorityRepository,
@@ -30,6 +31,7 @@ import {
   outboundShadowed,
 } from "@pdaa/platform";
 import { createApp } from "./app.js";
+import { AccessOperationSearch } from "./access-operation-search.js";
 import { JiraRuntimeService } from "./jira-runtime.js";
 import { installConnectorRoutes } from "./connector-routes.js";
 import { installScheduledReportRoutes } from "./scheduled-report-routes.js";
@@ -105,6 +107,7 @@ try {
     replyInterpreter ?? null,
     providerSelection,
     outboundShadow,
+    new AccessOperationSearch(new DatabaseAccessOperationSearchRepository(db), config.ENCRYPTION_KEY),
   );
   app.enableShutdownHooks();
   await app.listen(config.API_PORT, config.API_HOST);

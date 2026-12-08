@@ -1,12 +1,9 @@
 import { z } from "zod";
-import { accessOperationPositionSchema, accessOperationSearchFiltersSchema, recordedWallTimeSchema,
+import { accessOperationPositionSchema, accessOperationSearchFiltersSchema, readAccessOperationSearchRows,
   type AccessOperationSearchRepository, type AccessOperationSearchFilters, type AccessOperationPosition,
   type AccessOperation, type Actor } from "@pdaa/domain";
 import type { PrismaClient as Database } from "./generated/prisma/client.js";
 import { sharedAccessOperationAdmission, type AccessOperationAdmission } from "./access-operation-admission.js";
-
-const rowSchema = z.strictObject({ id: z.uuid(), actor: z.string().min(1).max(512),
-  event: z.enum(["access.granted", "access.revoked"]), occurredAt: recordedWallTimeSchema });
 
 function isConfirmedPostgresCancellation(error: unknown): boolean {
   const value = error as { code?: unknown; meta?: {
@@ -91,18 +88,7 @@ export class DatabaseAccessOperationSearchRepository implements AccessOperationS
         else lease.poison();
       }
       if (result === null) throw new Error();
-      const rows = z.array(rowSchema).max(31).parse(result);
-      const seen = new Set<string>();
-      let previous = position;
-      for (const row of rows) {
-        const id = row.id.toLowerCase();
-        if ((filters.actor !== undefined && row.actor !== filters.actor) ||
-          (filters.action !== undefined && row.event !== filters.action) ||
-          row.occurredAt < filters.from || row.occurredAt >= filters.until || seen.has(id) ||
-          (previous && (row.occurredAt > previous.occurredAt ||
-            (row.occurredAt === previous.occurredAt && id >= previous.id.toLowerCase())))) throw new Error();
-        seen.add(id); previous = { occurredAt: row.occurredAt, id };
-      }
+      const rows = readAccessOperationSearchRows(result, filters, position);
       return rows.map((row) => ({ ...row, occurredAt: new Date(row.occurredAt) }));
     } catch { throw new Error("Access operation search unavailable"); }
   }

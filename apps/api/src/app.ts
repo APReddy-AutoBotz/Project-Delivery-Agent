@@ -58,6 +58,7 @@ import {
   accessOperationWireSchema,
 } from "./contract.js";
 import { ResponseContractInterceptor } from "./response-contract.js";
+import { AccessOperationSearch } from "./access-operation-search.js";
 import { installXlsxIngestionBoundary } from "./xlsx-ingestion-boundary.js";
 import {
   XLSX_APPLICATION_REPOSITORY, XlsxIngestionController, type XlsxApplicationRepository,
@@ -199,6 +200,7 @@ class FoundationController {
     @Inject(REPLY_INTERPRETER) private readonly replyInterpreter: CapturedReplyInterpreter | null,
     @Inject(REPLY_PROVIDER_SELECTION) private readonly replyProviderSelection: ReplyProviderSelection | null,
     @Inject(OUTBOUND_SHADOW) private readonly outboundShadow: OutboundShadow | null,
+    @Inject(AccessOperationSearch) private readonly operationSearch: AccessOperationSearch | null,
   ) {}
   private async actor(request: Request): Promise<Actor> {
     const header = request.headers.authorization;
@@ -459,6 +461,16 @@ class FoundationController {
       throw new HttpException("Access operation history unavailable", 503);
     }
   }
+  @ApiOperation({ description: "Search recorded grant and revoke operations by actor, action and recorded wall time." })
+  @Post("access-operations/search")
+  @HttpCode(200)
+  async searchAccessOperations(@Req() req: Request, @Query() query: unknown, @Body() body: unknown) {
+    const actor = await this.actor(req);
+    if (!actor.roles.includes("system_admin")) throw new ForbiddenException("Administrator access required");
+    if (!z.strictObject({}).safeParse(query).success) throw new BadRequestException("Invalid request");
+    if (!this.operationSearch) throw new ServiceUnavailableException("Access operation search unavailable");
+    return this.operationSearch.page(actor, body, req.correlationId);
+  }
   @Get("platform/retention-runs")
   async scheduledRetentionRuns(@Req() req: Request, @Query() query: unknown) {
     const actor = await this.actor(req);
@@ -528,6 +540,7 @@ export async function createApp(
   replyInterpreter: CapturedReplyInterpreter | null = null,
   replyProviderSelection: ReplyProviderSelection | null = null,
   outboundShadow: OutboundShadow | null = null,
+  accessOperationSearch: AccessOperationSearch | null = null,
 ) {
   @Module({
     controllers: [
@@ -569,6 +582,7 @@ export async function createApp(
       { provide: REPLY_INTERPRETER, useValue: replyInterpreter },
       { provide: REPLY_PROVIDER_SELECTION, useValue: replyProviderSelection },
       { provide: OUTBOUND_SHADOW, useValue: outboundShadow },
+      { provide: AccessOperationSearch, useValue: accessOperationSearch },
       { provide: PM_ACTION_QUEUE_REPOSITORY, useValue: pmActionQueue },
       { provide: BLOCKER_AGE_ADVICE_REPOSITORY, useValue: blockerAgeAdvice },
       { provide: MILESTONE_CONFLICT_OBSERVATION_REPOSITORY, useValue: milestoneConflictObservation },

@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { accessOperationPositionSchema, accessOperationSearchFiltersSchema,
-  type AccessOperationPosition, type AccessOperationSearchFilters } from "./access-operation-search.js";
+  type AccessOperationPosition, type AccessOperationSearchFilters } from "@pdaa/domain";
 
 const maxAgeMs = 15 * 60 * 1000;
 const clockSkewMs = 60 * 1000;

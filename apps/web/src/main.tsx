@@ -35,6 +35,7 @@ import { PortfolioUpdateFreshness } from "./portfolio-update-freshness.js";
 import { ProjectUpdateResponse } from "./project-update-response.js";
 import { AtlasPmApproval, atlasReviewProjectCode } from "./atlas-update-approval.js";
 import { ProjectAudit } from "./project-audit.js";
+import { AccessOperationRows, AccessOperationSearchPanel } from "./access-operation-search.js";
 import { AtlasLeadershipAnswer } from "./atlas-leadership-answer.js";
 import { ProjectLeadershipAnswer } from "./project-leadership-answer.js";
 import { ProjectDelayClarificationReview } from "./project-delay-clarification.js";
@@ -1445,6 +1446,7 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
   const active = React.useRef(true), lifecycle = React.useRef(0), statusIssuance = React.useRef(0), auditIssuance = React.useRef(0);
   const statusDeniedRef = React.useRef(false), auditDeniedRef = React.useRef(false);
   const [statusDenied, setStatusDenied] = useState(false), [auditDenied, setAuditDenied] = useState(false);
+  const [showAccessSearch, setShowAccessSearch] = useState(false);
   const [statusAttempt, setStatusAttempt] = useState(0), [auditAttempt, setAuditAttempt] = useState(0);
   const statusAttemptRef = React.useRef(0), auditAttemptRef = React.useRef(0);
   const statusKey = ["platform-owned", ownerScope, admissionScope, statusAttempt] as const;
@@ -1521,7 +1523,7 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
         }, { current: live, completion }, live, 200));
       return { value: decodeAccessOperations(value), issuance: read, lifecycle: owner };
     },
-    enabled: isCurrentScope() && !auditDenied && actor.roles.includes("system_admin"),
+    enabled: isCurrentScope() && !showAccessSearch && !auditDenied && actor.roles.includes("system_admin"),
     staleTime: 0,
     refetchOnMount: "always",
   });
@@ -1761,26 +1763,20 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
             Up to 30 recorded grant and revoke operations. These records do not
             establish current access. Historical database timestamps may not have a verified time zone.
           </p>
+          {actor.roles.includes("system_admin") && <Button className="secondary" type="button"
+            aria-expanded={showAccessSearch} onClick={() => setShowAccessSearch((visible) => !visible)}>
+            {showAccessSearch ? "Show recent operations" : "Search operation history"}
+          </Button>}
           {!actor.roles.includes("system_admin") ? (
             <p className="muted">Operation history is unavailable for this role.</p>
+          ) : showAccessSearch ? (
+            <AccessOperationSearchPanel key={admissionScope} request={request} isCurrent={isCurrentScope} />
           ) : auditDenied || audit.error ? (
             <p role="alert" className="error">Access operation history is unavailable. <Button className="secondary" onClick={retryAudit}>Retry operation history</Button></p>
           ) : audit.isFetching ? (
             <p className="muted">Loading operation history…</p>
           ) : currentAudit?.length ? (
-            <ul className="audit-list">
-              {currentAudit.map((a) => (
-                <li key={a.id}>
-                  <strong>
-                    {a.event === "access.granted"
-                      ? "Grant operation recorded"
-                      : "Revoke operation recorded"}
-                  </strong>
-                  <span>{a.actor}</span>
-                  <small>Recorded time: {a.occurredAt.replace("T", " ").replace(/Z$/, "")}</small>
-                </li>
-              ))}
-            </ul>
+            <AccessOperationRows entries={currentAudit} />
           ) : currentAudit ? (
             <p className="muted">No recorded access operations found.</p>
           ) : (

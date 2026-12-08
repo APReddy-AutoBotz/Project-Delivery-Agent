@@ -39,6 +39,43 @@ export const accessOperationPositionSchema = z.strictObject({
 });
 export type AccessOperationPosition = z.infer<typeof accessOperationPositionSchema>;
 
+const accessOperationCursorSchema = z.string().min(4).max(8192).regex(/^v2\.[A-Za-z0-9_-]+$/);
+export const accessOperationSearchRequestSchema = z.strictObject({
+  filters: accessOperationSearchFiltersSchema,
+  cursor: accessOperationCursorSchema.optional(),
+});
+const accessOperationSearchRecordSchema = z.strictObject({
+  id: z.uuid(),
+  actor: z.string().min(1).max(512),
+  event: z.enum(["access.granted", "access.revoked"]),
+  occurredAt: recordedWallTimeSchema,
+});
+export const accessOperationSearchPageSchema = z.strictObject({
+  entries: z.array(accessOperationSearchRecordSchema).max(30),
+  nextCursor: accessOperationCursorSchema.nullable(),
+}).refine(({ entries, nextCursor }) => nextCursor === null || entries.length === 30);
+export type AccessOperationSearchPage = z.infer<typeof accessOperationSearchPageSchema>;
+
+export function readAccessOperationSearchRows(
+  value: unknown, filters: AccessOperationSearchFilters, after: AccessOperationPosition | null,
+) {
+  const rows = z.array(accessOperationSearchRecordSchema).max(31).parse(value);
+  let previous = after;
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const id = row.id.toLowerCase();
+    if ((filters.actor !== undefined && row.actor !== filters.actor) ||
+        (filters.action !== undefined && row.event !== filters.action) ||
+        row.occurredAt < filters.from || row.occurredAt >= filters.until || seen.has(id) ||
+        (previous && (row.occurredAt > previous.occurredAt ||
+          (row.occurredAt === previous.occurredAt && id >= previous.id.toLowerCase()))))
+      throw new Error("Invalid access operation search page");
+    seen.add(id);
+    previous = { occurredAt: row.occurredAt, id };
+  }
+  return rows;
+}
+
 export interface AccessOperationSearchRepository {
   search(actor: Actor, filters: AccessOperationSearchFilters, after: AccessOperationPosition | null): Promise<AccessOperation[]>;
 }
