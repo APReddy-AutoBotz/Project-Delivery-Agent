@@ -1309,6 +1309,29 @@ it("FR-ESC-007: an authorized PMO pauses, resumes and closes the current update 
   expect((await updates.projectWorkflowAudit(admin, projectId, { correlationId: pauseRequest })).entries).toMatchObject([
     { id: expect.any(String), actorKind: "human", engagementChange: { action: "PAUSE", reason: pause.reason } },
   ]);
+
+  const oldCycle = await db.projectUpdateEngagement.findUniqueOrThrow({ where: { id: engagementId } });
+  const refreshedAt = new Date(oldCycle.changedAt.getTime() + 1000);
+  const facts = new DatabaseProjectFactRepository(birthDatabase(undefined, refreshedAt) as never);
+  for (const [factType, value] of [
+    ["project.status", { type: "text", value: "Access review completed." }],
+    ["project.forecast", { type: "date", value: "2026-12-15" }],
+  ] as const) {
+    const fact = await db.projectFact.findFirstOrThrow({ where: { ...scope, factType } });
+    await facts.appendHumanStatement(admin, { projectId, factType, value, expectedRevision: fact.revision,
+      idempotencyKey: randomUUID(), effectiveAt: refreshedAt.toISOString(), originalStatement: "Authorized follow-up update." },
+    { correlationId: randomUUID() });
+  }
+  // The scheduler missed the entire fresh period after the new update.
+  const clock = vi.spyOn(updates as unknown as { now(tx: unknown): Promise<Date> }, "now")
+    .mockResolvedValue(new Date(refreshedAt.getTime() + 8 * 86400000));
+  try {
+    const later = await updates.assess(admin, projectId, randomUUID());
+    expect(later.freshness).toMatchObject({ state: "STALE", sourceDate: refreshedAt.toISOString() });
+    expect(later.obligation).toMatchObject({ id: expect.any(String), state: "OPEN" });
+    expect(later.obligation?.id).not.toBe(oldCycle.obligationId);
+    expect(await status()).toBeUndefined();
+  } finally { clock.mockRestore(); }
 });
 
 async function assertCalendarOutcome(engagementId: string) {

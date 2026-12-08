@@ -308,15 +308,17 @@ uses the existing scheduler and access, calendar and evidence checks. Close
 ends the selected cycle and suppresses its pending stages in the same
 transaction. The original assessment and request history remain available to
 authorized readers. A new cycle can begin under a different policy or when
-the project becomes current and later goes overdue. Its missing facts remain
-unresolved after closure.
+the project becomes current and later goes overdue. A verified update dated
+after closure can make the latter transition even if the scheduler misses its
+fresh period. The closed cycle's missing facts remain unresolved until updated.
 
 Use the existing project lock, engagement states, append-only audit and
 outbox suppression. Reuse the current audit ID to reject actions against a
 changed engagement. Verify the role and revision guards, paused dispatch,
-resume, and closed cycle deduplication in the native fixture. Revert the
-application and contract changes together. Resolve paused cycles first if
-operators need to resume them from the application after rollback.
+resume, and closed cycle deduplication in the native fixture. If the controls
+must be withdrawn after use, remove the UI and command route with its contract
+while retaining data-layer closure checks. Resolve paused cycles before removing
+their resume control.
 
 ## Completion summary
 

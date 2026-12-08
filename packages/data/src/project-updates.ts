@@ -1290,20 +1290,21 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       });
       const assessmentId = randomUUID();
       const open = await this.currentOpen(tx, current.customerId, id);
-      const engagements = open ? await tx.$queryRawUnsafe<Pick<EngagementRow, "state">[]>(
-        'SELECT state FROM public."ProjectUpdateEngagement" WHERE "customerId"=$1::uuid AND "projectId"=$2::uuid AND "obligationId"=$3::uuid FOR UPDATE',
+      const [engagement] = open ? await tx.$queryRawUnsafe<Array<Pick<EngagementRow, "state"> & { changedAt: Date }>>(
+        'SELECT state,"changedAt" FROM public."ProjectUpdateEngagement" WHERE "customerId"=$1::uuid AND "projectId"=$2::uuid AND "obligationId"=$3::uuid FOR UPDATE',
         current.customerId, id, open.id,
       ) : [];
-      const engagementState = engagements[0]?.state;
+      const engagementState = engagement?.state;
       const activeCycle = engagementState === "ACTIVE" || engagementState === "PAUSED";
       const samePolicy = open !== null && open.policyRevisionId === policy.policyRevisionId &&
         open.policyRevision === policy.revision;
       const stale = freshnessAssessment.freshness.state === "STALE" ||
         (activeCycle && samePolicy && source.remainingFactTypes.length > 0);
-      // A source timestamp change during the same overdue period keeps the
-      // existing cycle, including a cycle an administrator has closed.
+      // Keep the closed cycle for older evidence. An authorized update after
+      // closure can go overdue even if no assessment observed it while current.
+      const sameClosedPeriod = engagement?.state === "CLOSED" && sourceDateTime <= engagement.changedAt;
       const reuse = stale && samePolicy &&
-        (open.cycleHash === cycleHash || activeCycle || engagementState === "CLOSED");
+        (open.cycleHash === cycleHash || activeCycle || sameClosedPeriod);
       const supersede = open !== null && !reuse;
       // The assessment still reports actual freshness for a closed cycle.
       const updateRequired = stale && !(reuse && engagementState === "CLOSED");
