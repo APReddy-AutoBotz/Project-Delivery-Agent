@@ -694,7 +694,8 @@ try {
     const migrations = readMigrations(
       "/workspace/packages/data/prisma/migrations",
     );
-    assert.equal(migrations.length, 46);
+    assert.equal(migrations.length, 47);
+    assert.equal(migrations[46].name, "202612080002_health_retention_deadlines");
     assert.equal(migrations[45].name, "202612080001_access_operation_search_indexes");
     assert.equal(migrations[44].name, "202612070001_scoped_health_retention");
     assert.equal(migrations[43].name, "202612020002_scheduled_ingestion_retention");

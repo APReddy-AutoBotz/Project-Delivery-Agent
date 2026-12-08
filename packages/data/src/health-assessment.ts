@@ -618,8 +618,8 @@ export class DatabaseHealthAssessmentRepository implements HealthAssessmentRepos
     const id = projectId(idValue);
     return this.transaction(async (tx) => {
       await this.authorizeProject(tx, current, id);
-      const now = await this.now(tx);
       const policy = await this.readPolicy(tx, current.customerId);
+      const now = await this.now(tx);
       const rows = await tx.$queryRawUnsafe<AssessmentRow[]>(
         'SELECT id AS "assessmentId","projectId","assessedAt","ruleRevision","blockerAgeCoverage",input,result,"envelopeHash","contentExpiresAt","auditExpiresAt","redactedAt" FROM public."HealthAssessment" WHERE "customerId"=$1::uuid AND "projectId"=$2::uuid ORDER BY "assessedAt" DESC,id DESC LIMIT 1',
         current.customerId, id,
