@@ -63,7 +63,7 @@ import {
   xlsxPreviewReviewDetailsSchema,
   xlsxReviewedImportRequestSchema,
   healthAssessmentCommandSchema,
-  healthAssessmentRetentionPolicySchema,
+  healthAssessmentRetentionChangeSchema,
   healthAssessmentRetentionViewSchema,
   blockerAgeThresholdPolicyChangeSchema,
   blockerAgeThresholdPolicyViewSchema,
@@ -862,9 +862,9 @@ export const contracts: Record<string, RouteContract> = {
   },
   "post /api/admin/health-assessment-retention": {
     status: 200,
-    request: healthAssessmentRetentionPolicySchema,
+    request: healthAssessmentRetentionChangeSchema,
     response: healthAssessmentRetentionViewSchema,
-    errors: [403, 503],
+    errors: [400, 403, 409, 503],
   },
   "get /api/admin/blocker-age-threshold-policy": {
     status: 200,

@@ -74,3 +74,16 @@ continued withholding and the longer window for a new assessment.
 An application rollback can retain the migration and the shortened
 deadlines. Recover a failed database upgrade through the existing quarantined
 restore procedure.
+
+## PMO health retention settings
+
+For FR-ADM-008 and NFR-PRV-004, PMO administrators can set the installation's
+assessment content, audit history and retry receipt windows under **Platform
+& access**. The form uses the existing policy endpoint and sends the loaded
+revision so a concurrent change cannot replace another administrator's save.
+Audit history must last at least as long as assessment content. Retry
+receipts must last at least as long as the audit history.
+
+The existing API-only policy commands continue to accept the three windows.
+The browser requires a fresh load after a conflict or an uncertain save.
+Revert the web and application changes together to roll back the form.

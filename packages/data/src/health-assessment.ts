@@ -722,7 +722,7 @@ export class DatabaseHealthAssessmentRepository implements HealthAssessmentRepos
       return row ? toPolicyView(row) : null;
     });
   }
-  async setRetention(currentValue: Actor, policyValue: HealthAssessmentRetentionPolicy, correlationId: string) {
+  async setRetention(currentValue: Actor, policyValue: HealthAssessmentRetentionPolicy, correlationId: string, expectedRevision?: number) {
     const current = actor(currentValue);
     admin(current);
     let policy: HealthAssessmentRetentionPolicy;
@@ -736,7 +736,10 @@ export class DatabaseHealthAssessmentRepository implements HealthAssessmentRepos
         "health-assessment-retention:" + current.customerId,
       );
       const previous = await this.readPolicy(tx, current.customerId, true);
-      const revision = (previous?.revision ?? 0) + 1;
+      const currentRevision = previous?.revision ?? 0;
+      if (expectedRevision !== undefined && expectedRevision !== currentRevision)
+        throw new HealthAssessmentError("CONFLICT");
+      const revision = currentRevision + 1;
       const changedAt = await this.now(tx);
       const auditEventId = randomUUID();
       const detail = json({ ...policy, revision, actorKind: "human" });

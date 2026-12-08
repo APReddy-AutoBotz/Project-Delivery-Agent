@@ -8,13 +8,14 @@ import {
   Inject,
   HttpCode,
   HttpException,
+  Header,
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { IdentityService } from "@pdaa/platform";
 import {
   HealthAssessmentError,
   healthAssessmentCommandSchema,
-  healthAssessmentRetentionPolicySchema,
+  healthAssessmentRetentionChangeSchema,
   blockerAgeThresholdPolicyChangeSchema,
   scheduleHealthPolicyChangeSchema,
   projectFactIdSchema,
@@ -127,18 +128,21 @@ export class HealthAssessmentController {
     );
   }
   @Get("admin/health-assessment-retention")
+  @Header("Cache-Control", "no-store")
   async retention(@Req() req: Request) {
     const actor = await this.pmoAdmin(req);
     return this.run(() => this.repository.retention(actor));
   }
   @Post("admin/health-assessment-retention")
   @HttpCode(200)
+  @Header("Cache-Control", "no-store")
   async setRetention(@Req() req: Request, @Body() body: unknown) {
     const actor = await this.pmoAdmin(req);
-    const policy = healthAssessmentRetentionPolicySchema.safeParse(body);
-    if (!policy.success) throw new HttpException("", 400);
+    const change = healthAssessmentRetentionChangeSchema.safeParse(body);
+    if (!change.success) throw new HttpException("", 400);
+    const { expectedRevision, ...policy } = change.data;
     return this.run(() =>
-      this.repository.setRetention(actor, policy.data, req.correlationId),
+      this.repository.setRetention(actor, policy, req.correlationId, expectedRevision),
     );
   }
   @Get("admin/blocker-age-threshold-policy")

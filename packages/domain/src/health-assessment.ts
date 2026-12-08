@@ -150,6 +150,9 @@ export const healthAssessmentRetentionPolicySchema = z
 export type HealthAssessmentRetentionPolicy = z.infer<
   typeof healthAssessmentRetentionPolicySchema
 >;
+export const healthAssessmentRetentionChangeSchema = healthAssessmentRetentionPolicySchema.safeExtend({
+  expectedRevision: z.number().int().min(0).max(2147483646).optional(),
+});
 export const healthAssessmentCommandSchema = z.strictObject({
   commandKey: z
     .string()
@@ -241,6 +244,7 @@ export interface HealthAssessmentRepository {
     actor: Actor,
     policy: HealthAssessmentRetentionPolicy,
     correlationId: string,
+    expectedRevision?: number,
   ): Promise<HealthAssessmentRetentionView>;
   blockerAgeThresholdPolicy(
     actor: Actor,
