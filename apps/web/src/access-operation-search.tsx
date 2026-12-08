@@ -49,7 +49,6 @@ export function AccessOperationSearchPanel({ request, isCurrent }: { request: Re
 
   function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    clear();
     const form = new FormData(event.currentTarget);
     // The selected wall time is recorded as typed. Z is a wire convention.
     const recorded = (name: string) => String(form.get(name) ?? "") + ":00.000Z";
@@ -58,7 +57,10 @@ export function AccessOperationSearchPanel({ request, isCurrent }: { request: Re
       from: recorded("from"), until: recorded("until"),
     });
     if (filters.success) void load(filters.data);
-    else setState("invalid");
+    else {
+      clear();
+      setState("invalid");
+    }
   }
 
   const last = result?.page.entries.at(-1), cursor = result?.page.nextCursor;

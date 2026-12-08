@@ -1,8 +1,7 @@
 # EXEC-036: Bounded access-operation search
 
-Status: partial groundwork merged in PR #132. The search repository and cursor
-remain disconnected from the API and UI. The access index increment follows
-the groundwork and is described below.
+Status: partial groundwork merged in PR #132. The access index, process
+recovery and Platform integration increments are described below.
 This is a partial step toward FR-AUD-006; project-scoped and general audit search,
 STORY-034, Issue #12 and release acceptance remain open. Original19/20 capture
 remains stopped.
@@ -154,8 +153,7 @@ sparse access events under the restricted API role with a generic prepared plan
 in the separate upgrade database. The reference workload keeps its original
 data and table statistics.
 Packaged backup and restore compare both valid index definitions as part of
-the database projection. Separate-process recovery, cursor admission, monitoring
-and API and browser integration remain required before exposure.
+the database projection.
 
 ## Cancellation and replacement processes
 
@@ -169,6 +167,30 @@ The separate-process rehearsal holds a search in an old process while a second
 process tries the same tenant. The second process can search after the old
 backend terminates. The old process retains one poisoned permit and a
 restarted process searches without carrying it forward. These tests switch to
-the API database role in the isolated database. Production still requires
-nonsensitive monitoring, authenticated cursor admission, and API and browser
-integration.
+the API database role in the isolated database.
+
+## Platform operation history search
+
+For FR-AUD-006 and STORY-034, a current system administrator can search grant
+and revoke operations from the Platform panel. The read-only POST
+`/api/access-operations/search` carries filters and the opaque cursor in the
+request body. The existing recent history remains available. Search shows the
+recorded time as typed and drops results and cursors on filter or admission
+changes. Later pages require the same verified subject, customer and filters.
+
+Each API process admits up to four attempts per one-second window before
+cursor verification. PostgreSQL transaction locks still bound concurrent
+searches across processes sharing a database. The API logs a fixed event and
+request ID for each issued cursor and for search failures. Review total cursor
+issuance across replicas against the key lifetime assumption above. Use the
+existing supervised API restart procedure after an unresolved connection
+failure exhausts local permits. The bundled proxy has no access logging or
+request tracing. Custom proxies and tracing collectors must omit the search
+request and response bodies. Searches and their responses are no-store.
+
+Contract tests exercise the role, cursor binding, response validation, request
+limit and log boundaries. The browser case checks recorded time, pagination
+and suppressed stale results. The packaged customer journey searches a saved
+grant and a saved revoke through its existing proxy and OIDC session. Rolling
+back the API and web bundle removes the search. The migration and audit
+history can remain in place.
