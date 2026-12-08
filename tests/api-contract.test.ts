@@ -618,6 +618,8 @@ const projectUpdateRepository: ProjectUpdateRepository = {
   submitResponse: vi.fn(async () => ({ responseId: project.id, requestId: project.id,
     receivedAt: "2026-10-01T12:01:00.000Z", state: "UNCONFIRMED" as const,
     message: "Response recorded; required facts remain unconfirmed." as const })),
+  submitCadenceRequest: vi.fn(async () => ({ receiptId: project.id, requestId: project.id,
+    receivedAt: "2026-10-01T12:01:00.000Z", change: { kind: "REASSIGNMENT" as const } })),
   confirmAtlasReply: vi.fn(async () => ({ approvalId: project.id })),
   atlasApproval: vi.fn(async () => atlasApprovalFixture),
   decideAtlasApproval: vi.fn(async () => ({ ...atlasApprovalFixture, decision: "APPROVED" as const })),
@@ -916,6 +918,11 @@ it("FR-UPD-006 / NFR-SEC-001: invitation identity precedes JSON parsing and reje
     headers: { Authorization: "Bearer " + manager, "Content-Type": "application/json" }, body: '{"text":""}' });
   expect(deniedResponse.status).toBe(404);
   expect(await deniedResponse.json()).toEqual({ statusCode: 404, message: "Resource unavailable" });
+  const cadencePath = `/api/project-update-invitations/${project.id}/cadence-requests`;
+  const cadence = { idempotencyKey: project.id, change: { kind: "REASSIGNMENT" } };
+  await request(cadencePath, 401, undefined, "POST", cadence);
+  await request(cadencePath, 201, manager, "POST", cadence);
+  expect(projectUpdateRepository.submitCadenceRequest).toHaveBeenLastCalledWith(expect.anything(), project.id, cadence, expect.any(String));
 });
 
 it("NFR-SEC-001: request encodings preserve parser and invitation boundaries", async () => {

@@ -92,6 +92,8 @@ import {
   projectUpdateRecipientRequestViewSchema,
   projectUpdateResponseSubmissionSchema,
   projectUpdateResponseReceiptSchema,
+  projectUpdateCadenceRequestSubmissionSchema,
+  projectUpdateCadenceRequestReceiptSchema,
   atlasReplyConfirmationSchema,
   atlasApprovalDecisionSchema,
   atlasApprovalViewSchema,
@@ -297,6 +299,11 @@ export const contracts: Record<string, RouteContract> = {
   "post /api/project-update-invitations/{locator}/responses": {
     status: 201, request: projectUpdateResponseSubmissionSchema,
     response: projectUpdateResponseReceiptSchema, parameters: { locator: z.uuid() },
+    errors: [400, 403, 404, 409, 413, 415, 429, 503],
+  },
+  "post /api/project-update-invitations/{locator}/cadence-requests": {
+    status: 201, request: projectUpdateCadenceRequestSubmissionSchema,
+    response: projectUpdateCadenceRequestReceiptSchema, parameters: { locator: z.uuid() },
     errors: [400, 403, 404, 409, 413, 415, 429, 503],
   },
   "post /api/project-update-invitations/{locator}/atlas-confirmation": {

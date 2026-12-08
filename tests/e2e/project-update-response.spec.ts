@@ -25,7 +25,9 @@ test("FR-ESC-007: a PMO administrator can control the current update cycle", asy
     if (pathname === prefix) return respond(project);
     if (pathname === `${prefix}/project-update-policy` || pathname === `${prefix}/project-update-assessments/latest`) return respond(null);
     if (pathname === `${prefix}/project-update-capture-history`)
-      return respond({ projectId: project.id, engagement: null, engagementStatus, entries: [], nextCursor: null });
+      return respond({ projectId: project.id, engagement: null, engagementStatus, entries: [], nextCursor: null,
+        cadenceRequests: [{ receiptId: responseId, requestId: locator, submittedBy: "owner-atlas",
+          receivedAt: "2026-12-01T12:00:00Z", change: { kind: "REASSIGNMENT" } }] });
     if (pathname === `${prefix}/project-update-engagement-control`) {
       const { action, ...target } = route.request().postDataJSON() as { action: keyof typeof nextStates } & Record<string, string>;
       expect(route.request().method()).toBe("POST");
@@ -42,6 +44,7 @@ test("FR-ESC-007: a PMO administrator can control the current update cycle", asy
   await page.goto(`/?project=${project.id}`);
   await page.getByRole("button", { name: "PMO administrator" }).click();
   const controls = page.getByRole("region", { name: "Update cadence controls" });
+  await expect(page.getByRole("region", { name: "Recipient cadence requests" })).toContainText("owner-atlas · Requested PM reassignment");
   await expect(controls.getByText("Status: Active")).toBeVisible();
   for (const [button, status] of [["Pause requests", "Paused"], ["Resume requests", "Active"], ["Close current cycle", "Closed"]]) {
     await controls.getByRole("textbox", { name: "Reason for cadence change" }).fill("Approved cadence change");
@@ -126,6 +129,31 @@ async function fixture(page: Page, { expireSoon = false, history = false, respon
     delay: () => { pendingReply = new Promise<void>((resolve) => { releaseReply = resolve; }); },
     release: () => releaseReply?.() };
 }
+
+test("FR-UPD-011: the recipient can retry an absence request without sending a fact response", async ({ page }) => {
+  const f = await fixture(page);
+  const keys: string[] = [];
+  const date = "2099-01-02";
+  await page.route(`**/api/project-update-invitations/${locator}/cadence-requests`, async (route) => {
+    const { idempotencyKey, change } = route.request().postDataJSON();
+    keys.push(idempotencyKey);
+    expect(route.request().method()).toBe("POST");
+    expect(change).toEqual({ kind: "ABSENCE", until: date });
+    if (keys.length === 1) return route.fulfill({ status: 503, json: {} });
+    return route.fulfill({ status: 201, json: { receiptId: responseId, requestId: locator, change, receivedAt: new Date().toISOString() } });
+  });
+  await page.getByText("Report absence or request reassignment").click();
+  await page.getByRole("combobox", { name: "Cadence request" }).selectOption("ABSENCE");
+  await page.getByLabel("Absent through").fill(date);
+  const send = page.getByRole("button", { name: "Send for review" });
+  await send.click();
+  await expect(page.getByText("The request could not be confirmed.", { exact: false })).toBeVisible();
+  await send.click();
+  await expect(page.getByText(`Requested for review: Absent through ${date}.`)).toBeVisible();
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).toBe(keys[0]);
+  expect(f.submissions).toHaveLength(0);
+});
 
 test("GOLDEN-006: the owner sees the clarification on their invitation and can answer it", async ({ page }) => {
   const updated = "Casey owns the fix and expects it on 6 December 2026. Work remains blocked.";

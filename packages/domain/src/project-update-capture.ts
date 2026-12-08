@@ -64,6 +64,23 @@ export type ProjectUpdateResponseReceipt = z.infer<
   typeof projectUpdateResponseReceiptSchema
 >;
 
+export const projectUpdateCadenceRequestSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("ABSENCE"), until: z.iso.date() }),
+  z.strictObject({ kind: z.literal("NOMINATION"), delegateSubject: canonicalSubjectSchema }),
+  z.strictObject({ kind: z.literal("NOT_APPLICABLE") }),
+  z.strictObject({ kind: z.literal("REASSIGNMENT") }),
+]);
+export const projectUpdateCadenceRequestSubmissionSchema = z.strictObject({
+  idempotencyKey: z.uuid(),
+  change: projectUpdateCadenceRequestSchema,
+});
+export const projectUpdateCadenceRequestReceiptSchema = z.strictObject({
+  receiptId: z.uuid(), requestId: z.uuid(), receivedAt: instant,
+  change: projectUpdateCadenceRequestSchema,
+});
+export type ProjectUpdateCadenceRequest = z.infer<typeof projectUpdateCadenceRequestSchema>;
+export type ProjectUpdateCadenceRequestReceipt = z.infer<typeof projectUpdateCadenceRequestReceiptSchema>;
+
 export const projectUpdateInvitationGateSchema = z.strictObject({
   authenticatedSubject: canonicalSubjectSchema,
   namedRecipientSubject: canonicalSubjectSchema,
@@ -310,6 +327,7 @@ export const projectUpdateRecipientRequestViewSchema = z.strictObject({
   rawResponseReaders: z.array(canonicalSubjectSchema).max(33),
   responseChoices: responseChoices.optional(),
   responses: z.array(projectUpdateResponseHistorySchema).max(20),
+  cadenceRequest: projectUpdateCadenceRequestReceiptSchema.optional(),
   clarification: z.strictObject({
     responseId: z.uuid(),
     question: boundedLabel,
@@ -441,6 +459,7 @@ export const projectUpdateCaptureHistorySchema = z.strictObject({
   engagement: z.strictObject({ id: z.uuid(), generation: revision, policyRevision: revision,
     mode: z.enum(["SHADOW", "CAPTURE"]) }).nullable(),
   engagementStatus: projectUpdateEngagementStatusSchema.optional(),
+  cadenceRequests: z.array(projectUpdateCadenceRequestReceiptSchema.extend({ submittedBy: canonicalSubjectSchema })).max(20).optional(),
   entries: z.array(z.strictObject({
     requestId: z.uuid(),
     stageId: z.uuid(),

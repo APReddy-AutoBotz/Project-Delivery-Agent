@@ -7,6 +7,8 @@ import {
   projectUpdateCaptureConfigurationSchema, projectUpdateInvitationLocatorSchema,
   projectUpdateCaptureGenerationSchema,
   projectUpdateResponseSubmissionSchema, projectUpdateRecipientRequestViewSchema,
+  projectUpdateCadenceRequestSchema, projectUpdateCadenceRequestSubmissionSchema, projectUpdateCadenceRequestEvent,
+  type ProjectUpdateCadenceRequestReceipt,
   projectUpdateClarificationQuestion, projectUpdateForecastClarificationQuestion,
   projectUpdateClarificationRequestSchema, projectUpdateClarificationReceiptSchema,
   projectUpdateFactConfirmationSchema, projectUpdateFactConfirmationReceiptSchema, type CapturedUpdateFactType,
@@ -143,6 +145,7 @@ const projectDelayCauseConfirmedEvent = "project_delay.cause_confirmed";
 const humanWorkflowAuditEvents = new Set<string>([
   "project_update.policy.changed",
   projectUpdateEngagementControlEvent,
+  projectUpdateCadenceRequestEvent,
   "outbound.project_shadow.changed",
   "project_update.response.recorded",
   "project_update.response.status_confirmed",
@@ -2235,6 +2238,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       const reviewers = row.reviewerSubjects.filter((subject) =>
         configuration.responseReviewerSubjects.includes(subject));
       const responses = await this.responseHistory(tx, current, projectId, row.requestId);
+      const savedCadence = await this.cadenceRequest(tx, current, projectId, row.invitationId);
       const latest = responses[0];
       const requiredFacts = policyFacts(row.requiredFacts);
       let clarification: ProjectUpdateRecipientRequestView["clarification"];
@@ -2265,7 +2269,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         requiredFacts,
         rawResponseReaders: [...new Set([row.recipientSubject, ...reviewers])],
         ...(row.recipientRole === "OWNER" && configuration.responseChoices && { responseChoices: configuration.responseChoices }),
-        responses, atlasInterpretation, clarification,
+        responses, atlasInterpretation, clarification, cadenceRequest: savedCadence?.receipt,
         escalationContext: await this.escalationContext(tx, current, projectId, row, asOf),
       });
     });
@@ -2319,6 +2323,49 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       return { responseId, requestId: row.requestId, receivedAt: iso(asOf),
         state: "UNCONFIRMED" as const, message: "Response recorded; required facts remain unconfirmed." as const };
     });
+  }
+
+  private async cadenceRequest(tx: Tx, current: Actor, projectId: string, invitationId: string, idempotencyKey?: string) {
+    const saved = await tx.auditEvent.findFirst({
+      where: { customerId: current.customerId, actor: current.subject, event: projectUpdateCadenceRequestEvent, AND: [
+        { detail: { path: ["projectId"], equals: projectId } },
+        { detail: { path: ["invitationId"], equals: invitationId } },
+        ...(idempotencyKey ? [{ detail: { path: ["idempotencyKey"], equals: idempotencyKey } }] : []),
+      ] }, orderBy: [{ occurredAt: "desc" }, { id: "desc" }], select: { id: true, occurredAt: true, detail: true },
+    });
+    if (!saved) return null;
+    const detail = z.object({ requestId: z.uuid(), change: projectUpdateCadenceRequestSchema, payloadDigest: z.string() }).parse(saved.detail);
+    return { payloadDigest: detail.payloadDigest, receipt: {
+      receiptId: saved.id, requestId: detail.requestId, receivedAt: iso(saved.occurredAt), change: detail.change,
+    } };
+  }
+
+  async submitCadenceRequest(actorValue: Actor, locatorValue: string, value: unknown, correlationValue: string): Promise<ProjectUpdateCadenceRequestReceipt> {
+    const current = parseActor(actorValue), correlationId = parseCorrelation(correlationValue);
+    return this.transaction(async (tx) => {
+      const { row, projectId, asOf, policy } = await this.authorizedInvitation(tx, current, locatorValue);
+      const parsed = projectUpdateCadenceRequestSubmissionSchema.safeParse(value);
+      if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
+      const { idempotencyKey, change } = parsed.data;
+      const payloadDigest = hash(change);
+      const previous = await this.cadenceRequest(tx, current, projectId, row.invitationId, idempotencyKey);
+      if (previous) {
+        if (previous.payloadDigest !== payloadDigest) throw new ProjectUpdateError("CONFLICT");
+        return previous.receipt;
+      }
+      if (change.kind === "ABSENCE" && change.until < asOf.toLocaleDateString("sv-SE", { timeZone: policy.timeZone }))
+        throw new ProjectUpdateError("INVALID_REQUEST");
+      if (change.kind === "NOMINATION" && (change.delegateSubject === row.ownerSubject || change.delegateSubject === current.subject ||
+          !await this.recipientAuthorized(tx, current.customerId, projectId, change.delegateSubject, "OWNER")))
+        throw new ProjectUpdateError("INVALID_REQUEST");
+      const receiptId = randomUUID();
+      await tx.auditEvent.create({ data: { id: receiptId, customerId: current.customerId, actor: current.subject,
+        event: projectUpdateCadenceRequestEvent, correlationId, occurredAt: asOf,
+        detail: { projectId, requestId: row.requestId, invitationId: row.invitationId,
+          captureIssuanceEpoch: row.issuanceEpoch, idempotencyKey, payloadDigest, change },
+      } });
+      return { receiptId, requestId: row.requestId, receivedAt: iso(asOf), change };
+    }, "ReadCommitted");
   }
 
 
@@ -4627,6 +4674,27 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       const configuration = this.captureConfiguration(current.customerId);
       const gateOpen = configuration ? await this.captureGate(tx, current.customerId, configuration) : false;
       const asOf = await this.now(tx);
+      const configuredPm = !administrator && current.roles.includes("project_manager") &&
+        (await this.loadPolicy(tx, current.customerId, projectId, false))?.escalationRecipientSubject === current.subject &&
+        await this.actorRecipientAuthorized(tx, current, projectId, "PROJECT_MANAGER");
+      const cadenceRequests = gateOpen && configuration && (administrator || configuredPm)
+        ? (await tx.$queryRaw<Array<{ receiptId: string; requestId: string; receivedAt: Date; submittedBy: string; change: unknown }>>`
+          SELECT DISTINCT ON (a.actor) a.id AS "receiptId",r.id AS "requestId",a."occurredAt" AS "receivedAt",
+            a.actor AS "submittedBy",a.detail->'change' AS change
+          FROM public."AuditEvent" a
+          JOIN public."ProjectUpdateCapturedRequest" r ON r."customerId"=a."customerId"
+            AND r."projectId"=${projectId}::uuid AND r.id::text=a.detail->>'requestId' AND r."recipientSubject"=a.actor
+          JOIN public."ProjectUpdateStage" s ON (s."customerId",s."projectId",s.id)=(r."customerId",r."projectId",r."stageId")
+          JOIN public."ProjectUpdateEngagement" e ON (e."customerId",e."projectId",e.id)=(s."customerId",s."projectId",s."engagementId")
+          JOIN public."ProjectUpdatePolicy" p ON (p."customerId",p."projectId")=(e."customerId",e."projectId")
+          JOIN public."ProjectUpdateObligation" o ON (o."customerId",o."projectId",o.id)=(e."customerId",e."projectId",e."obligationId")
+          WHERE a."customerId"=${current.customerId}::uuid AND a.event=${projectUpdateCadenceRequestEvent}
+            AND a.detail->>'projectId'=${projectId} AND r."issuanceEpoch"=${configuration.issuanceEpoch}::uuid
+            AND r."purgeAfter">${asOf} AND e.state IN ('ACTIVE','PAUSED') AND o.state='OPEN'
+            AND s.generation=e.generation AND p.key='project-update' AND p.revision=e."policyRevision"
+          ORDER BY a.actor,a."occurredAt" DESC,a.id DESC LIMIT 20`).map((entry) => ({
+          ...entry, receivedAt: iso(entry.receivedAt), change: projectUpdateCadenceRequestSchema.parse(entry.change),
+        })) : undefined;
       const entries: ProjectUpdateCaptureHistory["entries"] = [];
       const factRevisions = new Map<CapturedUpdateFactType, number>();
       for (const row of rows.slice(0, 20)) {
@@ -4701,6 +4769,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       const status = administrator ? await this.currentEngagementStatus(tx, current, projectId) : undefined;
       return {
         projectId, engagement: engagements[0] ?? null, entries, nextCursor: rows.length > 20 ? rows[19]!.requestId : null,
+        ...(cadenceRequests?.length && { cadenceRequests }),
         ...(status && { engagementStatus: { engagementId: status.engagementId, state: status.state, auditEventId: status.auditEventId } }),
       };
     });

@@ -34,6 +34,12 @@ export class ProjectUpdateInvitationController {
     return this.run(req.actor, (actor) => this.repository.submitResponse(actor, locator, body, req.correlationId));
   }
 
+  @Post("cadence-requests")
+  @HttpCode(201)
+  submitCadenceRequest(@Req() req: { actor?: Actor; correlationId: string }, @Param("locator") locator: string, @Body() body: unknown) {
+    return this.run(req.actor, (actor) => this.repository.submitCadenceRequest(actor, locator, body, req.correlationId));
+  }
+
   @Post("atlas-confirmation")
   @HttpCode(200)
   confirmAtlasReply(@Req() req: { actor?: Actor; correlationId: string }, @Param("locator") locator: string, @Body() body: unknown) {

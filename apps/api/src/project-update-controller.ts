@@ -78,6 +78,7 @@ export const unavailableProjectUpdateRepository: ProjectUpdateRepository = {
   async processEngagements() { throw new ProjectUpdateError("UNAVAILABLE"); },
   async invitation() { throw new ProjectUpdateError("UNAVAILABLE"); },
   async submitResponse() { throw new ProjectUpdateError("UNAVAILABLE"); },
+  async submitCadenceRequest() { throw new ProjectUpdateError("UNAVAILABLE"); },
   async requestCapturedStatusClarification() { throw new ProjectUpdateError("DENIED"); },
   async confirmCapturedStatus() { throw new ProjectUpdateError("DENIED"); },
   async confirmCapturedFacts() { throw new ProjectUpdateError("DENIED"); },

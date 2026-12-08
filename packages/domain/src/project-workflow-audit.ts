@@ -26,6 +26,7 @@ export const scheduledReportAuditEvents = {
 
 export const connectorJobOutcomeAuditEvent = "ingestion.connector_job.outcome";
 export const projectUpdateEngagementControlEvent = "project_update.engagement.controlled";
+export const projectUpdateCadenceRequestEvent = "project_update.recipient_cadence.requested";
 
 export const replyInterpretationAuditEvents = {
   started: "project_update.response.interpretation_started",
@@ -38,6 +39,7 @@ export const projectWorkflowAuditEvents = [
   "project_update.policy.changed",
   "project_update.assessed",
   projectUpdateEngagementControlEvent,
+  projectUpdateCadenceRequestEvent,
   "outbound.project_shadow.changed",
   "project_update.response.recorded",
   "project_update.response.status_confirmed",

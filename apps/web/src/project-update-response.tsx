@@ -2,13 +2,14 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Message, TextField } from "./components.js";
 import type { RequestFn } from "./canonical-project.js";
-import { atlasScheduleMovementText, decodeInvitation, decodeInvitationReceipt } from "./project-update-invitation-decoder.js";
+import { atlasScheduleMovementText, decodeCadenceRequestReceipt, decodeInvitation, decodeInvitationReceipt } from "./project-update-invitation-decoder.js";
 import { CanonicalCreationWriteRegistry, canonicalCommandFingerprint, canonicalCreationOwner } from "./canonical-creation-write-registry.js";
 import { ManagedReadRegistry } from "./managed-read-registry.js";
 import { managedRead } from "./managed-read.js";
 import type { CapturedReplyInterpretation, CapturedUpdateFactType, ProjectUpdateCaptureHistory as CaptureHistory, ProjectUpdateRecipientRequestView,
   ProjectUpdateClarificationReceipt, ProjectUpdateFactConfirmation, ProjectUpdateFactConfirmationReceipt,
-  ProjectUpdateStatusConfirmationReceipt, ProjectUpdateEscalationContext, ProjectUpdateEngagementStatus } from "@pdaa/domain";
+  ProjectUpdateStatusConfirmationReceipt, ProjectUpdateEscalationContext, ProjectUpdateEngagementStatus,
+  ProjectUpdateCadenceRequest, ProjectUpdateCadenceRequestReceipt } from "@pdaa/domain";
 import { ConfirmAtlasReply } from "./atlas-update-approval.js";
 import "./project-update-response.css";
 
@@ -20,7 +21,8 @@ type RecipientRequest = { requestId: string; project: { id: string; code: string
   responseChoices?: ProjectUpdateRecipientRequestView["responseChoices"];
   rawResponseReaders: string[]; responses: ResponseEntry[]; escalationContext?: ProjectUpdateEscalationContext | null;
   atlasInterpretation?: ProjectUpdateRecipientRequestView["atlasInterpretation"];
-  clarification?: ProjectUpdateRecipientRequestView["clarification"] };
+  clarification?: ProjectUpdateRecipientRequestView["clarification"];
+  cadenceRequest?: ProjectUpdateRecipientRequestView["cadenceRequest"] };
 const invitationReads = new ManagedReadRegistry(8);
 const invitationWrites = new CanonicalCreationWriteRegistry();
 
@@ -166,6 +168,82 @@ function Responses({ entries }: { entries: ResponseEntry[] }) {
     {entry.correctsResponseId && <p>Correction to an earlier response; both are retained.</p>}
     <p className="update-plain-text">{entry.text ?? "Response content has expired."}</p>
   </li>)}</ul>;
+}
+
+function cadenceRequestText(change: ProjectUpdateCadenceRequest): string {
+  switch (change.kind) {
+    case "ABSENCE": return `Absent through ${change.until}`;
+    case "NOMINATION": return `Proposed delegate ${change.delegateSubject}`;
+    case "NOT_APPLICABLE": return "Request does not apply";
+    case "REASSIGNMENT": return "Requested PM reassignment";
+  }
+}
+
+function CadenceRequestForm({ locator, requestId, saved, request, current }: {
+  locator: string; requestId: string; saved?: ProjectUpdateCadenceRequestReceipt; request: RequestFn; current: () => boolean;
+}) {
+  const [kind, setKind] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [recorded, setRecorded] = useState<ProjectUpdateCadenceRequestReceipt>();
+  const pending = useRef(false);
+  const retry = useRef<{ fingerprint: string; key: string } | null>(null);
+  const latest = recorded && (!saved || recorded.receivedAt >= saved.receivedAt) ? recorded : saved;
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending.current || !current()) return;
+    const form = new FormData(event.currentTarget);
+    let change: ProjectUpdateCadenceRequest;
+    switch (kind) {
+      case "ABSENCE": change = { kind, until: String(form.get("until") ?? "") }; break;
+      case "NOMINATION": change = { kind, delegateSubject: String(form.get("delegateSubject") ?? "").trim() }; break;
+      case "NOT_APPLICABLE": case "REASSIGNMENT": change = { kind }; break;
+      default: return;
+    }
+    if (change.kind === "NOMINATION" && !change.delegateSubject) return;
+    const fingerprint = JSON.stringify(change);
+    if (latest && fingerprint === JSON.stringify(latest.change)) return;
+    const key = retry.current?.fingerprint === fingerprint ? retry.current.key : crypto.randomUUID();
+    retry.current = { fingerprint, key };
+    pending.current = true;
+    setBusy(true);
+    setMessage("");
+    try {
+      const receipt = decodeCadenceRequestReceipt(await request(`/project-update-invitations/${locator}/cadence-requests`, {
+        method: "POST", body: JSON.stringify({ change, idempotencyKey: key }),
+      }, 4096, undefined, undefined, current, 201));
+      if (receipt?.requestId !== requestId || JSON.stringify(receipt.change) !== fingerprint)
+        throw new Error("Cadence request receipt mismatch");
+      retry.current = null;
+      if (current()) { setRecorded(receipt); setKind(""); }
+    } catch (error) {
+      if (current()) setMessage(typeof error === "object" && error !== null && "status" in error && error.status === 400
+        ? "Check the absence date or enter an authorized project owner’s account ID."
+        : "The request could not be confirmed. Retry the same request or reopen the invitation.");
+    } finally { pending.current = false; setBusy(false); }
+  }
+
+  return <details>
+    <summary>Report absence or request reassignment</summary>
+    {latest && <p role="status">Requested for review: {cadenceRequestText(latest.change)}.</p>}
+    <form onSubmit={submit}>
+      <label className="field"><span>Cadence request</span>
+        <select value={kind} required disabled={busy} onChange={(event) => setKind(event.target.value)}>
+          <option value="">Choose a request</option>
+          <option value="ABSENCE">Report absence</option>
+          <option value="NOMINATION">Nominate a delegate</option>
+          <option value="NOT_APPLICABLE">Request does not apply</option>
+          <option value="REASSIGNMENT">Ask the PM to reassign</option>
+        </select>
+      </label>
+      {kind === "ABSENCE" && <TextField type="date" name="until" label="Absent through" disabled={busy} required />}
+      {kind === "NOMINATION" && <TextField name="delegateSubject" label="Delegate account ID" disabled={busy} maxLength={200} required />}
+      <p>The project manager or PMO can review this request. Scheduled updates continue until someone authorized changes the cadence.</p>
+      <Button type="submit" disabled={busy || !kind}>Send for review</Button>
+      {message && <Message error>{message}</Message>}
+    </form>
+  </details>;
 }
 
 export function ProjectUpdateResponse({ locator, customerId, subject, ownerScope, admissionScope, request, isCurrentScope, atlasDemo }: {
@@ -383,6 +461,8 @@ export function ProjectUpdateResponse({ locator, customerId, subject, ownerScope
       {(writeState === "capacity" || writeState === "invalid") && <p>A response cannot be started right now. Check access or try again later.</p>}
       {message && <Message error={failed}>{message}</Message>}
     </form>
+    <CadenceRequestForm key={`${admissionScope}:${invitation.requestId}`} locator={locator} requestId={invitation.requestId}
+      saved={invitation.cadenceRequest} request={request} current={currentInvitation} />
   </section>;
 }
 
@@ -508,6 +588,11 @@ export function ProjectUpdateCaptureHistory({ projectId, request, pmoAdmin, admi
     </section>}
     {query.isError ? <Message error>Capture history is unavailable for this account.</Message> :
       !data ? <Message>Loading capture history…</Message> : <>
+        {!!data.cadenceRequests?.length && <section aria-label="Recipient cadence requests">
+          <h4>Recipient cadence requests</h4>
+          <ul>{data.cadenceRequests.map(({ receiptId, submittedBy, change }) =>
+            <li key={receiptId}>{submittedBy} · {cadenceRequestText(change)}</li>)}</ul>
+        </section>}
         {data.entries.length === 0 && <p>No captured requests on this page.</p>}
         {data.entries.map(({ statusReview, forecastReview, ...entry }) => {
           const responseId = (statusReview ?? forecastReview)?.responseId;

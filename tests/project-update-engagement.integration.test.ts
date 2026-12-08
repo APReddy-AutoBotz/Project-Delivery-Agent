@@ -1334,6 +1334,46 @@ it("FR-ESC-007: an authorized PMO pauses, resumes and closes the current update 
   } finally { clock.mockRestore(); }
 });
 
+it("FR-UPD-011: the recipient can record cadence requests for their configured PM and scoped PMO", async () => {
+  const delegateSubject = "synthetic-delegate";
+  const f = await seedEscalationHistory(url, {
+    isolatedCustomer: true, atlasApproval: true, atlasIntake: false, captureLaterStages: false, delegateSubject,
+  });
+  const { customerId, projectId, engagementId } = f;
+  const scope = { customerId, projectId };
+  const owner = f.owner as Actor, admin = f.admin as Actor, pm = f.pm as Actor;
+  const updates = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
+    () => ({ globalShadowMode: "false", configuration: f.configuration }));
+  const { locator, requestId } = f.request;
+  const responses = await db.projectUpdateResponse.count({ where: scope });
+  const before = await outbox(engagementId);
+  const absence = { idempotencyKey: randomUUID(), change: { kind: "ABSENCE", until: "2099-01-02" } };
+  await expect(updates.submitCadenceRequest(pm, locator, absence, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
+  await expect(updates.submitCadenceRequest(owner, locator, { ...absence, change: { kind: "ABSENCE", until: "2000-01-01" } }, randomUUID()))
+    .rejects.toMatchObject({ code: "INVALID_REQUEST" });
+  const receipt = await updates.submitCadenceRequest(owner, locator, absence, randomUUID());
+  expect(receipt).toMatchObject({ requestId, change: absence.change });
+  expect(await updates.submitCadenceRequest(owner, locator, absence, randomUUID())).toEqual(receipt);
+  await expect(updates.submitCadenceRequest(owner, locator, { ...absence, change: { kind: "REASSIGNMENT" } }, randomUUID()))
+    .rejects.toMatchObject({ code: "CONFLICT" });
+  await expect(updates.submitCadenceRequest(owner, locator, { idempotencyKey: randomUUID(),
+    change: { kind: "NOMINATION", delegateSubject: "unassigned-owner" } }, randomUUID())).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+
+  for (const change of [{ kind: "NOT_APPLICABLE" }, { kind: "REASSIGNMENT" }, { kind: "NOMINATION", delegateSubject }]) {
+    const saved = await updates.submitCadenceRequest(owner, locator, { idempotencyKey: randomUUID(), change }, randomUUID());
+    expect(saved.change).toEqual(change);
+  }
+  const latest = (await updates.invitation(owner, locator)).cadenceRequest;
+  expect(latest).toMatchObject({ change: { kind: "NOMINATION", delegateSubject } });
+  for (const reviewer of [pm, admin]) {
+    const history = await updates.captureHistory(reviewer, projectId);
+    expect(history.cadenceRequests).toEqual([{ ...latest, submittedBy: owner.subject }]);
+  }
+  expect((await updates.captureHistory(owner, projectId)).cadenceRequests).toBeUndefined();
+  expect(await db.projectUpdateResponse.count({ where: scope })).toBe(responses);
+  expect(await outbox(engagementId)).toEqual(before);
+});
+
 async function assertCalendarOutcome(engagementId: string) {
   const ids = (await outbox(engagementId)).map((row) => row.id);
   const claimed = await db.projectUpdateDispatchAttempt.findMany({ where: {
