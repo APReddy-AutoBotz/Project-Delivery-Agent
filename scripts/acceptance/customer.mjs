@@ -372,6 +372,14 @@ async function browserCheck(afterUpgrade) {
             "https://identity-ingress:8443/identity/realms/pdaa/protocol/openid-connect/token" &&
           response.request().method() === "POST",
       );
+      // Leaving the PMO project list cancels its portfolio query. Observe the
+      // original home response before handing the page to a workflow.
+      const portfolioResponse = name === "pmo-atlas" && readyKind === "projects"
+        ? page.waitForResponse((response) =>
+          response.url() === base + "/api/pmo/portfolio-update-freshness" &&
+          response.request().method() === "GET")
+        : null;
+      portfolioResponse?.catch(() => {});
       await page.locator("#kc-login").click();
       const token = (await (await tokenResponse).json()).access_token;
       assert.equal(typeof token, "string");
@@ -396,6 +404,10 @@ async function browserCheck(afterUpgrade) {
           })
           .waitFor();
       else throw new Error("Unknown customer browser readiness kind");
+      if (portfolioResponse) {
+        assert.equal((await portfolioResponse).status(), 200);
+        await capture.settle(page);
+      }
       return {
         context,
         page,

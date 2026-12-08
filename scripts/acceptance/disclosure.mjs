@@ -38,7 +38,7 @@ const continuationDiagnosticAllowed = {
   page: new Set(["closed", "open"]),
 };
 const requestDiagnosticAllowed = {
-  resource: new Set(["access_grants", "pm_queue", "project", "identity", "project_list", "project_setup", "other"]),
+  resource: new Set(["access_grants", "pm_queue", "project", "identity", "project_list", "project_setup", "portfolio_freshness", "other"]),
   method: new Set(["GET", "POST", "DELETE", "other"]),
   failure: new Set(["aborted", "other"]),
   response: new Set(["none", "204", "2xx", "3xx", "4xx", "5xx", "other"]),
@@ -469,6 +469,7 @@ export async function observeBrowserDisclosure(
               else if (url.pathname === "/api/me") diagnostic.resource = "identity";
               else if (url.pathname === "/api/projects") diagnostic.resource = "project_list";
               else if (url.pathname === "/api/project-setup") diagnostic.resource = "project_setup";
+              else if (url.pathname === "/api/pmo/portfolio-update-freshness") diagnostic.resource = "portfolio_freshness";
               else if (/^\/api\/projects\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/scalar-reconciliation-requests(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?)?$/i.test(url.pathname)) diagnostic.resource = "project";
             }
           } catch { /* unavailable */ }
