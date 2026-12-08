@@ -35,6 +35,7 @@ import { PortfolioUpdateFreshness } from "./portfolio-update-freshness.js";
 import { ProjectUpdateResponse } from "./project-update-response.js";
 import { AtlasPmApproval, atlasReviewProjectCode } from "./atlas-update-approval.js";
 import { ProjectAudit } from "./project-audit.js";
+import { AccessOperationRows, AccessOperationSearchPanel, decodeAccessOperations, operationUuid } from "./access-operation-search.js";
 import { AtlasLeadershipAnswer } from "./atlas-leadership-answer.js";
 import { ProjectLeadershipAnswer } from "./project-leadership-answer.js";
 import { ProjectDelayClarificationReview } from "./project-delay-clarification.js";
@@ -114,30 +115,6 @@ function decodeReplyProvider(value: unknown): ReplyProviderSelectionView | undef
       !Number.isSafeInteger(revision) || revision < 0 ||
       (providerId !== null && (typeof providerId !== "string" || !approvedProviderIds.includes(providerId)))) return undefined;
   return { approvedProviderIds, providerId, revision };
-}
-type AccessOperation = { id: string; event: "access.granted" | "access.revoked"; actor: string; occurredAt: string };
-const operationUuid = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/i;
-function decodeAccessOperations(value: unknown): AccessOperation[] {
-  if (!Array.isArray(value) || value.length > 30) throw new Error("Access operation history is unavailable.");
-  const rows = value.map((item: unknown): AccessOperation => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Access operation history is unavailable.");
-    const row = item as Record<string, unknown>;
-    if (Object.keys(row).sort().join(",") !== "actor,event,id,occurredAt" ||
-        typeof row.id !== "string" || !operationUuid.test(row.id) ||
-        (row.event !== "access.granted" && row.event !== "access.revoked") ||
-        typeof row.actor !== "string" || row.actor.length < 1 || row.actor.length > 512 ||
-        typeof row.occurredAt !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(row.occurredAt) ||
-        !Number.isFinite(Date.parse(row.occurredAt)) || new Date(row.occurredAt).toISOString() !== row.occurredAt)
-      throw new Error("Access operation history is unavailable.");
-    return { id: row.id, event: row.event, actor: row.actor, occurredAt: row.occurredAt };
-  });
-  const ids = new Set(rows.map((row) => row.id.toLowerCase()));
-  if (ids.size !== rows.length || rows.some((row, index) => {
-    const previous = rows[index - 1];
-    return previous && (previous.occurredAt < row.occurredAt ||
-      (previous.occurredAt === row.occurredAt && previous.id.toLowerCase() <= row.id.toLowerCase()));
-  })) throw new Error("Access operation history is unavailable.");
-  return rows;
 }
 const client = new QueryClient({
   defaultOptions: {
@@ -1445,6 +1422,7 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
   const active = React.useRef(true), lifecycle = React.useRef(0), statusIssuance = React.useRef(0), auditIssuance = React.useRef(0);
   const statusDeniedRef = React.useRef(false), auditDeniedRef = React.useRef(false);
   const [statusDenied, setStatusDenied] = useState(false), [auditDenied, setAuditDenied] = useState(false);
+  const [showAccessSearch, setShowAccessSearch] = useState(false);
   const [statusAttempt, setStatusAttempt] = useState(0), [auditAttempt, setAuditAttempt] = useState(0);
   const statusAttemptRef = React.useRef(0), auditAttemptRef = React.useRef(0);
   const statusKey = ["platform-owned", ownerScope, admissionScope, statusAttempt] as const;
@@ -1521,7 +1499,7 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
         }, { current: live, completion }, live, 200));
       return { value: decodeAccessOperations(value), issuance: read, lifecycle: owner };
     },
-    enabled: isCurrentScope() && !auditDenied && actor.roles.includes("system_admin"),
+    enabled: isCurrentScope() && !showAccessSearch && !auditDenied && actor.roles.includes("system_admin"),
     staleTime: 0,
     refetchOnMount: "always",
   });
@@ -1761,26 +1739,20 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
             Up to 30 recorded grant and revoke operations. These records do not
             establish current access. Historical database timestamps may not have a verified time zone.
           </p>
+          {actor.roles.includes("system_admin") && <Button className="secondary" type="button"
+            aria-expanded={showAccessSearch} onClick={() => setShowAccessSearch((visible) => !visible)}>
+            {showAccessSearch ? "Show recent operations" : "Search operation history"}
+          </Button>}
           {!actor.roles.includes("system_admin") ? (
             <p className="muted">Operation history is unavailable for this role.</p>
+          ) : showAccessSearch ? (
+            <AccessOperationSearchPanel key={admissionScope} request={request} isCurrent={isCurrentScope} />
           ) : auditDenied || audit.error ? (
             <p role="alert" className="error">Access operation history is unavailable. <Button className="secondary" onClick={retryAudit}>Retry operation history</Button></p>
           ) : audit.isFetching ? (
             <p className="muted">Loading operation history…</p>
           ) : currentAudit?.length ? (
-            <ul className="audit-list">
-              {currentAudit.map((a) => (
-                <li key={a.id}>
-                  <strong>
-                    {a.event === "access.granted"
-                      ? "Grant operation recorded"
-                      : "Revoke operation recorded"}
-                  </strong>
-                  <span>{a.actor}</span>
-                  <small>Recorded time: {a.occurredAt.replace("T", " ").replace(/Z$/, "")}</small>
-                </li>
-              ))}
-            </ul>
+            <AccessOperationRows entries={currentAudit} />
           ) : currentAudit ? (
             <p className="muted">No recorded access operations found.</p>
           ) : (

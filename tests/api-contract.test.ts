@@ -9,6 +9,8 @@ import { gzipSync } from "node:zlib";
 import { generateKeyPair, SignJWT } from "jose";
 import { createDisclosureCheck } from "../scripts/acceptance/disclosure.mjs";
 import { createApp } from "../apps/api/dist/app.js";
+import { AccessOperationSearch } from "../apps/api/dist/access-operation-search.js";
+import { AccessOperationCursorCodec } from "../apps/api/dist/access-operation-cursor.js";
 import { unavailableIngestionRepository } from "../apps/api/dist/ingestion-controller.js";
 import type { XlsxApplicationRepository } from "../apps/api/dist/xlsx-ingestion-controller.js";
 import { request as httpRequest } from "node:http";
@@ -36,6 +38,7 @@ import { buildBlockerAgeAdvice, buildPmActionQueue, composeAtlasDetailClaims, co
   ingestionCsvPreviewFormSchema, type AtlasLeadershipAnswer, type OutboundShadowCommand, type OutboundShadowPolicy } from "../packages/domain/dist/index.js";
 import { HealthAssessmentError, ProjectUpdateError } from "../packages/domain/dist/index.js";
 import type {
+  AccessOperationSearchRepository,
   ScheduleAdviceHealthRepository,
   IngestionRepository,
   LeadershipDraft,
@@ -69,6 +72,8 @@ import {
 } from "./fixtures/reconciliation-contract.js";
 
 const customerId = "10000000-0000-4000-8000-000000000001";
+const searchAccessOperations = vi.fn<AccessOperationSearchRepository["search"]>();
+const configuredSearchKey = "A".repeat(42) + "B=";
 const project: Project = {
   id: "30000000-0000-4000-8000-000000000001",
   portfolioId: "20000000-0000-4000-8000-000000000001",
@@ -748,6 +753,7 @@ beforeAll(async () => {
     null,
     replyProviderSelection,
     outboundShadow,
+    new AccessOperationSearch({ search: searchAccessOperations }, configuredSearchKey),
   ));
   check = compileContract(spec);
   await app.listen(0, "127.0.0.1");
@@ -1032,6 +1038,51 @@ it("fails access operation history closed on invalid data and repository errors"
     event: "health.assessed", actor: "synthetic", occurredAt: new Date() }] as never);
   const legacy = await request("/api/audit", 503, operator);
   expect(JSON.stringify(legacy)).not.toContain("health.assessed");
+});
+it("authorizes, validates and limits access operation search across cursor pages", async () => {
+  const path = "/api/access-operations/search";
+  const filters = { actor: "synthetic-private-search-filter", action: "access.granted" as const,
+    from: "2026-09-06T00:00:00.000Z", until: "2026-09-07T00:00:00.000Z" };
+  const occurredAt = new Date("2026-09-06T12:34:56.000Z");
+  const rows = Array.from({ length: 31 }, (_, i) => ({
+    id: "50000000-0000-4000-8000-" + String(31 - i).padStart(12, "0"),
+    event: filters.action, actor: filters.actor, occurredAt,
+  }));
+  const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+  const logs = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await request(path, 401, undefined, "POST", { filters });
+    await request(path, 403, pmoPortfolio, "POST", { filters });
+    await request(path + "?cursor=unexpected", 400, operator, "POST", { filters });
+    expect(searchAccessOperations).not.toHaveBeenCalled();
+    searchAccessOperations.mockResolvedValueOnce(rows).mockResolvedValueOnce(rows.slice(30));
+    const first = await request(path, 200, operator, "POST", { filters });
+    expect(first.entries).toHaveLength(30);
+    expect(first.nextCursor).toMatch(/^v2\./);
+    expect(new AccessOperationCursorCodec("A".repeat(43) + "=")
+      .open(first.nextCursor, { customerId, subject: "operator" }, filters).position)
+      .toEqual({ id: rows[29]?.id, occurredAt: occurredAt.toISOString() });
+    const second = await request(path, 200, operator, "POST", { filters, cursor: first.nextCursor });
+    expect(second).toEqual({ entries: [{ ...rows[30], occurredAt: occurredAt.toISOString() }], nextCursor: null });
+    expect(searchAccessOperations.mock.calls).toEqual([
+      [expect.objectContaining({ customerId, subject: "operator" }), filters, null],
+      [expect.objectContaining({ customerId, subject: "operator" }), filters, { id: rows[29]?.id, occurredAt: occurredAt.toISOString() }],
+    ]);
+    await request(path, 400, operator, "POST", { filters: { ...filters, actor: "different" }, cursor: first.nextCursor });
+    searchAccessOperations.mockResolvedValueOnce([rows[29]!, rows[0]!]);
+    await request(path, 503, operator, "POST", { filters });
+    await request(path, 429, operator, "POST", { filters, cursor: first.nextCursor });
+    expect(searchAccessOperations).toHaveBeenCalledTimes(3);
+    const emitted = logs.mock.calls.map(([entry]) => JSON.parse(entry));
+    expect(emitted).toContainEqual(expect.objectContaining({ event: "audit.access_search.cursor_issued" }));
+    expect(emitted).toContainEqual(expect.objectContaining({ event: "audit.access_search.unavailable" }));
+    expect(JSON.stringify(emitted)).not.toContain(filters.actor);
+    expect(JSON.stringify(emitted)).not.toContain(first.nextCursor);
+  } finally {
+    searchAccessOperations.mockReset();
+    logs.mockRestore();
+    clock.mockRestore();
+  }
 });
 it("returns only valid scheduled retention history to the deployment administrator", async () => {
   const path = "/api/platform/retention-runs";

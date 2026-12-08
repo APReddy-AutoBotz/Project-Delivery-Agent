@@ -1,15 +1,19 @@
 import { z } from "zod";
-import { accessOperationPositionSchema, accessOperationSearchFiltersSchema, recordedWallTimeSchema,
+import { accessOperationPositionSchema, accessOperationSearchFiltersSchema, readAccessOperationSearchRows,
   type AccessOperationSearchRepository, type AccessOperationSearchFilters, type AccessOperationPosition,
   type AccessOperation, type Actor } from "@pdaa/domain";
 import type { PrismaClient as Database } from "./generated/prisma/client.js";
 import { sharedAccessOperationAdmission, type AccessOperationAdmission } from "./access-operation-admission.js";
 
-const rowSchema = z.strictObject({ id: z.uuid(), actor: z.string().min(1).max(512),
-  event: z.enum(["access.granted", "access.revoked"]), occurredAt: recordedWallTimeSchema });
+function isConfirmedPostgresCancellation(error: unknown): boolean {
+  const value = error as { code?: unknown; meta?: {
+    driverAdapterError?: { cause?: { kind?: unknown; code?: unknown; originalCode?: unknown } };
+  } } | null;
+  const cause = value?.meta?.driverAdapterError?.cause;
+  return value?.code === "P2010" && cause?.kind === "postgres" &&
+    cause.code === cause.originalCode && (cause.code === "57014" || cause.code === "55P03");
+}
 
-// Not wired into the application: native concurrency, index and migration
-// verification, operational monitoring and process-recovery tests remain gates.
 export class DatabaseAccessOperationSearchRepository implements AccessOperationSearchRepository {
   constructor(private readonly db: Database, private readonly admission: AccessOperationAdmission = sharedAccessOperationAdmission) {}
 
@@ -21,7 +25,7 @@ export class DatabaseAccessOperationSearchRepository implements AccessOperationS
       if (position && (position.occurredAt < filters.from || position.occurredAt >= filters.until)) throw new Error();
       const lease = this.admission.acquire();
       if (!lease) throw new Error();
-      let resolved = false;
+      let releasePermit = false;
       let result: unknown[] | null;
       try {
         result = await this.db.$transaction(async (tx) => {
@@ -71,21 +75,18 @@ export class DatabaseAccessOperationSearchRepository implements AccessOperationS
           ...parameters,
         );
         }, { isolationLevel: "ReadCommitted", maxWait: 2000, timeout: 6000 });
-        resolved = true; lease.complete();
-      } finally { if (!resolved) lease.poison(); }
-      if (result === null) throw new Error();
-      const rows = z.array(rowSchema).max(31).parse(result);
-      const seen = new Set<string>();
-      let previous = position;
-      for (const row of rows) {
-        const id = row.id.toLowerCase();
-        if ((filters.actor !== undefined && row.actor !== filters.actor) ||
-          (filters.action !== undefined && row.event !== filters.action) ||
-          row.occurredAt < filters.from || row.occurredAt >= filters.until || seen.has(id) ||
-          (previous && (row.occurredAt > previous.occurredAt ||
-            (row.occurredAt === previous.occurredAt && id >= previous.id.toLowerCase())))) throw new Error();
-        seen.add(id); previous = { occurredAt: row.occurredAt, id };
+        releasePermit = true;
+      } catch (error) {
+        // PostgreSQL returned a cancellation or lock timeout for the owned
+        // transaction. A lost connection or client timeout stays uncertain.
+        releasePermit = isConfirmedPostgresCancellation(error);
+        throw error;
+      } finally {
+        if (releasePermit) lease.complete();
+        else lease.poison();
       }
+      if (result === null) throw new Error();
+      const rows = readAccessOperationSearchRows(result, filters, position);
       return rows.map((row) => ({ ...row, occurredAt: new Date(row.occurredAt) }));
     } catch { throw new Error("Access operation search unavailable"); }
   }

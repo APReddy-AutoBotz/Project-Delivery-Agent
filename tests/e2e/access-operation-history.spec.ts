@@ -33,7 +33,60 @@ test("PMO-only sessions do not request customer-wide operation history", async (
   await page.getByRole("button", { name: "PMO administrator" }).click();
   await page.getByRole("button", { name: /Platform & access/ }).click();
   await expect(page.getByText("Operation history is unavailable for this role.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Search operation history" })).toHaveCount(0);
   expect(requests).toBe(0);
+});
+
+test("access search keeps recorded time and does not reuse a cursor after filters change", async ({ page }) => {
+  const path = "/api/access-operations/search";
+  const requests: unknown[] = [];
+  let releaseOlder!: () => void;
+  const older = new Promise<void>((resolve) => { releaseOlder = resolve; });
+  const entry = (n: number, actor: string) => ({
+    id: "50000000-0000-4000-8000-" + String(n).padStart(12, "0"),
+    event: "access.granted", actor, occurredAt: "2026-09-06T12:00:00.000Z",
+  });
+  await page.route("**/api/access-operations", (route) => route.fulfill({ json: [] }));
+  await page.route("**" + path, async (route) => {
+    const request = route.request();
+    expect(request.method()).toBe("POST");
+    expect(new URL(request.url()).search).toBe("");
+    const body = request.postDataJSON();
+    requests.push(body);
+    if (body.cursor) {
+      await older;
+      await route.fulfill({ json: { entries: [entry(1, "synthetic-first")], nextCursor: null } }).catch(() => {});
+    } else if (body.filters.actor === "synthetic-first") {
+      await route.fulfill({ json: { entries: Array.from({ length: 30 }, (_, i) => entry(31 - i, "synthetic-first")), nextCursor: "v2.fixture" } });
+    } else {
+      await route.fulfill({ json: { entries: [entry(3, "synthetic-new")], nextCursor: null } });
+    }
+  });
+  try {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Platform operator" }).click();
+    await page.getByRole("button", { name: /Platform & access/ }).click();
+    await page.getByRole("button", { name: "Search operation history" }).click();
+    const actor = page.getByLabel("Actor", { exact: true });
+    await actor.fill("synthetic-first");
+    await page.getByLabel("Action", { exact: true }).selectOption("access.granted");
+    await page.getByLabel("From (recorded time)").fill("2026-09-06T09:30");
+    await page.getByLabel("Before (recorded time)").fill("2026-09-07T09:30");
+    await page.getByRole("button", { name: "Search operations" }).click();
+    await expect(page.getByText("Recorded time: 2026-09-06 12:00:00.000").first()).toBeVisible();
+    const filters = { actor: "synthetic-first", action: "access.granted", from: "2026-09-06T09:30:00.000Z", until: "2026-09-07T09:30:00.000Z" };
+    expect(requests[0]).toEqual({ filters });
+    await page.getByRole("button", { name: "Older operations" }).click();
+    await expect.poll(() => requests.length).toBe(2);
+    expect(requests[1]).toEqual({ filters, cursor: "v2.fixture" });
+    await actor.fill("synthetic-new");
+    releaseOlder();
+    await expect(page.getByText("synthetic-first", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Older operations" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Search operations" }).click();
+    await expect(page.getByText("synthetic-new", { exact: true })).toBeVisible();
+    expect(requests[2]).toEqual({ filters: { ...filters, actor: "synthetic-new" } });
+  } finally { releaseOlder(); }
 });
 
 test("an impossible recorded date is not normalized into a different date", async ({ page }) => {

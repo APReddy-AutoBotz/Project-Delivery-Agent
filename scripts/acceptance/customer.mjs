@@ -470,6 +470,24 @@ async function browserCheck(afterUpgrade) {
       .getByRole("status")
       .filter({ hasText: afterUpgrade ? "Revoke operation recorded" : "Grant operation recorded" })
       .waitFor();
+    await operator.page.getByRole("button", { name: "Search operation history" }).click();
+    const action = afterUpgrade ? "access.revoked" : "access.granted";
+    const recordedMinute = (dayOffset) => new Date(Date.now() + dayOffset * 86_400_000).toISOString().slice(0, 16);
+    await operator.page.getByLabel("Action", { exact: true }).selectOption(action);
+    await operator.page.getByLabel("From (recorded time)").fill(recordedMinute(-1));
+    await operator.page.getByLabel("Before (recorded time)").fill(recordedMinute(1));
+    const accessSearch = operator.page.waitForResponse((response) =>
+      response.request().method() === "POST" && new URL(response.url()).pathname === "/api/access-operations/search");
+    await operator.page.getByRole("button", { name: "Search operations" }).click();
+    const accessPage = await accessSearch;
+    assert.equal(accessPage.status(), 200);
+    assert.equal(accessPage.headers()["cache-control"], "no-store");
+    assert.equal(new URL(accessPage.url()).search, "");
+    const { entries } = await accessPage.json();
+    assert(entries.length > 0 && entries.every((entry) => entry.event === action));
+    await operator.page.locator(".audit-list").getByText(
+      afterUpgrade ? "Revoke operation recorded" : "Grant operation recorded", { exact: true }).first().waitFor();
+    await operator.page.getByRole("button", { name: "Show recent operations" }).click();
     if (afterUpgrade) {
       await verifyEvidenceProjectRevocation({
         session: savedViewer,
