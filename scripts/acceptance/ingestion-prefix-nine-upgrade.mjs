@@ -115,7 +115,7 @@ export async function verifyIngestionPrefixNineUpgrade(sourceUrl) {
       ssl: false,
     };
     const migrations = readMigrations("packages/data/prisma/migrations");
-    assert.equal(migrations.length, 45);
+    assert.equal(migrations.length, 46);
     assert.equal(migrations[39].name, "202611230001_delivery_concern");
     assert.equal(migrations[40].name, "202611280001_scrum_master_role");
     assert.equal(migrations[41].name, "202611280002_canonical_work_item_capacity");
@@ -181,7 +181,7 @@ export async function verifyIngestionPrefixNineUpgrade(sourceUrl) {
         id: randomUUID(),
         customerId,
         actor: "prefix-nine-manager",
-        event: "prefix9.fixture.created",
+        event: "access.granted",
         correlationId: "prefix-nine-upgrade-fixture",
         detail: { fixture: true },
       },
@@ -209,6 +209,22 @@ export async function verifyIngestionPrefixNineUpgrade(sourceUrl) {
       );
     }
 
+    const searchIndexMigration = migrations.at(-1);
+    assert.equal(searchIndexMigration.name, "202612080001_access_operation_search_indexes");
+    await migrateDatabase(databaseConfig, migrations.slice(0, -1));
+    const blocker = await pool.connect();
+    try {
+      await blocker.query('BEGIN; LOCK TABLE public."AuditEvent" IN ROW EXCLUSIVE MODE');
+      await assert.rejects(migrateDatabase(databaseConfig, migrations), /Migration rolled back/);
+      const { rows: [migrationState] } = await blocker.query(`
+        SELECT (SELECT count(*)::int FROM "_prisma_migrations" WHERE migration_name=$1) AS ledger,
+               to_regclass('public."AuditEvent_access_operation_page_idx"') AS page,
+               to_regclass('public."AuditEvent_access_operation_actor_page_idx"') AS actor`,
+      [searchIndexMigration.name]);
+      assert.deepEqual(migrationState, { ledger: 0, page: null, actor: null });
+    } finally {
+      try { await blocker.query("ROLLBACK"); } finally { blocker.release(); }
+    }
     await migrateDatabase(databaseConfig, migrations);
     await assignSyntheticTableOwners(pool);
     // Match the default function grant that a --no-acl restore must remove.
@@ -227,6 +243,16 @@ export async function verifyIngestionPrefixNineUpgrade(sourceUrl) {
         WHERE schemaname='public' AND tablename='ConnectorWebhookReceipt'
           AND indexname='ConnectorWebhookReceipt_payload_key'`;
       assert.equal(replayIndexes.length, 1);
+      const accessIndexes = await after.$queryRaw`
+        SELECT c.relname AS name, i.indisvalid AS valid, i.indisready AS ready
+        FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
+        WHERE i.indrelid='public."AuditEvent"'::regclass
+          AND c.relname IN ('AuditEvent_access_operation_page_idx', 'AuditEvent_access_operation_actor_page_idx')
+        ORDER BY c.relname COLLATE "C"`;
+      assert.deepEqual(accessIndexes, [
+        { name: "AuditEvent_access_operation_actor_page_idx", valid: true, ready: true },
+        { name: "AuditEvent_access_operation_page_idx", valid: true, ready: true },
+      ]);
       assert.equal(afterTables.length, beforeTables.length + introducedTables.length);
       assert(introducedTables.every((table) => afterTables.includes(table)));
       for (const table of beforeTables) {

@@ -42,16 +42,33 @@ export class DatabaseAccessOperationSearchRepository implements AccessOperationS
           if (attempt[0].locked) { granted = true; break; }
         }
         if (!granted) return null;
+        const parameters = [customerId, filters.from.slice(0, -1), filters.until.slice(0, -1), filters.action ?? null];
+        const bind = (value: string) => `$${parameters.push(value)}`;
+        const actorParameter = filters.actor === undefined ? null : bind(filters.actor);
+        // The digest narrows the index scan. Exact comparison still determines matches.
+        const actorPredicate = actorParameter === null ? "" : `
+             AND pg_catalog.md5(actor) COLLATE "C" = pg_catalog.md5(${actorParameter}::text) COLLATE "C"
+             AND actor COLLATE "C" = ${actorParameter}::text COLLATE "C"`;
+        const cursorPredicate = position === null ? "" : `
+             AND ("occurredAt",id) < (${bind(position.occurredAt.slice(0, -1))}::timestamp,${bind(position.id)}::uuid)`;
+        // Each allowed action contributes at most one lookahead page. Keeping
+        // optional actor and keyset predicates out of OR clauses lets generic
+        // prepared plans use them as index conditions when supplied.
         return tx.$queryRawUnsafe<unknown[]>(
-          `SELECT id, actor, event, to_char("occurredAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "occurredAt"
-           FROM public."AuditEvent"
-           WHERE "customerId"=$1::uuid AND event COLLATE "C" IN ('access.granted','access.revoked')
-             AND "occurredAt">=$2::timestamp AND "occurredAt"<$3::timestamp
-             AND ($4::text IS NULL OR event COLLATE "C"=$4::text COLLATE "C") AND ($5::text IS NULL OR actor COLLATE "C"=$5::text COLLATE "C")
-             AND ($6::timestamp IS NULL OR ("occurredAt",id)<($6::timestamp,$7::uuid))
-           ORDER BY "AuditEvent"."occurredAt" DESC, "AuditEvent".id DESC LIMIT 31`,
-          customerId, filters.from.slice(0, -1), filters.until.slice(0, -1), filters.action ?? null,
-          filters.actor ?? null, position?.occurredAt.slice(0, -1) ?? null, position?.id ?? null,
+          `SELECT page.id, page.actor, page.event,
+             to_char(page."occurredAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "occurredAt"
+           FROM (VALUES ('access.granted'),('access.revoked')) AS selected(event)
+           CROSS JOIN LATERAL (
+             SELECT id, actor, event, "occurredAt"
+             FROM public."AuditEvent"
+             WHERE "customerId"=$1::uuid AND event COLLATE "C" IN ('access.granted','access.revoked')
+               AND event COLLATE "C" = selected.event COLLATE "C"
+               AND "occurredAt">=$2::timestamp AND "occurredAt"<$3::timestamp${actorPredicate}${cursorPredicate}
+             ORDER BY "occurredAt" DESC, id DESC LIMIT 31
+           ) AS page
+           WHERE $4::text IS NULL OR selected.event COLLATE "C" = $4::text COLLATE "C"
+           ORDER BY page."occurredAt" DESC, page.id DESC LIMIT 31`,
+          ...parameters,
         );
         }, { isolationLevel: "ReadCommitted", maxWait: 2000, timeout: 6000 });
         resolved = true; lease.complete();

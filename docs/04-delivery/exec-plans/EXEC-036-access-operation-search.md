@@ -1,7 +1,8 @@
 # EXEC-036: Bounded access-operation search
 
 Status: partial groundwork merged in PR #132. The search repository and cursor
-are not wired into the API or UI, and no index or migration was added.
+remain disconnected from the API and UI. The access index increment follows
+the groundwork and is described below.
 This is a partial step toward FR-AUD-006; project-scoped and general audit search,
 STORY-034, Issue #12 and release acceptance remain open. Original19/20 capture
 remains stopped.
@@ -119,5 +120,37 @@ also passed. Three independent reviewers approved exact public head
 `bca5b4d17118bdf4d8d2f9da715bf8397196d0f5` and ordered parents
 `15846267d3984d9825197235eb4325074af988d1` and that head. The tests do not prove
 query planning and index behavior, separate production database login,
-cancellation, full-stack authentication or browser handling. All integration and
-exposure gates above remain open; no story, issue or release hold is accepted.
+cancellation, full-stack authentication or browser handling.
+
+## Access index increment
+
+For FR-AUD-006 and STORY-034, split each page across the two recorded access
+actions and take up to 31 rows from each ordered index scan. The final merge
+sorts up to 62 candidates and returns at most 31. Both partial indexes lead
+with customer and action. The actor index adds a fixed-size digest and the
+query still checks exact case-sensitive actor equality. The digest is an index
+key only. Optional actor and cursor clauses are omitted when absent so generic
+prepared plans can use the supplied conditions. The cursor still compares the
+recorded wall time and UUID together.
+
+The forward-only migration keeps both index builds in one transaction. It
+applies a two-second lock timeout and a 20-second statement timeout locally to
+that transaction. Schedule the upgrade with application writers stopped because
+regular index builds take a lock that blocks inserts. If packaged migration
+fails, confirm the ledger has no new successful step and neither index exists
+before retrying after the cause is resolved. Recover a failed Prisma development
+deployment from its pre-upgrade database or recreate the disposable development
+database. Retain applied migration files and checksums. A code rollback can
+leave the two ordinary indexes in place.
+
+The local Prisma 7.10 rehearsal on PostgreSQL 17.11 returned SQLSTATE 55P03
+while a writer held the table lock. No index or successful ledger step was
+present. Deploying from the populated pre-upgrade copy produced both valid
+indexes, retained the audit row and left nothing pending on repeat deployment.
+
+The native suite exercises a populated upgrade with a conflicting table lock,
+retry, preserved rows and valid indexes. The search fixture covers dense and
+sparse access events under the restricted API role with a generic prepared plan.
+Packaged backup and restore compare both valid index definitions as part of
+the database projection. Separate-process recovery, cursor admission, monitoring
+and API and browser integration remain required before exposure.

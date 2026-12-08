@@ -315,6 +315,60 @@ describe("Real database and HTTP foundation boundaries", () => {
     }
     expect(await snapshot()).toEqual(before);
   });
+  it("uses access indexes for generic prepared pages and sparse actor filters", async () => {
+    const customer = randomUUID(), other = randomUUID();
+    await db.customer.createMany({ data: [{ id: customer, name: "Synthetic indexed search" }, { id: other, name: "Synthetic unrelated index rows" }] });
+    await db.$executeRaw`
+      INSERT INTO public."AuditEvent" (id, "customerId", actor, event, "correlationId", detail, "occurredAt")
+      SELECT gen_random_uuid(), CASE WHEN n%10=0 THEN ${other}::uuid ELSE ${customer}::uuid END,
+             CASE WHEN n IN (95, 12998, 42999) THEN 'sparse actor' ELSE 'actor ' || (n%2000)::text END,
+             CASE WHEN n%7=0 THEN 'health.assessed' WHEN n%4=0 THEN 'access.revoked' ELSE 'access.granted' END,
+             'synthetic-index', '{}'::jsonb, timestamp '2026-10-16' - n * interval '1 second'
+      FROM generate_series(1, 45000) AS rows(n)`;
+    await db.$executeRaw`ANALYZE public."AuditEvent"`;
+    type PlanNode = {
+      "Index Name"?: string; "Index Cond"?: string; Plans?: PlanNode[];
+    };
+    const plans: PlanNode[] = [];
+    const flatten = (node: PlanNode): PlanNode[] => [node, ...(node.Plans ?? []).flatMap(flatten)];
+    const roleBound = new DatabaseAccessOperationSearchRepository({
+      $transaction: (fn: (tx: unknown) => unknown, options: unknown) => db.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL ROLE pdaa_api`;
+        return fn({
+          $executeRawUnsafe: tx.$executeRawUnsafe.bind(tx),
+          $queryRawUnsafe: async (sql: string, ...args: unknown[]) => {
+            if (sql.includes("CROSS JOIN LATERAL")) {
+              const [explain] = await tx.$queryRawUnsafe<{ "QUERY PLAN": { Plan: PlanNode }[] }[]>(
+                `EXPLAIN (GENERIC_PLAN, FORMAT JSON) ${sql}`);
+              plans.push(explain!["QUERY PLAN"][0]!.Plan);
+            }
+            return tx.$queryRawUnsafe(sql, ...args);
+          },
+        });
+      }, options as never),
+    } as unknown as typeof db, createAccessOperationAdmission());
+    const principal: Actor = { subject: "operator", roles: ["system_admin"], customerId: customer };
+    const filters = { from: "2026-10-15T00:00:00.000Z", until: "2026-10-16T00:00:00.000Z" };
+    const first = await roleBound.search(principal, filters, null);
+    expect(first).toHaveLength(31);
+    expect(new Set(first.map((row) => row.event))).toEqual(new Set(["access.granted", "access.revoked"]));
+    const last = first[29]!;
+    const next = await roleBound.search(principal, filters, { id: last.id, occurredAt: last.occurredAt.toISOString() });
+    expect(next[0]?.id).toBe(first[30]?.id);
+    const sparse = await roleBound.search(principal, { ...filters, actor: "sparse actor" }, null);
+    expect(sparse.map((row) => row.occurredAt.toISOString())).toEqual([95, 12998, 42999].map((seconds) =>
+      new Date(Date.parse(filters.until) - seconds * 1000).toISOString()));
+    expect(await roleBound.search(principal, { ...filters, action: "access.revoked", actor: "missing actor" }, null)).toEqual([]);
+    const matchingIndex = (plan: PlanNode, name: string) => flatten(plan).find((node) => node["Index Name"] === name);
+    for (const plan of plans.slice(0, 2)) {
+      expect(matchingIndex(plan, "AuditEvent_access_operation_page_idx")?.["Index Cond"]).toContain("$1");
+    }
+    expect(matchingIndex(plans[1]!, "AuditEvent_access_operation_page_idx")?.["Index Cond"]).toContain("ROW");
+    for (const plan of plans.slice(2)) {
+      const index = matchingIndex(plan, "AuditEvent_access_operation_actor_page_idx");
+      expect(index?.["Index Cond"]).toContain("md5");
+    }
+  });
   it("lists only this customer's recent recorded access operations under the API role", async () => {
     const one = randomUUID(), other = randomUUID();
     await db.customer.createMany({ data: [

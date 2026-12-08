@@ -23,8 +23,11 @@ it("uses bounded server-side timeouts and parameterized wall-time keyset filters
   expect(f.query.mock.calls.slice(0, 2).map((call) => call[1])).toEqual([actor.customerId, 0]);
   const call = f.query.mock.calls.at(-1) as unknown as unknown[];
   expect(String(call[0])).toContain("event COLLATE \"C\" IN ('access.granted','access.revoked')");
-  expect(String(call[0])).toContain('ORDER BY "AuditEvent"."occurredAt" DESC, "AuditEvent".id DESC LIMIT 31');
-  expect(String(call[0])).toContain('actor COLLATE "C"=$5::text COLLATE "C"');
+  expect(String(call[0])).toContain('ORDER BY "occurredAt" DESC, id DESC LIMIT 31');
+  expect(String(call[0])).toContain('ORDER BY page."occurredAt" DESC, page.id DESC LIMIT 31');
+  expect(String(call[0])).toContain('pg_catalog.md5(actor) COLLATE "C" = pg_catalog.md5($5::text) COLLATE "C"');
+  expect(String(call[0])).toContain('actor COLLATE "C" = $5::text COLLATE "C"');
+  expect(String(call[0])).toContain('AND ("occurredAt",id) < ($6::timestamp,$7::uuid)');
   expect(String(call[0])).not.toContain(filters.actor);
   expect(call.slice(1)).toEqual([actor.customerId, "2026-10-01T00:00:00.000", "2026-11-01T00:00:00.000",
     filters.action, filters.actor, "2026-10-15T00:00:00.123", position.id]);
