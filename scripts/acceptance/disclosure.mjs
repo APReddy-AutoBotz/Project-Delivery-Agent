@@ -103,11 +103,14 @@ export function formatCaptureDiagnostic(value) {
   }
 }
 export function reportIdentityCaptureDiagnostic(stage, capture, emit = console.error) {
-  if (!["initial-login-disclosure", "foundation-browser-disclosure", "loaded-details-disclosure", "loaded-details-before-click-disclosure", "operator-disclosure", "scalar-proof-disclosure"].includes(stage)) return;
+  if (!["initial-login-disclosure", "foundation-browser-disclosure", "loaded-details-disclosure", "loaded-details-before-click-disclosure", "operator-disclosure", "scalar-proof-disclosure", "customer-session-disclosure"].includes(stage)) return;
   let result;
   try { result = formatCaptureDiagnostic(capture?.diagnostic?.()); }
   catch { result = formatCaptureDiagnostic(undefined); }
-  try { emit((stage === "operator-disclosure" ? "SEC-SECRET-001 operator capture diagnostic " : "SEC-AUTH-001 capture diagnostic ") + result); }
+  const prefix = stage === "customer-session-disclosure"
+    ? "SEC-SECRET-001 customer session capture diagnostic "
+    : stage === "operator-disclosure" ? "SEC-SECRET-001 operator capture diagnostic " : "SEC-AUTH-001 capture diagnostic ";
+  try { emit(prefix + result); }
   catch { /* Diagnostics must not replace the original failure. */ }
 }
 
