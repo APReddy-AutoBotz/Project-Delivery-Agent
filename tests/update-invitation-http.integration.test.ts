@@ -1,4 +1,4 @@
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import { fork } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -289,6 +289,22 @@ it("SEC-UPD-003 / AC-UPD-009: expired links are denied and current configured ow
     for (const value of [f.projectId, f.expired.requestId, f.expired.locator, f.expired.body, liveView.project.name, liveView.project.code, f.owner.subject, canary]) {
       expect(get.body).not.toContain(value); expect(post.body).not.toContain(value);
     }
+    // Emulate an invitation authorized just before expiry. PostgreSQL uses its
+    // real, later clock when the cadence audit row would be written.
+    const expiresAt = peers.find(({ locator }) => locator === f.expired.locator)!.expiresAt;
+    const earlier = new Date(expiresAt.getTime() - 1);
+    const clock = vi.spyOn(updates as unknown as { now(tx: unknown): Promise<Date> }, "now");
+    try {
+      clock.mockResolvedValueOnce(earlier);
+      expect((await call(f.expired.locator, false)).status).toBe(200);
+      clock.mockResolvedValueOnce(earlier);
+      const lateCadence = await fetch(`${await app.getUrl()}/api/project-update-invitations/${f.expired.locator}/cadence-requests`, {
+        method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Origin: origin },
+        body: JSON.stringify({ idempotencyKey: randomUUID(), change: { kind: "REASSIGNMENT" } }),
+      });
+      expect(lateCadence.status).toBe(404);
+      expect(await lateCadence.text()).toBe(get.body);
+    } finally { clock.mockRestore(); }
     expect(await snapshot()).toEqual(baseline);
     const scope = { customerId: f.customerId, projectId: f.projectId };
     for (const role of ["project_manager", "team_lead"] as const) {

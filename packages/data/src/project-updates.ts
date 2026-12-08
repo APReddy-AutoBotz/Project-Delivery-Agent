@@ -2359,12 +2359,17 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           !await this.recipientAuthorized(tx, current.customerId, projectId, change.delegateSubject, "OWNER")))
         throw new ProjectUpdateError("INVALID_REQUEST");
       const receiptId = randomUUID();
-      await tx.auditEvent.create({ data: { id: receiptId, customerId: current.customerId, actor: current.subject,
-        event: projectUpdateCadenceRequestEvent, correlationId, occurredAt: asOf,
-        detail: { projectId, requestId: row.requestId, invitationId: row.invitationId,
-          captureIssuanceEpoch: row.issuanceEpoch, idempotencyKey, payloadDigest, change },
-      } });
-      return { receiptId, requestId: row.requestId, receivedAt: iso(asOf), change };
+      const detail = { projectId, requestId: row.requestId, invitationId: row.invitationId, actorKind: "human",
+        captureIssuanceEpoch: row.issuanceEpoch, idempotencyKey, payloadDigest, change };
+      const [saved] = await tx.$queryRaw<Array<{ occurredAt: Date }>>`
+        WITH recording_clock AS MATERIALIZED (SELECT clock_timestamp() AS moment)
+        INSERT INTO public."AuditEvent" (id,"customerId",actor,event,"correlationId",detail,"occurredAt")
+        SELECT ${receiptId}::uuid,${current.customerId}::uuid,${current.subject},${projectUpdateCadenceRequestEvent},
+          ${correlationId},${stringify(detail)}::jsonb,date_trunc('milliseconds',moment)
+        FROM recording_clock WHERE moment<${row.expiresAt} AND moment<${row.purgeAfter}
+        RETURNING "occurredAt"`;
+      if (!saved) throw new ProjectUpdateError("DENIED");
+      return { receiptId, requestId: row.requestId, receivedAt: iso(saved.occurredAt), change };
     }, "ReadCommitted");
   }
 
