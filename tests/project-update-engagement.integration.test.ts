@@ -1384,6 +1384,79 @@ it("FR-UPD-011: the recipient can record cadence requests for their configured P
   expect(await outbox(engagementId)).toEqual(before);
 });
 
+it("FR-UPD-011: authorized reassignment moves the open cycle and its pending stages to the delegate", async () => {
+  const delegateSubject = "synthetic-delegate";
+  const f = await seedEscalationHistory(url, {
+    isolatedCustomer: true, atlasApproval: true, atlasIntake: false, captureLaterStages: false, delegateSubject,
+  });
+  const { customerId, projectId, engagementId } = f;
+  const scope = { customerId, projectId };
+  const owner = f.owner as Actor, admin = f.admin as Actor;
+  const delegate: Actor = { customerId, subject: delegateSubject, roles: ["contributor"] };
+  const boundary = () => ({ globalShadowMode: "false", configuration: f.configuration });
+  const updates = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones, boundary);
+  const status = (await updates.captureHistory(admin, projectId)).engagementStatus!;
+  const initial = await db.projectUpdateEngagement.findUniqueOrThrow({ where: { id: engagementId } });
+  expect((await updates.invitation(owner, f.request.locator)).requestId).toBe(f.request.requestId);
+  const command = { engagementId, expectedAuditEventId: status.auditEventId, action: "REASSIGN" as const,
+    delegateSubject, reason: "The alternate owner is covering this update." };
+  await expect(updates.controlEngagement(owner, projectId, command, randomUUID())).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(updates.controlEngagement(admin, projectId, { ...command, delegateSubject: "unassigned-user" }, randomUUID()))
+    .rejects.toMatchObject({ code: "DENIED" });
+  const pause = await updates.controlEngagement(admin, projectId, {
+    engagementId, expectedAuditEventId: status.auditEventId, action: "PAUSE", reason: "Confirming coverage.",
+  }, randomUUID());
+  const approved = { ...command, expectedAuditEventId: pause.auditEventId };
+  const before = await outbox(engagementId);
+  let failedAtStage = false;
+  const failingDb = { ...apiDatabase, $transaction: (operation: (tx: unknown) => Promise<unknown>, options: unknown) =>
+    apiDatabase.$transaction((tx) => operation(new Proxy(tx as typeof db, {
+      get(target, key) {
+        if (key === "$executeRawUnsafe") return (sql: string, ...args: unknown[]) => {
+          if (sql.startsWith('INSERT INTO public."ProjectUpdateStage"')) {
+            failedAtStage = true;
+            throw new Error("Synthetic replacement-stage failure");
+          }
+          return target.$executeRawUnsafe(sql, ...args);
+        };
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    })), options),
+  };
+  const failing = new DatabaseProjectUpdateRepository(failingDb as never, f.service, f.zones, boundary);
+  await expect(failing.controlEngagement(admin, projectId, approved, randomUUID())).rejects.toThrow();
+  expect(failedAtStage).toBe(true);
+  expect((await updates.captureHistory(admin, projectId)).engagementStatus).toEqual(pause);
+  expect(await outbox(engagementId)).toEqual(before);
+
+  const correlationId = randomUUID();
+  expect(await updates.controlEngagement(admin, projectId, approved, correlationId))
+    .toMatchObject({ engagementId, ownerSubject: delegateSubject, state: "ACTIVE" });
+  const reassigned = await db.projectUpdateEngagement.findUniqueOrThrow({ where: { id: engagementId } });
+  expect(reassigned).toMatchObject({ obligationId: initial.obligationId, generation: initial.generation + 1, ownerSubject: delegateSubject });
+  const preview = await updates.schedulePreview(admin, projectId);
+  expect(preview.events.filter(({ kind }) => kind === "REQUEST" || kind === "REMINDER").map(({ recipientSubject }) => recipientSubject))
+    .toEqual([delegateSubject, delegateSubject, delegateSubject]);
+  const allStages = await stages(engagementId);
+  const replacements = allStages.filter(({ generation }) => generation === reassigned.generation);
+  expect(replacements).toHaveLength(5);
+  expect(replacements.filter(({ recipientRole }) => recipientRole === "OWNER").map(({ recipientSubject }) => recipientSubject))
+    .toEqual(Array.from({ length: 4 }, () => delegateSubject));
+  expect((await outbox(engagementId)).filter(({ id }) => before.some((intent) => intent.id === id && intent.stageId !== f.request.stageId)))
+    .toEqual(Array.from({ length: 4 }, () => expect.objectContaining({ state: "SUPPRESSED", reason: "OWNER_CHANGED", handoffAt: null })));
+  await expect(updates.invitation(owner, f.request.locator)).rejects.toMatchObject({ code: "DENIED" });
+  expect(await processOnBusinessDay(updates)).toBeGreaterThan(0);
+  const requestStage = replacements.find(({ kind }) => kind === "REQUEST")!;
+  const captured = await db.projectUpdateCapturedRequest.findMany({ where: { ...scope, stageId: { in: replacements.map(({ id }) => id) } } });
+  expect(captured).toMatchObject([{ stageId: requestStage.id, recipientSubject: delegateSubject }]);
+  const invitation = await db.projectUpdateInvitation.findFirstOrThrow({ where: { ...scope, requestId: captured[0]!.id } });
+  expect((await updates.invitation(delegate, invitation.locator)).requestId).toBe(captured[0]!.id);
+  expect((await updates.projectWorkflowAudit(admin, projectId, { correlationId })).entries).toContainEqual(expect.objectContaining({
+    actorKind: "human", engagementChange: { action: "REASSIGN", reason: approved.reason, delegateSubject },
+  }));
+});
+
 async function assertCalendarOutcome(engagementId: string) {
   const ids = (await outbox(engagementId)).map((row) => row.id);
   const claimed = await db.projectUpdateDispatchAttempt.findMany({ where: {

@@ -176,6 +176,7 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
       ? `The delivery team still needs an access date and an updated integration forecast for ${jiraIssue.key}.`
       : "CURRENT_SOURCE_B_" + randomUUID();
     const readers = [admin.subject, writer.subject, owner.subject, pm.subject, service];
+    if (delegateSubject) readers.push(delegateSubject);
     if (atlasApproval) readers.push("leader-atlas");
     const append = async (actor, factType, value, originalStatement, observedAt = null) => {
       const fact = await db.projectFact.findFirst({ where: { customerId, projectId, factType } });

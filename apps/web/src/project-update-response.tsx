@@ -489,19 +489,24 @@ export function ProjectUpdateCaptureHistory({ projectId, request, pmoAdmin, admi
     event.preventDefault();
     if (!pmoAdmin || busy || controlPending.current || !current()) return;
     const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value");
-    if (action !== "PAUSE" && action !== "RESUME" && action !== "CLOSE") return;
-    const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
+    if (action !== "PAUSE" && action !== "RESUME" && action !== "CLOSE" && action !== "REASSIGN") return;
+    const form = new FormData(event.currentTarget);
+    const reason = String(form.get("reason") ?? "").trim();
     if (!reason || reason.length > 240) return;
-    const nextState = ({ PAUSE: "PAUSED", RESUME: "ACTIVE", CLOSE: "CLOSED" } as const)[action];
+    const delegateSubject = String(form.get("delegateSubject") ?? "").trim();
+    if (action === "REASSIGN" && !delegateSubject) { setMessage("Enter the new owner’s account ID."); return; }
+    const nextState = ({ PAUSE: "PAUSED", RESUME: "ACTIVE", CLOSE: "CLOSED", REASSIGN: "ACTIVE" } as const)[action];
     controlPending.current = true;
     setBusy(true);
     setMessage("");
     try {
       const result = await request<ProjectUpdateEngagementStatus>(`/projects/${projectId}/project-update-engagement-control`, {
-        method: "POST", body: JSON.stringify({ engagementId: status.engagementId, expectedAuditEventId: status.auditEventId, action, reason }),
+        method: "POST", body: JSON.stringify({ engagementId: status.engagementId, expectedAuditEventId: status.auditEventId,
+          action, reason, ...(action === "REASSIGN" && { delegateSubject }) }),
       }, 4096, undefined, undefined, current, 200);
       if (!result || result.engagementId !== status.engagementId || result.state !== nextState ||
-          typeof result.auditEventId !== "string" || !result.auditEventId || result.auditEventId === status.auditEventId)
+          typeof result.auditEventId !== "string" || !result.auditEventId || result.auditEventId === status.auditEventId ||
+          (action === "REASSIGN" && result.ownerSubject !== delegateSubject))
         throw new Error("Cadence change receipt mismatch");
       if (isCurrentScope()) setMessage("Update cadence change recorded.");
     } catch {
@@ -575,6 +580,7 @@ export function ProjectUpdateCaptureHistory({ projectId, request, pmoAdmin, admi
     {pmoAdmin && engagementStatus && <section aria-label="Update cadence controls">
       <h4>Update cadence</h4>
       <p>Status: {engagementStatus.state === "ACTIVE" ? "Active" : engagementStatus.state === "PAUSED" ? "Paused" : "Closed"}</p>
+      {engagementStatus.ownerSubject && <p>Current owner: {engagementStatus.ownerSubject}</p>}
       {engagementStatus.state !== "CLOSED" && <form key={engagementStatus.auditEventId} onSubmit={(event) => void controlEngagement(event, engagementStatus)}>
         <TextField label="Reason for cadence change" name="reason" required maxLength={240}
           help="The reason will appear in the project workflow audit." disabled={busy} />
@@ -584,6 +590,14 @@ export function ProjectUpdateCaptureHistory({ projectId, request, pmoAdmin, admi
             : <Button type="submit" value="RESUME" disabled={busy || !current()}>Resume requests</Button>}
           <Button type="submit" value="CLOSE" disabled={busy || !current()}>Close current cycle</Button>
         </div>
+        <details>
+          <summary>Reassign this cycle</summary>
+          <TextField name="delegateSubject" label="New owner account ID" disabled={busy} maxLength={200}
+            defaultValue={data?.cadenceRequests?.map(({ change }) => change).find((change) => change.kind === "NOMINATION")?.delegateSubject} />
+          <Button type="submit" value="REASSIGN" disabled={busy || !current()}>
+            {engagementStatus.state === "PAUSED" ? "Reassign and resume" : "Reassign cycle"}
+          </Button>
+        </details>
       </form>}
     </section>}
     {query.isError ? <Message error>Capture history is unavailable for this account.</Message> :

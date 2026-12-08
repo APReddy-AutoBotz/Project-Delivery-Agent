@@ -277,6 +277,7 @@ type EngagementRow = {
   ownerSubject: string; generation: number; state: "ACTIVE" | "PAUSED" | "CLOSED";
   sourceSatisfiedFactTypes: string[];
 };
+type EngagementControlRow = EngagementRow & { auditEventId: string };
 type PendingStage = ProjectUpdateRecipientStageSnapshot & {
   id: string; engagementId: string; generation: number; factTypes: string[];
   outboxId: string; outboxState: "READY" | "CLAIMED"; claimGeneration: number;
@@ -1252,7 +1253,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         latestValidUpdateAt, freshnessThresholdAt, freshnessAssessment };
   }
 
-  private async assessInTransaction(tx: Tx, current: WorkflowAuditActor, id: string, correlationId: string, scheduled: boolean): Promise<PreparedUpdate> {
+  private async assessInTransaction(tx: Tx, current: WorkflowAuditActor, id: string, correlationId: string, scheduled: boolean, refresh = true): Promise<PreparedUpdate> {
       // Match source append/configuration lock order before taking shared fact locks.
       const locked = await tx.$queryRawUnsafe<{ id: string }[]>(
         'SELECT id FROM public."Project" WHERE "customerId"=$1::uuid AND id=$2::uuid FOR UPDATE',
@@ -1446,7 +1447,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         ),
       };
       const prepared = { view, assessmentId, asOf, policy, source };
-      await this.refreshEngagements(tx, current, id, correlationId, prepared);
+      if (refresh) await this.refreshEngagements(tx, current, id, correlationId, prepared);
       return prepared;
   }
 
@@ -1474,21 +1475,25 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
   }
 
   private async recipientAuthorized(tx: Tx, customerId: string, projectId: string, subject: string, role: "OWNER" | "PROJECT_MANAGER") {
+    return Boolean(await this.recipientGrant(tx, customerId, projectId, subject, role));
+  }
+
+  private async recipientGrant(tx: Tx, customerId: string, projectId: string, subject: string, role: "OWNER" | "PROJECT_MANAGER") {
     const rows = await tx.$queryRawUnsafe<{ subject: string }[]>(
       "SELECT subject FROM public.\"ProjectResponsibility\" WHERE \"customerId\"=$1::uuid AND \"projectId\"=$2::uuid AND subject=$3 AND role=$4",
       customerId, projectId, subject, role === "OWNER" ? "RESPONSIBLE_OWNER" : "PROJECT_MANAGER",
     );
-    if (!rows[0]) return false;
-    const grants = await tx.$queryRawUnsafe<{ role: string }[]>(
-      "SELECT g.role FROM public.\"AccessGrant\" g JOIN public.\"Project\" p ON p.\"customerId\"=g.\"customerId\" AND p.id=$2::uuid WHERE g.\"customerId\"=$1::uuid AND g.subject=$3 AND ((g.\"scopeType\"='project' AND g.\"scopeId\"=p.id) OR (g.\"scopeType\"='portfolio' AND g.\"scopeId\"=p.\"portfolioId\")) ORDER BY g.id FOR SHARE OF g",
+    if (!rows[0]) return;
+    const grants = await tx.$queryRawUnsafe<{ id: string; role: string }[]>(
+      "SELECT g.id,g.role FROM public.\"AccessGrant\" g JOIN public.\"Project\" p ON p.\"customerId\"=g.\"customerId\" AND p.id=$2::uuid WHERE g.\"customerId\"=$1::uuid AND g.subject=$3 AND ((g.\"scopeType\"='project' AND g.\"scopeId\"=p.id) OR (g.\"scopeType\"='portfolio' AND g.\"scopeId\"=p.\"portfolioId\")) ORDER BY g.id FOR SHARE OF g",
       customerId, projectId, subject,
     );
     const allowed = role === "PROJECT_MANAGER" ? ["project_manager"]
       : ["project_manager", "portfolio_manager", "pmo_admin", "team_lead", "contributor"];
-    return grants.some((grant) => allowed.includes(grant.role));
+    return grants.find((grant) => allowed.includes(grant.role));
   }
 
-  private async stagePlans(tx: Tx, customerId: string, projectId: string, policy: PolicyRow, dueAt: string) {
+  private async stagePlans(tx: Tx, customerId: string, projectId: string, policy: PolicyRow, dueAt: string, ownerSubject = policy.responsibleSubject) {
     if (!this.zones || this.zones.customerId !== customerId || !this.serviceSubject ||
         !policy.scheduledScanEnabled || policy.scheduledServiceSubject !== this.serviceSubject)
       throw new ProjectUpdateError("UNAVAILABLE");
@@ -1506,20 +1511,20 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       quietHoursStartLocal: policy.quietHoursStartLocal, quietHoursEndLocal: policy.quietHoursEndLocal };
     const request = planProjectUpdateRecipientStage({
       ...base, kind: "REQUEST", ordinal: 0, recipientRole: "OWNER",
-      recipientSubject: policy.responsibleSubject, recipientTimeZone: zoneFor(policy.responsibleSubject), anchorAt: dueAt,
+      recipientSubject: ownerSubject, recipientTimeZone: zoneFor(ownerSubject), anchorAt: dueAt,
     });
     const plans = [request];
     for (const ordinal of policy.reminderBusinessDayOffsets)
       plans.push(planProjectUpdateRecipientStage({
         ...base, kind: "REMINDER", ordinal, recipientRole: "OWNER",
-        recipientSubject: policy.responsibleSubject, recipientTimeZone: zoneFor(policy.responsibleSubject), anchorAt: request.scheduledAt,
+        recipientSubject: ownerSubject, recipientTimeZone: zoneFor(ownerSubject), anchorAt: request.scheduledAt,
       }));
     const configurationActions: ProjectUpdateEngagementView["configurationActions"] = [];
     if (policy.escalationAfterBusinessDays > 0) {
       const ownerEscalation = planProjectUpdateRecipientStage({
         ...base, kind: "ESCALATION", ordinal: policy.escalationAfterBusinessDays,
-        recipientRole: "OWNER", recipientSubject: policy.responsibleSubject,
-        recipientTimeZone: zoneFor(policy.responsibleSubject), anchorAt: request.scheduledAt,
+        recipientRole: "OWNER", recipientSubject: ownerSubject,
+        recipientTimeZone: zoneFor(ownerSubject), anchorAt: request.scheduledAt,
       });
       plans.push(ownerEscalation);
       const pm = policy.escalationRecipientSubject;
@@ -1584,15 +1589,16 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const obligation = prepared.view.obligation;
     if (!obligation || prepared.source.remainingFactTypes.length === 0) return null;
     if (prepared.source.sourceUnknown) throw new ProjectUpdateError("CONFLICT");
-    if (!await this.recipientAuthorized(tx, current.customerId, projectId, prepared.policy.responsibleSubject, "OWNER"))
-      throw new ProjectUpdateError("DENIED");
-    const schedule = await this.stagePlans(tx, current.customerId, projectId, prepared.policy, obligation.dueAt);
     const existing = await tx.$queryRawUnsafe<EngagementRow[]>(
       "SELECT * FROM public.\"ProjectUpdateEngagement\" WHERE \"customerId\"=$1::uuid AND \"projectId\"=$2::uuid AND \"obligationId\"=$3::uuid FOR UPDATE",
       current.customerId, projectId, obligation.id,
     );
     if (existing[0] && existing[0].state !== "ACTIVE") throw new ProjectUpdateError("CONFLICT");
     let engagement = existing[0];
+    const ownerSubject = engagement?.ownerSubject ?? prepared.policy.responsibleSubject;
+    if (!await this.recipientAuthorized(tx, current.customerId, projectId, ownerSubject, "OWNER"))
+      throw new ProjectUpdateError("DENIED");
+    const schedule = await this.stagePlans(tx, current.customerId, projectId, prepared.policy, obligation.dueAt, ownerSubject);
     if (!engagement) {
       const configuration = this.captureConfiguration(current.customerId);
       const mode = configuration ? "CAPTURE" as const : "SHADOW" as const;
@@ -1612,7 +1618,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       engagement = {
         id: randomUUID(), customerId: current.customerId, projectId, obligationId: obligation.id,
         policyRevisionId: prepared.policy.policyRevisionId, policyRevision: prepared.policy.revision,
-        assessmentId: originals[0].assessmentId, ownerSubject: prepared.policy.responsibleSubject,
+        assessmentId: originals[0].assessmentId, ownerSubject,
         generation: 1, state: "ACTIVE", sourceSatisfiedFactTypes: prepared.source.satisfiedFactTypes,
       };
       await tx.$executeRawUnsafe(
@@ -1663,7 +1669,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         prepared.assessmentId, prepared.asOf, auditId, await this.now(tx),
       );
       if (!pending.length || !this.zones || engagement.state === "PAUSED") continue;
-      const schedule = await this.stagePlans(tx, current.customerId, projectId, prepared.policy, prepared.view.obligation.dueAt);
+      const schedule = await this.stagePlans(tx, current.customerId, projectId, prepared.policy, prepared.view.obligation.dueAt, engagement.ownerSubject);
       const replacements: Array<{ stage: PendingStage; plan: ProjectUpdateRecipientStageSnapshot }> = [];
       for (const stage of pending) {
         if (!await this.recipientAuthorized(tx, current.customerId, projectId, stage.recipientSubject, stage.recipientRole)) {
@@ -1748,8 +1754,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
   }
 
   private async currentEngagementStatus(tx: Tx, current: Actor, projectId: string) {
-    const [row] = await tx.$queryRaw<Array<ProjectUpdateEngagementStatus & { obligationId: string }>>`
-      SELECT e.id AS "engagementId",e.state,e."auditEventId",e."obligationId"
+    const [row] = await tx.$queryRaw<EngagementControlRow[]>`
+      SELECT e.*
       FROM public."ProjectUpdateEngagement" e
       JOIN public."ProjectUpdateObligation" o
         ON o."customerId"=e."customerId" AND o."projectId"=e."projectId" AND o.id=e."obligationId"
@@ -1768,14 +1774,16 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const parsed = projectUpdateEngagementControlSchema.safeParse(value);
     if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
     const { engagementId, expectedAuditEventId, action, reason } = parsed.data;
-    const state = ({ PAUSE: "PAUSED", RESUME: "ACTIVE", CLOSE: "CLOSED" } as const)[action];
     return this.transaction(async (tx) => {
       try { await authorizeFactProject(tx, actor, projectId, "access"); }
       catch { throw new ProjectUpdateError("DENIED"); }
       const current = await this.currentEngagementStatus(tx, actor, projectId);
-      if (!current || current.engagementId !== engagementId || current.auditEventId !== expectedAuditEventId ||
-          current.state === "CLOSED" || current.state === state)
+      if (!current || current.id !== engagementId || current.auditEventId !== expectedAuditEventId || current.state === "CLOSED")
         throw new ProjectUpdateError("CONFLICT");
+      if (parsed.data.action === "REASSIGN")
+        return this.reassignEngagement(tx, actor, projectId, current, parsed.data.delegateSubject, reason, correlationId);
+      const state = ({ PAUSE: "PAUSED", RESUME: "ACTIVE", CLOSE: "CLOSED" } as const)[parsed.data.action];
+      if (current.state === state) throw new ProjectUpdateError("CONFLICT");
       if (state === "CLOSED") {
         for (const stage of await this.pendingStages(tx, actor, projectId, engagementId))
           await this.suppressStage(tx, actor, projectId, stage, "OBLIGATION_ENDED", correlationId);
@@ -1789,8 +1797,60 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       await tx.$executeRaw`
         UPDATE public."ProjectUpdateEngagement" SET state=${state},"auditEventId"=${auditEventId}::uuid,"changedAt"=clock_timestamp()
         WHERE "customerId"=${actor.customerId}::uuid AND "projectId"=${projectId}::uuid AND id=${engagementId}::uuid`;
-      return { engagementId, state, auditEventId };
+      return { engagementId, state, auditEventId, ownerSubject: current.ownerSubject };
     }, "ReadCommitted");
+  }
+
+  private async reassignEngagement(tx: Tx, actor: Actor, projectId: string, engagement: EngagementControlRow,
+    delegateSubject: string, reason: string, correlationId: string): Promise<ProjectUpdateEngagementStatus> {
+    const { customerId } = actor;
+    if (engagement.ownerSubject === delegateSubject || engagement.generation >= 2147483647)
+      throw new ProjectUpdateError("CONFLICT");
+    const grant = await this.recipientGrant(tx, customerId, projectId, delegateSubject, "OWNER");
+    if (!grant) throw new ProjectUpdateError("DENIED");
+    const prepared = await this.assessInTransaction(tx, actor, projectId, correlationId, false, false);
+    const { obligation, preview } = prepared.view;
+    if (obligation?.id !== engagement.obligationId || !preview || prepared.source.sourceUnknown ||
+        !prepared.source.remainingFactTypes.length) throw new ProjectUpdateError("CONFLICT");
+    const delegate: Actor = { customerId, subject: delegateSubject, roles: [] };
+    const readable = await this.resolveKnownPosition(tx, delegate, projectId, preview.evidence, prepared.policy.requiredFacts);
+    if (readable.length !== preview.evidence.length) throw new ProjectUpdateError("DENIED");
+
+    const predecessorStages = await tx.$queryRaw<Array<{
+      id: string; kind: string; ordinal: number; recipientRole: string; mode: string; state: string;
+    }>>`
+      SELECT s.id,s.kind,s.ordinal,s."recipientRole",s.mode,o.state
+      FROM public."ProjectUpdateStage" s
+      JOIN public."ProjectUpdateOutbox" o ON (o."customerId",o."projectId",o."stageId")=(s."customerId",s."projectId",s.id)
+      WHERE s."customerId"=${customerId}::uuid AND s."projectId"=${projectId}::uuid
+        AND s."engagementId"=${engagement.id}::uuid AND s.generation=${engagement.generation}`;
+    const mode = predecessorStages[0]?.mode;
+    if ((mode !== "SHADOW" && mode !== "CAPTURE") || predecessorStages.some((stage) =>
+      stage.mode !== mode || ["HANDED_OFF", "SENT", "UNKNOWN"].includes(stage.state))) throw new ProjectUpdateError("CONFLICT");
+    if (mode === "CAPTURE") {
+      const configuration = this.captureConfiguration(customerId);
+      if (!configuration || !await this.captureGate(tx, customerId, configuration)) throw new ProjectUpdateError("UNAVAILABLE");
+    }
+    const schedule = await this.stagePlans(tx, customerId, projectId, prepared.policy, obligation.dueAt, delegateSubject);
+    for (const stage of await this.pendingStages(tx, actor, projectId, engagement.id))
+      await this.suppressStage(tx, actor, projectId, stage, "OWNER_CHANGED", correlationId);
+
+    const generation = engagement.generation + 1;
+    const auditEventId = await this.engagementAudit(tx, actor, projectId, correlationId, projectUpdateEngagementControlEvent, {
+      projectId, engagementId: engagement.id, obligationId: obligation.id, action: "REASSIGN", reason,
+      previousOwnerSubject: engagement.ownerSubject, delegateSubject, delegateGrantId: grant.id, generation, actorKind: "human",
+    });
+    await tx.$executeRaw`
+      UPDATE public."ProjectUpdateEngagement" SET state='ACTIVE',"ownerSubject"=${delegateSubject},generation=${generation},
+        "sourceSatisfiedFactTypes"=${prepared.source.satisfiedFactTypes}::text[],"sourceAssessmentId"=${prepared.assessmentId}::uuid,
+        "sourceAssessedAt"=${prepared.asOf},"auditEventId"=${auditEventId}::uuid,"changedAt"=clock_timestamp()
+      WHERE "customerId"=${customerId}::uuid AND "projectId"=${projectId}::uuid AND id=${engagement.id}::uuid`;
+    for (const plan of schedule.plans) {
+      const replaces = predecessorStages.find((stage) => stage.kind === plan.kind && stage.ordinal === plan.ordinal && stage.recipientRole === plan.recipientRole);
+      await this.insertStage(tx, actor, projectId, { ...engagement, generation, ownerSubject: delegateSubject }, plan,
+        prepared.source.remainingFactTypes, auditEventId, replaces?.id ?? null, mode);
+    }
+    return { engagementId: engagement.id, state: "ACTIVE", auditEventId, ownerSubject: delegateSubject };
   }
 
   private async deferStage(tx: Tx, current: Actor, projectId: string, stage: PendingStage, until: string, reason: string, correlationId: string) {
@@ -1870,7 +1930,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     return "CAPTURED" as const;
   }
 
-  private async captureSequenceWait(tx: Tx, current: Actor, projectId: string, stage: PendingStage, policy: PolicyRow) {
+  private async captureSequenceWait(tx: Tx, current: Actor, projectId: string, stage: PendingStage, policy: PolicyRow, ownerSubject: string) {
     if (stage.kind === "REQUEST") return null;
     const beforeOffsets = policy.reminderBusinessDayOffsets.filter((offset) => offset < stage.ordinal);
     const previousOffset = beforeOffsets.length ? Math.max(...beforeOffsets) : 0;
@@ -1879,7 +1939,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const previousOrdinal = pm ? stage.ordinal : previousOffset;
     const rows = await tx.$queryRawUnsafe<{ capturedAt: Date }[]>(
       'SELECT r."capturedAt" FROM public."ProjectUpdateCapturedRequest" r JOIN public."ProjectUpdateStage" s ON s."customerId"=r."customerId" AND s."projectId"=r."projectId" AND s.id=r."stageId" JOIN public."ProjectUpdateOutbox" o ON o."customerId"=s."customerId" AND o."projectId"=s."projectId" AND o."stageId"=s.id JOIN public."ProjectUpdateIssuanceGate" g ON g."customerId"=r."customerId" AND g."issuanceEpoch"=r."issuanceEpoch" WHERE r."customerId"=$1::uuid AND r."projectId"=$2::uuid AND s."engagementId"=$3::uuid AND s.kind=$4 AND s.ordinal=$5 AND s."recipientRole"=\'OWNER\' AND s."recipientSubject"=$6 AND o.state=\'CAPTURED\' AND s.generation<=$7 AND s.generation>=(SELECT max(initial.generation) FROM public."ProjectUpdateStage" initial WHERE initial."customerId"=$1::uuid AND initial."projectId"=$2::uuid AND initial."engagementId"=$3::uuid AND initial.kind=\'REQUEST\' AND initial.generation<=$7) ORDER BY s.generation DESC,r."capturedAt" DESC LIMIT 1',
-      current.customerId, projectId, stage.engagementId, previousKind, previousOrdinal, policy.responsibleSubject, stage.generation,
+      current.customerId, projectId, stage.engagementId, previousKind, previousOrdinal, ownerSubject, stage.generation,
     );
     const asOf = await this.now(tx);
     if (!rows[0]) return iso(new Date(asOf.getTime() + 300000));
@@ -1968,7 +2028,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
                 await this.outboundShadow?.blocks(tx, customerId, projectId, "update-notification"))
               await this.suppressStage(tx, current, projectId, stage, "SHADOW_MODE", correlationId);
             else {
-              const sequenceWait = await this.captureSequenceWait(tx, current, projectId, stage, prepared.policy);
+              const sequenceWait = await this.captureSequenceWait(tx, current, projectId, stage, prepared.policy, engagement.ownerSubject);
               const outcome = sequenceWait ? "UNANSWERED_STAGE_WAIT" :
                 await this.captureStage(tx, current, projectId, stage, prepared, correlationId);
               if (outcome !== "CAPTURED")
@@ -3906,7 +3966,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           CASE WHEN event=${connectorJobOutcomeAuditEvent}
             THEN jsonb_build_object('id', detail->>'jobId', 'outcome', detail->>'outcome') END AS "connectorJob",
           CASE WHEN event=${projectUpdateEngagementControlEvent}
-            THEN jsonb_build_object('action', detail->>'action', 'reason', detail->>'reason') END AS "engagementChange"
+            THEN jsonb_strip_nulls(jsonb_build_object('action', detail->>'action', 'reason', detail->>'reason',
+              'delegateSubject', detail->>'delegateSubject')) END AS "engagementChange"
         ` });
       return projectWorkflowAuditPageSchema.parse({
         ...page, entries: page.entries.map(({ workerJobId, connectorJob, connectorActorKind, engagementChange, ...entry }) => {
@@ -4779,7 +4840,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       return {
         projectId, engagement: engagements[0] ?? null, entries, nextCursor: rows.length > 20 ? rows[19]!.requestId : null,
         ...(cadenceRequests?.length && { cadenceRequests }),
-        ...(status && { engagementStatus: { engagementId: status.engagementId, state: status.state, auditEventId: status.auditEventId } }),
+        ...(status && { engagementStatus: { engagementId: status.id, state: status.state, auditEventId: status.auditEventId,
+          ownerSubject: status.ownerSubject } }),
       };
     });
   }
@@ -4830,7 +4892,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       );
       const engagement = engagements[0];
       if (!engagement || engagement.state !== "ACTIVE" || engagement.generation !== change.expectedEngagementGeneration ||
-          engagement.generation >= 2147483647 || !await this.recipientAuthorized(tx, current.customerId, projectId, policy.responsibleSubject, "OWNER"))
+          engagement.generation >= 2147483647 || !await this.recipientAuthorized(tx, current.customerId, projectId, engagement.ownerSubject, "OWNER"))
         throw new ProjectUpdateError("CONFLICT");
       const hazards = await tx.$queryRawUnsafe<{ id: string }[]>(
         `SELECT s.id FROM public."ProjectUpdateStage" s
@@ -4850,7 +4912,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       if (hazards.length) throw new ProjectUpdateError("CONFLICT");
       const pending = await this.pendingStages(tx, current, projectId, engagement.id);
       for (const stage of pending) await this.suppressStage(tx, current, projectId, stage, "SOURCE_REASSESSMENT_REQUIRED", correlationId);
-      const schedule = await this.stagePlans(tx, current.customerId, projectId, policy, prepared.view.obligation.dueAt);
+      const schedule = await this.stagePlans(tx, current.customerId, projectId, policy, prepared.view.obligation.dueAt, engagement.ownerSubject);
       const auditId = await this.engagementAudit(tx, current, projectId, correlationId,
         "project_update.engagement.capture_approved", { engagementId: engagement.id, generation: engagement.generation + 1,
           policyRevision: policy.revision, mode: "CAPTURE" });
@@ -5048,11 +5110,11 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       } catch { throw new ProjectUpdateError("UNAVAILABLE"); }
       if (assessment.knownPosition.length !== dependencies.length)
         throw new ProjectUpdateError("DENIED");
-      const durable = row.obligationId ? await tx.$queryRawUnsafe<{ id: string }[]>(
-        'SELECT id FROM public."ProjectUpdateEngagement" WHERE "customerId"=$1::uuid AND "projectId"=$2::uuid AND "obligationId"=$3::uuid AND "policyRevisionId"=$4::uuid AND state IN (\'ACTIVE\',\'PAUSED\')',
+      const [durable] = row.obligationId ? await tx.$queryRawUnsafe<{ ownerSubject: string }[]>(
+        'SELECT "ownerSubject" FROM public."ProjectUpdateEngagement" WHERE "customerId"=$1::uuid AND "projectId"=$2::uuid AND "obligationId"=$3::uuid AND "policyRevisionId"=$4::uuid AND state IN (\'ACTIVE\',\'PAUSED\')',
         current.customerId, id, row.obligationId, row.policyRevisionId,
       ) : [];
-      if ((assessment.freshness.state !== "STALE" && durable.length === 0) ||
+      if ((assessment.freshness.state !== "STALE" && !durable) ||
           assessment.obligation?.state !== "OPEN")
         throw new ProjectUpdateError("CONFLICT");
 
@@ -5073,7 +5135,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           iso(sourceDate) !== assessment.freshness.sourceDate ||
           input.freshnessThresholdAt !== iso(dueAt) ||
           dueAt.getTime() !== sourceDate.getTime() + policy.freshnessWindowSeconds * 1000 ||
-          (durable.length === 0 && dueAt.getTime() !== row.dueAt.getTime()) ||
+          (!durable && dueAt.getTime() !== row.dueAt.getTime()) ||
           assessment.freshness.freshnessWindowSeconds !== policy.freshnessWindowSeconds ||
           savedSourceTimeBasis !== sourceTimeBasis ||
           row.assessedAt.getTime() <= row.dueAt.getTime())
@@ -5087,9 +5149,9 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         sourceDate: iso(sourceDate),
         sourceDateField: input.sourceDateField,
         sourceTimeBasis,
-        logicalDueAt: iso(durable.length > 0 ? row.dueAt! : dueAt),
+        logicalDueAt: iso(durable ? row.dueAt : dueAt),
         timeZone: policy.timeZone,
-        responsibleSubject: policy.responsibleSubject,
+        responsibleSubject: durable?.ownerSubject ?? policy.responsibleSubject,
         cadence: policyCadence(policy),
       });
     });

@@ -376,7 +376,8 @@ export function ProjectUpdates({
           ) : (
             <p>Assess the current reporting policy before previewing its schedule.</p>
           )}
-          {schedulePreview && (
+          {schedulePreview && Date.parse(schedulePreview.asOf) >= Date.parse(latestQuery.data.assessedAt) &&
+            schedulePreview.policyRevision === latestQuery.data.policy.revision && (
             <div>
               <p>
                 Assessment {schedulePreview.assessmentId} · policy revision {schedulePreview.policyRevision} ·
@@ -432,7 +433,7 @@ export function ProjectUpdates({
             Freshness threshold: {latestQuery.data.preview.freshnessThresholdAt}.
             Freshness: {latestQuery.data.preview.freshnessState}; completeness: {latestQuery.data.preview.completenessState}.
           </p>
-          <p>Assigned owner: {latestQuery.data.policy.responsibleSubject}. This preview has not been sent.</p>
+          <p>Default policy owner is {latestQuery.data.policy.responsibleSubject}. This preview has not been sent.</p>
           <ul aria-label="Requested update information">
             {latestQuery.data.preview.requiredFacts.map((fact) => (
               <li key={fact.factType}>

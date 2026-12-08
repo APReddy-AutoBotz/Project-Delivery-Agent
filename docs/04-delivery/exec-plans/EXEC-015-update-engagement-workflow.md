@@ -341,6 +341,25 @@ retaining the recorded history. Verify the invitation recipient, retry, project
 scope, reviewer visibility and unchanged fact and dispatch state in the
 existing synthetic fixture.
 
+## Approve an update-cycle reassignment
+
+For FR-UPD-011, FR-ESC-006 and NFR-SEC-001, a scoped PMO administrator can
+reassign the current cycle to another authorized project owner. A paused
+cycle requires the explicit **Reassign and resume** action. The command checks
+the current engagement revision, delegate responsibility, grant and source
+access before it records the reason, suppresses outstanding old-generation
+stages, and prepares a fresh request and cadence for the delegate. Commit the
+owner and generation change, stage replacements and audit together. Keep the
+underlying obligation, current policy and prior responses and attempt history.
+The worker uses the effective engagement owner for the current generation.
+
+Verify scoped denial, rollback on a failed transfer, old invitation denial,
+the delegate's invitation and follow-up schedule, and the same obligation ID
+under the restricted API role. The feature is for existing capture and shadow
+cycles. Revert the controls with their contract while retaining application
+reads and scheduling for any recorded delegates, or resolve active delegated
+cycles before a full application rollback.
+
 ## Completion summary
 
 Pending staged implementation and criterion-specific evidence. Issue #9 remains open; accepted-story totals remain R0 3/5 and R1 2/33.

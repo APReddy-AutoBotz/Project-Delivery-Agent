@@ -52944,28 +52944,70 @@
                             ]
                           },
                           "engagementChange": {
-                            "type": "object",
-                            "properties": {
-                              "action": {
-                                "type": "string",
-                                "enum": [
-                                  "PAUSE",
-                                  "RESUME",
-                                  "CLOSE"
-                                ]
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "action": {
+                                    "type": "string",
+                                    "enum": [
+                                      "PAUSE",
+                                      "RESUME",
+                                      "CLOSE"
+                                    ]
+                                  },
+                                  "reason": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 240,
+                                    "pattern": "^[^\\p{Cc}]+$"
+                                  }
+                                },
+                                "required": [
+                                  "action",
+                                  "reason"
+                                ],
+                                "additionalProperties": false
                               },
-                              "reason": {
-                                "type": "string",
-                                "minLength": 1,
-                                "maxLength": 240,
-                                "pattern": "^[^\\p{Cc}]+$"
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "action": {
+                                    "type": "string",
+                                    "enum": [
+                                      "REASSIGN"
+                                    ]
+                                  },
+                                  "reason": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 240,
+                                    "pattern": "^[^\\p{Cc}]+$"
+                                  },
+                                  "delegateSubject": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200,
+                                    "allOf": [
+                                      {
+                                        "type": "string",
+                                        "pattern": "^\\S(?:[^\\u0000-\\u001f\\u007f]*\\S)?$"
+                                      },
+                                      {
+                                        "type": "string",
+                                        "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "action",
+                                  "reason",
+                                  "delegateSubject"
+                                ],
+                                "additionalProperties": false
                               }
-                            },
-                            "required": [
-                              "action",
-                              "reason"
-                            ],
-                            "additionalProperties": false
+                            ]
                           },
                           "connectorJob": {
                             "type": "object",
@@ -62450,6 +62492,21 @@
                       "type": "string",
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "ownerSubject": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "allOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^\\S(?:[^\\u0000-\\u001f\\u007f]*\\S)?$"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -62737,40 +62794,94 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "action": {
-                    "type": "string",
-                    "enum": [
-                      "PAUSE",
-                      "RESUME",
-                      "CLOSE"
-                    ]
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "PAUSE",
+                          "RESUME",
+                          "CLOSE"
+                        ]
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 240,
+                        "pattern": "^[^\\p{Cc}]+$"
+                      },
+                      "engagementId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "expectedAuditEventId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "reason",
+                      "engagementId",
+                      "expectedAuditEventId"
+                    ],
+                    "additionalProperties": false
                   },
-                  "reason": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 240,
-                    "pattern": "^[^\\p{Cc}]+$"
-                  },
-                  "engagementId": {
-                    "type": "string",
-                    "format": "uuid",
-                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                  },
-                  "expectedAuditEventId": {
-                    "type": "string",
-                    "format": "uuid",
-                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "REASSIGN"
+                        ]
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 240,
+                        "pattern": "^[^\\p{Cc}]+$"
+                      },
+                      "delegateSubject": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "allOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^\\S(?:[^\\u0000-\\u001f\\u007f]*\\S)?$"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+                          }
+                        ]
+                      },
+                      "engagementId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "expectedAuditEventId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "reason",
+                      "delegateSubject",
+                      "engagementId",
+                      "expectedAuditEventId"
+                    ],
+                    "additionalProperties": false
                   }
-                },
-                "required": [
-                  "action",
-                  "reason",
-                  "engagementId",
-                  "expectedAuditEventId"
-                ],
-                "additionalProperties": false
+                ]
               }
             }
           }
@@ -64602,6 +64713,21 @@
                           "type": "string",
                           "format": "uuid",
                           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "ownerSubject": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200,
+                          "allOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^\\S(?:[^\\u0000-\\u001f\\u007f]*\\S)?$"
+                            },
+                            {
+                              "type": "string",
+                              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+                            }
+                          ]
                         }
                       },
                       "required": [
