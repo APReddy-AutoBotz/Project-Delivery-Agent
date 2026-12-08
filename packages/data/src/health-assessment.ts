@@ -739,7 +739,7 @@ export class DatabaseHealthAssessmentRepository implements HealthAssessmentRepos
       const revision = (previous?.revision ?? 0) + 1;
       const changedAt = await this.now(tx);
       const auditEventId = randomUUID();
-      const detail = json({ ...policy, revision });
+      const detail = json({ ...policy, revision, actorKind: "human" });
       await tx.$executeRawUnsafe(
         'INSERT INTO public."AuditEvent" (id,"customerId",actor,event,"correlationId",detail,"occurredAt") VALUES ($1::uuid,$2::uuid,$3,\'health.assessment.retention.changed\',$4,$5::jsonb,$6)',
         auditEventId, current.customerId, current.subject, correlationId, detail, changedAt,
@@ -923,6 +923,7 @@ export class DatabaseHealthAssessmentRepository implements HealthAssessmentRepos
       const detail = json({
         objectType: "BlockerAgeThresholdPolicy",
         objectId: current.customerId,
+        actorKind: "human",
         minimumBlockerAgeDays: policy.minimumBlockerAgeDays,
         auditRetentionHours: policy.auditRetentionHours,
         revision,
