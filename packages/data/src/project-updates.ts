@@ -1528,12 +1528,13 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       });
       plans.push(ownerEscalation);
       const pm = policy.escalationRecipientSubject;
-      if (pm && await this.recipientAuthorized(tx, customerId, projectId, pm, "PROJECT_MANAGER"))
+      if (!pm || !await this.recipientAuthorized(tx, customerId, projectId, pm, "PROJECT_MANAGER"))
+        configurationActions.push("PM_RECIPIENT_REVOKED");
+      else if (pm !== ownerSubject)
         plans.push(planProjectUpdateRecipientStage({
           ...base, kind: "ESCALATION", ordinal: policy.escalationAfterBusinessDays,
           recipientRole: "PROJECT_MANAGER", recipientSubject: pm, recipientTimeZone: zoneFor(pm), anchorAt: ownerEscalation.scheduledAt,
         }));
-      else configurationActions.push("PM_RECIPIENT_REVOKED");
     }
     return { plans, configurationActions };
   }
@@ -2198,8 +2199,13 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
   }
 
   private async escalationContext(tx: Tx, current: Actor, projectId: string,
-    invitation: CaptureInvitationRow, asOf: Date): Promise<ProjectUpdateEscalationContext | null> {
-    if (invitation.stageKind !== "ESCALATION" || invitation.recipientRole !== "PROJECT_MANAGER")
+    invitation: CaptureInvitationRow, asOf: Date, escalationRecipientSubject: string | null): Promise<ProjectUpdateEscalationContext | null> {
+    if (invitation.stageKind !== "ESCALATION" || invitation.recipientSubject !== escalationRecipientSubject)
+      return null;
+    // A shared recipient has one owner stage. Reading PM history still
+    // requires the PM role and a current project or portfolio grant.
+    if (invitation.recipientRole === "OWNER" &&
+        !await this.actorRecipientAuthorized(tx, current, projectId, "PROJECT_MANAGER"))
       return null;
     const unavailable: ProjectUpdateEscalationContext = {
       asOf: iso(asOf), state: "UNAVAILABLE", impact: "UNKNOWN", originalRequestId: null, entries: [],
@@ -2213,7 +2219,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     }>>(`WITH pm AS (
         SELECT "engagementId","policyRevision",generation FROM public."ProjectUpdateStage"
         WHERE "customerId"=$1::uuid AND "projectId"=$2::uuid AND id=$3::uuid
-          AND kind='ESCALATION' AND "recipientRole"='PROJECT_MANAGER'
+          AND kind='ESCALATION'
       ), anchor AS (
         SELECT r.id,r."capturedAt",s.generation FROM pm
         JOIN public."ProjectUpdateStage" s ON s."customerId"=$1::uuid AND s."projectId"=$2::uuid
@@ -2241,7 +2247,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         AND c."projectId"=r."projectId" AND c."requestId"=r.id
       JOIN public."ProjectUpdatePolicyRevision" p ON p."customerId"=s."customerId"
         AND p."projectId"=s."projectId" AND p.id=s."policyRevisionId"
-      WHERE r.id=anchor.id OR s.kind IN ('REMINDER','ESCALATION')
+      WHERE s.id<>$3::uuid AND (r.id=anchor.id OR s.kind IN ('REMINDER','ESCALATION'))
       ORDER BY s.generation,CASE WHEN r.id=anchor.id THEN 0 ELSE 1 END,r."capturedAt",r.id LIMIT 21`,
     current.customerId, projectId, invitation.stageId);
     // Bound before reading any origin body or querying its source dependencies.
@@ -2294,7 +2300,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
   async invitation(actorValue: Actor, locatorValue: string): Promise<ProjectUpdateRecipientRequestView> {
     const current = parseActor(actorValue);
     return this.transaction(async (tx) => {
-      const { row, projectId, asOf, configuration } = await this.authorizedInvitation(tx, current, locatorValue);
+      const { row, projectId, asOf, configuration, policy } = await this.authorizedInvitation(tx, current, locatorValue);
       const reviewers = row.reviewerSubjects.filter((subject) =>
         configuration.responseReviewerSubjects.includes(subject));
       const responses = await this.responseHistory(tx, current, projectId, row.requestId);
@@ -2330,7 +2336,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         rawResponseReaders: [...new Set([row.recipientSubject, ...reviewers])],
         ...(row.recipientRole === "OWNER" && configuration.responseChoices && { responseChoices: configuration.responseChoices }),
         responses, atlasInterpretation, clarification, cadenceRequest: savedCadence?.receipt,
-        escalationContext: await this.escalationContext(tx, current, projectId, row, asOf),
+        escalationContext: await this.escalationContext(tx, current, projectId, row, asOf, policy.escalationRecipientSubject),
       });
     });
   }

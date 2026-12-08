@@ -1203,6 +1203,33 @@ const outbox = async (engagementId: string) => {
   return db.projectUpdateOutbox.findMany({ where: { stageId: { in: ids } } });
 };
 
+it("FR-ESC-006: a shared owner and PM get one escalation and the authorized PM history", async () => {
+  const f = await seedEscalationHistory(url, { isolatedCustomer: true, sharedRecipient: true });
+  const { customerId, projectId, engagementId, request, reminder, secondReminder, escalation } = f;
+  const capture = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
+    () => ({ globalShadowMode: "false", configuration: f.configuration }));
+  const planned = (await stages(engagementId)).filter(({ kind }) => kind === "ESCALATION");
+  expect(planned).toMatchObject([{ id: escalation.stageId, recipientSubject: f.pm.subject, recipientRole: "OWNER" }]);
+  const intents = await outbox(engagementId);
+  expect(intents).toHaveLength(4);
+  expect(intents.filter(({ stageId }) => stageId === escalation.stageId)).toMatchObject([{ state: "CAPTURED" }]);
+
+  const pmView = await capture.invitation(f.pm as Actor, escalation.locator);
+  expect(pmView.requiredFacts.map(({ factType }) => factType)).toEqual(["project.forecast"]);
+  expect(pmView.escalationContext).toMatchObject({ state: "AVAILABLE", originalRequestId: request.requestId,
+    impact: { baseline: "2026-06-30", forecast: "2026-07-15", movementDays: 15 } });
+  expect(pmView.escalationContext?.entries.map(({ requestId }) => requestId)).toEqual([
+    request.requestId, reminder.requestId, secondReminder.requestId,
+  ]);
+  const ownerView = await capture.invitation(f.owner as Actor, escalation.locator);
+  expect(ownerView.body).toBe(pmView.body);
+  expect(ownerView.escalationContext).toBeNull();
+  await db.accessGrant.deleteMany({ where: { customerId, scopeType: "project", scopeId: projectId,
+    subject: f.pm.subject, role: "project_manager" } });
+  await expect(capture.invitation(f.pm as Actor, escalation.locator)).rejects.toMatchObject({ code: "DENIED" });
+  expect(await capture.invitation(f.owner as Actor, escalation.locator)).toEqual(ownerView);
+});
+
 it("AC-UPD-006: a worker skips due reminders when confirmation commits after project selection", async () => {
   const f = await seedEscalationHistory(url, {
     isolatedCustomer: true, atlasApproval: true, atlasIntake: false, captureLaterStages: false,
