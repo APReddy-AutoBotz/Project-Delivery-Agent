@@ -39,3 +39,17 @@ The existing restricted database-role rehearsal matches both settings changes
 to their request IDs. The threshold test checks both policy revisions, including
 the captured retention windows. The change appends metadata to new audit rows.
 An application rollback leaves previously recorded audit events readable.
+
+## Ingestion proposal policy configuration
+
+For FR-ADM-008 and NFR-PRV-004, a system administrator can load the current
+proposal retention window under **Platform & access** and save a new value in
+whole hours. The read and write recheck the current installation grant using
+the existing retention repository. A save requires the revision the
+administrator loaded, with revision zero for the initial policy. Changes use
+the same transaction and immutable audit record as the existing policy writer.
+
+When another administrator changes the policy, reload it before saving.
+Shortening the window can make existing proposal content eligible for
+permanent cleanup. The web and API changes can be reverted together.
+Previously saved settings continue to drive the established cleanup worker.

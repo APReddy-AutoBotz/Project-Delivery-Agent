@@ -107,11 +107,13 @@ it("commits and replays one reviewed selection without receipt UPDATE privileges
     subject,
     roles: ["pmo_admin"],
   };
-  await api.setRetention(
-    { customerId, subject: subject + "-retention", roles: ["system_admin"] },
-    { retentionHours: 24 },
-    randomUUID(),
-  );
+  const administrator: Actor = {
+    customerId,
+    subject: subject + "-retention",
+    roles: ["system_admin"],
+  };
+  await expect(api.readRetention(administrator, randomUUID())).resolves.toBeNull();
+  await expect(api.setRetention(administrator, { retentionHours: 24 }, randomUUID(), 0)).resolves.toBe(1);
   const configured = await api.configure(
     actor,
     {
@@ -240,14 +242,16 @@ it("commits and replays one reviewed selection without receipt UPDATE privileges
   const originalAudit = await owner.auditEvent.findUniqueOrThrow({
     where: { id: policyBefore.auditEventId },
   });
-  const administrator: Actor = {
-    customerId,
-    subject: subject + "-retention",
-    roles: ["system_admin"],
-  };
   expect(policyBefore).toMatchObject({ retentionHours: 24, revision: 1 });
+  await expect(api.readRetention(administrator, randomUUID())).resolves.toEqual({ retentionHours: 24, revision: 1 });
+  await expect(api.readRetention(actor, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
+  const staleWrite = randomUUID();
+  await expect(api.setRetention(administrator, { retentionHours: 72 }, staleWrite, 0))
+    .rejects.toMatchObject({ code: "STALE_CONFIGURATION" });
+  expect(await owner.auditEvent.count({ where: { customerId, correlationId: staleWrite } })).toBe(0);
+  const retentionChange = randomUUID();
   expect(
-    await api.setRetention(administrator, { retentionHours: 48 }, randomUUID()),
+    await api.setRetention(administrator, { retentionHours: 48 }, retentionChange, 1),
   ).toBe(2);
   const policyAfter = await owner.ingestionRetentionPolicy.findUniqueOrThrow({
     where: { customerId },
@@ -270,9 +274,11 @@ it("commits and replays one reviewed selection without receipt UPDATE privileges
   ).toMatchObject({
     actor: administrator.subject,
     event: "ingestion.retention.changed",
+    correlationId: retentionChange,
     occurredAt: policyAfter.changedAt,
     detail: { retentionHours: 48, revision: 2 },
   });
+  await expect(api.readRetention(administrator, randomUUID())).resolves.toEqual({ retentionHours: 48, revision: 2 });
   expect(
     await api.readReceipt(actor, { sourceId, receiptId: first.receiptId }),
   ).toEqual(read);

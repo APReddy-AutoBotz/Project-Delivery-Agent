@@ -306,6 +306,13 @@ export const ingestionReceiptReadSchema = z
 export const ingestionRetentionSchema = z
   .object({ retentionHours: z.number().int().min(1).max(2_147_483_647) })
   .strict();
+export const ingestionRetentionPolicySchema = ingestionRetentionSchema.extend({
+  revision: z.number().int().min(1).max(2_147_483_647),
+});
+export const ingestionRetentionChangeSchema = ingestionRetentionSchema.extend({
+  expectedRevision: z.number().int().min(0).max(2_147_483_647),
+});
+export type IngestionRetentionPolicy = z.infer<typeof ingestionRetentionPolicySchema>;
 
 // Persistence is a narrow service port. Callers supply user intent and validated
 // actor identity; database implementations recheck current grants and source ACL.
@@ -387,10 +394,15 @@ export interface IngestionRepository {
     code: z.infer<typeof ingestionHealthCodeSchema>,
     correlationId: string,
   ): Promise<void>;
+  readRetention(
+    actor: import("./actor.js").Actor,
+    correlationId: string,
+  ): Promise<IngestionRetentionPolicy | null>;
   setRetention(
     actor: import("./actor.js").Actor,
     input: z.infer<typeof ingestionRetentionSchema>,
     correlationId: string,
+    expectedRevision?: number,
   ): Promise<number>;
   purgeExpired(actor: import("./actor.js").Actor): Promise<number>;
 }

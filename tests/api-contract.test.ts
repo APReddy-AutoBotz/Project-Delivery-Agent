@@ -309,6 +309,8 @@ function ingestionReadReceipt(kind: "CSV_PREVIEW" | "CSV_REVIEWED_IMPORT", id: s
 }
 const ingestionRepository: IngestionRepository = {
   ...unavailableIngestionRepository,
+  readRetention: vi.fn(async () => null),
+  setRetention: vi.fn(async () => 1),
   listSources: vi.fn(async () => ingestionConfigured ? [ingestionSource] : []),
   configure: vi.fn(async () => {
     ingestionConfigured = true;
@@ -1553,6 +1555,18 @@ it("CI-FND-001: every actual serialized success matches its published schema and
     { expectedAssignmentRevision: 1, idempotencyKey: "scalar-assignment-http" },
   );
   await request("/api/ingestion/sources", 200, pmoPortfolio);
+  const retentionPath = "/api/ingestion/retention";
+  expect(await request(retentionPath, 200, operator)).toBeNull();
+  await request(retentionPath, 401);
+  await request(retentionPath, 403, pmoPortfolio);
+  await request(retentionPath, 403, pmoPortfolio, "POST", { retentionHours: 24, expectedRevision: 0 });
+  await request(retentionPath, 400, operator, "POST", { retentionHours: 24 });
+  const retentionCommand = { retentionHours: 24, expectedRevision: 0 };
+  check.request("POST", retentionPath, retentionCommand);
+  expect(await request(retentionPath, 200, operator, "POST", retentionCommand)).toEqual({ retentionHours: 24, revision: 1 });
+  expect(ingestionRepository.setRetention).toHaveBeenCalledWith(
+    expect.objectContaining({ customerId, subject: "operator" }), { retentionHours: 24 }, expect.any(String), 0,
+  );
   check.request("POST", "/api/ingestion/sources/configuration", ingestionConfiguration);
   await request("/api/ingestion/sources/configuration", 201, pmoPortfolio, "POST", ingestionConfiguration);
   await request("/api/ingestion/sources", 200, pmoPortfolio);
