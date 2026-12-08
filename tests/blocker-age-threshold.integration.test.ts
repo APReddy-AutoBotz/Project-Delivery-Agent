@@ -111,6 +111,7 @@ describe("EXEC-011 customer blocker-age threshold persistence", () => {
       {
         objectType: "BlockerAgeThresholdPolicy",
         objectId: customerId,
+        actorKind: "human",
         minimumBlockerAgeDays: 30,
         auditRetentionHours: 720,
         revision: 1,
@@ -118,6 +119,7 @@ describe("EXEC-011 customer blocker-age threshold persistence", () => {
       {
         objectType: "BlockerAgeThresholdPolicy",
         objectId: customerId,
+        actorKind: "human",
         minimumBlockerAgeDays: 15,
         auditRetentionHours: 96,
         revision: 2,

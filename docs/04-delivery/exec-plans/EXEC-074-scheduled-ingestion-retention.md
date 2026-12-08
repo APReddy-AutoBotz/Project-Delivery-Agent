@@ -19,3 +19,15 @@ Deploy migration `202612070001_scoped_health_retention` with its matching worker
 FR-AUD-003, FR-AUD-007 and NFR-PRV-004 require attributable, reviewable cleanup evidence. An authenticated `system_admin` can call `GET /api/platform/retention-runs` to see up to 30 changed batches from the last 30 days for their deployment. The response includes the worker identity, job and correlation IDs, time, and the allowed counters for health, ingestion proposal and update request or response content. Each summary covers work that committed. A sweep that finds no expired data produces no entry.
 
 The API uses the existing audit table. Its query returns only the three scheduled worker event types and projects only the permitted metadata. Reverting the API addition removes the read path while stored audit evidence remains available.
+
+## Health policy actor attribution
+
+FR-AUD-003 and AC-AUD-001 require the ledger to distinguish administrators
+from workers. Health assessment retention and blocker-age threshold changes
+record the human administrator alongside the verified subject and request ID.
+The scheduled cleanup records its separate worker identity and job ID.
+
+The existing restricted database-role rehearsal matches both settings changes
+to their request IDs. The threshold test checks both policy revisions, including
+the captured retention windows. The change appends metadata to new audit rows.
+An application rollback leaves previously recorded audit events readable.

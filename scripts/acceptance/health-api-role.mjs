@@ -75,8 +75,20 @@ export async function verifyHealthApiRoleAfterGrantReapply(db, expectedDatabase,
     }, options),
   };
   const health = new DatabaseHealthAssessmentRepository(api);
-  await health.setRetention(admin, { contentRetentionHours: 24, auditRetentionHours: 48, idempotencyRetentionHours: 72 }, randomUUID());
-  await health.setBlockerAgeThresholdPolicy(admin, { expectedRevision: 0, minimumBlockerAgeDays: 5, auditRetentionHours: 720 }, randomUUID());
+  const retentionRequest = randomUUID(), thresholdRequest = randomUUID();
+  await health.setRetention(admin, { contentRetentionHours: 24, auditRetentionHours: 48, idempotencyRetentionHours: 72 }, retentionRequest);
+  await health.setBlockerAgeThresholdPolicy(admin, { expectedRevision: 0, minimumBlockerAgeDays: 5, auditRetentionHours: 720 }, thresholdRequest);
+  const policyAudits = await db.auditEvent.findMany({ where: { customerId, correlationId: { in: [retentionRequest, thresholdRequest] } } });
+  assert.equal(policyAudits.length, 2);
+  for (const [correlationId, event] of [
+    [retentionRequest, "health.assessment.retention.changed"],
+    [thresholdRequest, "health.blocker_age.threshold.changed"],
+  ]) {
+    const entry = policyAudits.find((audit) => audit.correlationId === correlationId);
+    assert.equal(entry?.event, event);
+    assert.equal(entry.actor, admin.subject);
+    assert.equal(entry.detail.actorKind, "human");
+  }
   assert.equal((await health.blockerAgeThresholdPolicy(admin)).minimumBlockerAgeDays, 5);
   await health.setScheduleHealthPolicy(admin, projectId, { expectedRevision: 0, timeZone: "UTC", defaultMinimumOverdueDays: 3,
     targetOverrides: [{ targetType: "MILESTONE", targetKey: "MS-1", minimumOverdueDays: 2 },
