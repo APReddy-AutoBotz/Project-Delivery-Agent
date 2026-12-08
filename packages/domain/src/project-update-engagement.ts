@@ -185,6 +185,23 @@ export const projectUpdateEngagementViewSchema = z.strictObject({
 });
 export type ProjectUpdateEngagementView = z.infer<typeof projectUpdateEngagementViewSchema>;
 
+export const projectUpdateEngagementChangeSchema = z.strictObject({
+  action: z.enum(["PAUSE", "RESUME", "CLOSE"]),
+  reason: z.string().trim().min(1).max(240).regex(/^[^\p{Cc}]+$/u),
+});
+export const projectUpdateEngagementControlSchema = projectUpdateEngagementChangeSchema.extend({
+  engagementId: z.uuid(),
+  expectedAuditEventId: z.uuid(),
+});
+export type ProjectUpdateEngagementControl = z.infer<typeof projectUpdateEngagementControlSchema>;
+
+export const projectUpdateEngagementStatusSchema = z.strictObject({
+  engagementId: z.uuid(),
+  state: projectUpdateStageGateInputSchema.shape.engagementState,
+  auditEventId: z.uuid(),
+});
+export type ProjectUpdateEngagementStatus = z.infer<typeof projectUpdateEngagementStatusSchema>;
+
 export const projectUpdateZoneConfigurationSchema = z.strictObject({
   customerId: z.uuid(),
   customerTimeZone: projectUpdateRecipientStageInputSchema.shape.customerTimeZone,

@@ -1,10 +1,57 @@
 // FR-UPD-006 / NFR-SEC-005: isolated UI contract fixtures, not native API proof.
 import { test, expect, type Page } from "@playwright/test";
+import { randomUUID } from "node:crypto";
 import { projectUpdateClarificationQuestion, type ProjectUpdateResponseSubmission } from "../../packages/domain/src/project-update-capture.js";
 const locator = "20000000-0000-4000-8000-000000000001";
 const customerId = "10000000-0000-4000-8000-000000000001";
 const responseId = "30000000-0000-4000-8000-000000000001";
 const correctedResponseId = "30000000-0000-4000-8000-000000000002";
+
+test("FR-ESC-007: a PMO administrator can control the current update cycle", async ({ page }) => {
+  const project = { id: locator, portfolioId: responseId, code: "CADENCE", name: "Cadence test", reportedStatus: "UNKNOWN" };
+  const prefix = `/api/projects/${project.id}`;
+  const nextStates = { PAUSE: "PAUSED", RESUME: "ACTIVE", CLOSE: "CLOSED" } as const;
+  let engagementStatus = { engagementId: correctedResponseId, auditEventId: randomUUID(), state: "ACTIVE" } as {
+    engagementId: string; auditEventId: string; state: "ACTIVE" | "PAUSED" | "CLOSED";
+  };
+  const actions: string[] = [];
+  await page.route("**/api/**", async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const respond = (value: unknown) => route.fulfill({ json: value });
+    if (pathname === "/api/auth/config") return respond({ mode: "development", dataMode: "synthetic", scope: "openid profile" });
+    if (pathname === "/api/auth/development") return respond({ token: "synthetic-browser-token" });
+    if (pathname === "/api/me") return respond({ customerId, subject: "pmo-portfolio", roles: ["pmo_admin"] });
+    if (pathname === "/api/projects") return respond([project]);
+    if (pathname === prefix) return respond(project);
+    if (pathname === `${prefix}/project-update-policy` || pathname === `${prefix}/project-update-assessments/latest`) return respond(null);
+    if (pathname === `${prefix}/project-update-capture-history`)
+      return respond({ projectId: project.id, engagement: null, engagementStatus, entries: [], nextCursor: null });
+    if (pathname === `${prefix}/project-update-engagement-control`) {
+      const { action, ...target } = route.request().postDataJSON() as { action: keyof typeof nextStates } & Record<string, string>;
+      expect(route.request().method()).toBe("POST");
+      expect(target).toEqual({
+        engagementId: engagementStatus.engagementId, expectedAuditEventId: engagementStatus.auditEventId, reason: "Approved cadence change",
+      });
+      actions.push(action);
+      engagementStatus = { ...engagementStatus, auditEventId: randomUUID(), state: nextStates[action] };
+      return respond(engagementStatus);
+    }
+    return route.fulfill({ status: 404, json: {} });
+  });
+
+  await page.goto(`/?project=${project.id}`);
+  await page.getByRole("button", { name: "PMO administrator" }).click();
+  const controls = page.getByRole("region", { name: "Update cadence controls" });
+  await expect(controls.getByText("Status: Active")).toBeVisible();
+  for (const [button, status] of [["Pause requests", "Paused"], ["Resume requests", "Active"], ["Close current cycle", "Closed"]]) {
+    await controls.getByRole("textbox", { name: "Reason for cadence change" }).fill("Approved cadence change");
+    await controls.getByRole("button", { name: button }).click();
+    await expect(controls.getByText(`Status: ${status}`)).toBeVisible();
+  }
+  await expect(controls.getByRole("button")).toHaveCount(0);
+  expect(actions).toEqual(["PAUSE", "RESUME", "CLOSE"]);
+});
+
 async function fixture(page: Page, { expireSoon = false, history = false, responseChoices, role = "contributor" }:
   { expireSoon?: boolean; history?: boolean; responseChoices?: string[]; role?: "contributor" | "team_lead" } = {}) {
   const submissions: ProjectUpdateResponseSubmission[] = [];

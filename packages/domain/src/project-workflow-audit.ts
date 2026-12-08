@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { canonicalSubjectSchema } from "./canonical-project.js";
+import { projectUpdateEngagementChangeSchema } from "./project-update-engagement.js";
 import { projectAuditFilters, projectReportAuditPageSize, validProjectAuditWindow } from "./project-management-draft.js";
 
 export const projectDispatchAuditEvents = [
@@ -24,6 +25,7 @@ export const scheduledReportAuditEvents = {
 } as const;
 
 export const connectorJobOutcomeAuditEvent = "ingestion.connector_job.outcome";
+export const projectUpdateEngagementControlEvent = "project_update.engagement.controlled";
 
 export const replyInterpretationAuditEvents = {
   started: "project_update.response.interpretation_started",
@@ -35,6 +37,7 @@ export const replyInterpretationAuditEvents = {
 export const projectWorkflowAuditEvents = [
   "project_update.policy.changed",
   "project_update.assessed",
+  projectUpdateEngagementControlEvent,
   "outbound.project_shadow.changed",
   "project_update.response.recorded",
   "project_update.response.status_confirmed",
@@ -76,6 +79,7 @@ export const projectWorkflowAuditPageSchema = z.strictObject({
     workerJobId: workflowJobIdSchema.optional(),
     actorKind: z.enum(["human", "service", "worker"]).optional(),
     aiAssisted: z.literal(true).optional(),
+    engagementChange: projectUpdateEngagementChangeSchema.optional(),
     connectorJob: z.strictObject({
       id: z.uuid(),
       outcome: z.enum(["PAGE_COMMITTED", "CURSOR_RESET"]),

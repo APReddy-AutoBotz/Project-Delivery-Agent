@@ -1254,6 +1254,86 @@ it("AC-UPD-006: a worker skips due reminders when confirmation commits after pro
   expect(await db.projectUpdateCapturedRequest.count({ where: scope })).toBe(1);
 });
 
+it("FR-ESC-007: an authorized PMO pauses, resumes and closes the current update cycle", async () => {
+  const f = await seedEscalationHistory(url, {
+    isolatedCustomer: true, atlasApproval: true, atlasIntake: false, captureLaterStages: false,
+  });
+  const { customerId, projectId, engagementId } = f;
+  const scope = { customerId, projectId };
+  const admin = f.admin as Actor, owner = f.owner as Actor;
+  const boundary = () => ({ globalShadowMode: "false", configuration: f.configuration });
+  const updates = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones, boundary);
+  const status = async () => (await updates.captureHistory(admin, projectId)).engagementStatus!;
+  const initial = await status();
+  expect(initial).toMatchObject({ engagementId, state: "ACTIVE" });
+  const pause = { engagementId, expectedAuditEventId: initial.auditEventId, action: "PAUSE" as const, reason: "Owner unavailable." };
+  expect((await updates.captureHistory(owner, projectId)).engagementStatus).toBeUndefined();
+  await expect(updates.controlEngagement(owner, projectId, pause, randomUUID())).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(updates.controlEngagement({ ...admin, subject: "unassigned-pmo" }, projectId, pause, randomUUID()))
+    .rejects.toMatchObject({ code: "DENIED" });
+  await expect(updates.controlEngagement(admin, projectId, { ...pause, reason: " " }, randomUUID()))
+    .rejects.toMatchObject({ code: "INVALID_REQUEST" });
+  const pauseRequest = randomUUID();
+  expect(await updates.controlEngagement(admin, projectId, pause, pauseRequest)).toMatchObject({ state: "PAUSED" });
+  await expect(updates.controlEngagement(admin, projectId, pause, randomUUID())).rejects.toMatchObject({ code: "CONFLICT" });
+  await expect(updates.invitation(owner, f.request.locator)).rejects.toMatchObject({ code: "DENIED" });
+  expect(await updates.processEngagements(1)).toBeGreaterThan(0);
+  expect(await outbox(engagementId)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ state: "READY", reason: "ENGAGEMENT_PAUSED", handoffAt: null }),
+  ]));
+  expect(await db.projectUpdateCapturedRequest.count({ where: scope })).toBe(1);
+
+  const paused = await status();
+  expect(paused.state).toBe("PAUSED");
+  const resumed = await updates.controlEngagement(admin, projectId, {
+    engagementId, expectedAuditEventId: paused.auditEventId, action: "RESUME", reason: "Owner has returned.",
+  }, randomUUID());
+  expect(resumed.state).toBe("ACTIVE");
+  expect((await updates.invitation(owner, f.request.locator)).requestId).toBe(f.request.requestId);
+
+  const closed = await updates.controlEngagement(admin, projectId, {
+    engagementId, expectedAuditEventId: resumed.auditEventId, action: "CLOSE", reason: "This cycle is complete.",
+  }, randomUUID());
+  expect(closed).toEqual(await status());
+  expect(closed.state).toBe("CLOSED");
+  const intents = (await outbox(engagementId)).filter((row) => row.stageId !== f.request.stageId);
+  expect(intents).toHaveLength(4);
+  expect(intents.every((intent) => intent.state === "SUPPRESSED" && intent.reason === "OBLIGATION_ENDED" && !intent.handoffAt)).toBe(true);
+  await expect(updates.invitation(owner, f.request.locator)).rejects.toMatchObject({ code: "DENIED" });
+  await expect(updates.controlEngagement(admin, projectId, {
+    engagementId, expectedAuditEventId: closed.auditEventId, action: "RESUME", reason: "Reopen old cycle.",
+  }, randomUUID())).rejects.toMatchObject({ code: "CONFLICT" });
+  expect((await updates.latest(admin, projectId))?.obligation).toBeNull();
+  expect((await updates.assess(admin, projectId, randomUUID())).obligation).toBeNull();
+  expect(await db.projectUpdateCapturedRequest.count({ where: scope })).toBe(1);
+  expect((await updates.projectWorkflowAudit(admin, projectId, { correlationId: pauseRequest })).entries).toMatchObject([
+    { id: expect.any(String), actorKind: "human", engagementChange: { action: "PAUSE", reason: pause.reason } },
+  ]);
+
+  const oldCycle = await db.projectUpdateEngagement.findUniqueOrThrow({ where: { id: engagementId } });
+  const refreshedAt = new Date(oldCycle.changedAt.getTime() + 1000);
+  const facts = new DatabaseProjectFactRepository(birthDatabase(undefined, refreshedAt) as never);
+  for (const [factType, value] of [
+    ["project.status", { type: "text", value: "Access review completed." }],
+    ["project.forecast", { type: "date", value: "2026-12-15" }],
+  ] as const) {
+    const fact = await db.projectFact.findFirstOrThrow({ where: { ...scope, factType } });
+    await facts.appendHumanStatement(admin, { projectId, factType, value, expectedRevision: fact.revision,
+      idempotencyKey: randomUUID(), effectiveAt: refreshedAt.toISOString(), originalStatement: "Authorized follow-up update." },
+    { correlationId: randomUUID() });
+  }
+  // The scheduler missed the entire fresh period after the new update.
+  const clock = vi.spyOn(updates as unknown as { now(tx: unknown): Promise<Date> }, "now")
+    .mockResolvedValue(new Date(refreshedAt.getTime() + 8 * 86400000));
+  try {
+    const later = await updates.assess(admin, projectId, randomUUID());
+    expect(later.freshness).toMatchObject({ state: "STALE", sourceDate: refreshedAt.toISOString() });
+    expect(later.obligation).toMatchObject({ id: expect.any(String), state: "OPEN" });
+    expect(later.obligation?.id).not.toBe(oldCycle.obligationId);
+    expect(await status()).toBeUndefined();
+  } finally { clock.mockRestore(); }
+});
+
 async function assertCalendarOutcome(engagementId: string) {
   const ids = (await outbox(engagementId)).map((row) => row.id);
   const claimed = await db.projectUpdateDispatchAttempt.findMany({ where: {
