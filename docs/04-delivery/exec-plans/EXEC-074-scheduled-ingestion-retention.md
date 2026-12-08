@@ -20,6 +20,14 @@ FR-AUD-003, FR-AUD-007 and NFR-PRV-004 require attributable, reviewable cleanup 
 
 The API uses the existing audit table. Its query returns only the three scheduled worker event types and projects only the permitted metadata. Reverting the API addition removes the read path while stored audit evidence remains available.
 
+System administrators can load and refresh the same summaries under **Platform
+& access** in **Scheduled cleanup history**. The view shows the counters for
+each cleanup class, the run time, and the worker and correlation identifiers.
+Loading or refreshing clears the previous display. Unavailable history has
+its own status, separate from a successful read with no changes in the window.
+A browser check covers the three kinds of records and their visibility across
+a role change. Revert the web changes to remove the panel.
+
 ## Health policy actor attribution
 
 FR-AUD-003 and AC-AUD-001 require the ledger to distinguish administrators

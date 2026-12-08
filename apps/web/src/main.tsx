@@ -36,6 +36,7 @@ import { ProjectUpdateResponse } from "./project-update-response.js";
 import { AtlasPmApproval, atlasReviewProjectCode } from "./atlas-update-approval.js";
 import { ProjectAudit } from "./project-audit.js";
 import { AccessOperationRows, AccessOperationSearchPanel, decodeAccessOperations, operationUuid } from "./access-operation-search.js";
+import { RetentionHistory } from "./retention-history.js";
 import { AtlasLeadershipAnswer } from "./atlas-leadership-answer.js";
 import { ProjectLeadershipAnswer } from "./project-leadership-answer.js";
 import { ProjectDelayClarificationReview } from "./project-delay-clarification.js";
@@ -1759,6 +1760,8 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
             <p className="muted">Loading operation history…</p>
           )}
         </section>
+        {actor.roles.includes("system_admin") &&
+          <RetentionHistory key={admissionScope} request={request} isCurrent={isCurrentScope} />}
       </div>
     </>
   );
