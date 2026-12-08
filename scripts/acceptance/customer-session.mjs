@@ -3,6 +3,7 @@
 // fixture interaction, not a recorder exception or a response replacement.
 import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
+import { reportIdentityCaptureDiagnostic } from "./disclosure.mjs";
 
 export async function closeCustomerBrowserSession(
   session,
@@ -58,6 +59,8 @@ export async function closeCustomerBrowserSession(
   } catch (error) {
     cleanupError = error;
   }
+  if (primary || cleanupError)
+    reportIdentityCaptureDiagnostic("customer-session-disclosure", capture);
   if (primary && cleanupError)
     throw new AggregateError(
       [primary, cleanupError],

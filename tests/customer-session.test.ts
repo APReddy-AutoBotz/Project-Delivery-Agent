@@ -80,6 +80,11 @@ function fixture(fault = "none") {
         throw new Error("Original capture failed");
     }),
     {
+      diagnostic: () => ({
+        phase: "inflight",
+        counters: { requests: 1 },
+        request: { method: "GET", resource: "private-source-details" },
+      }),
       close: vi.fn(async () => {
         events.push("recorder-close");
         if (["close", "both"].includes(fault))
@@ -128,16 +133,27 @@ it.each([
   "SEC-SECRET-001: logout/capture failure remains fatal and recorder teardown is attempted (%s)",
   async (fault) => {
     const f = fixture(fault);
-    const result = closeCustomerBrowserSession(f.session, base, issuer);
-    if (fault === "both") {
-      await expect(result).rejects.toMatchObject({
-        name: "AggregateError",
-        errors: [
-          expect.objectContaining({ message: "Original capture failed" }),
-          expect.objectContaining({ message: "Original close failed" }),
-        ],
-      });
-    } else await expect(result).rejects.toThrow();
+    const emit = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const result = closeCustomerBrowserSession(f.session, base, issuer);
+      if (fault === "both") {
+        await expect(result).rejects.toMatchObject({
+          name: "AggregateError",
+          errors: [
+            expect.objectContaining({ message: "Original capture failed" }),
+            expect.objectContaining({ message: "Original close failed" }),
+          ],
+        });
+      } else await expect(result).rejects.toThrow();
+      expect(emit).toHaveBeenCalledTimes(1);
+      const diagnostic = emit.mock.calls[0]?.[0];
+      expect(diagnostic).toContain('customer session capture diagnostic ');
+      expect(diagnostic).toContain('"requests":1');
+      expect(diagnostic).toContain('"resource":"unknown"');
+      expect(diagnostic).not.toContain("private-source-details");
+    } finally {
+      emit.mockRestore();
+    }
     expect(f.session.capture.close).toHaveBeenCalledTimes(1);
     expect(f.events.at(-1)).toBe("recorder-close");
   },
