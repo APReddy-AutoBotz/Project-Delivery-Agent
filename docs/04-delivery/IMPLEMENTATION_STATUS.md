@@ -1,6 +1,6 @@
 # Implementation Status
 
-Updated: 2026-12-07
+Updated: 2026-12-08
 
 ## Accepted implementation completion
 
@@ -207,6 +207,15 @@ security decisions against the verified distribution evidence before signing.
   [Foundation runs](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/workflows/foundation-validation.yml).
 
 ## Latest merged result and current work
+
+For FR-ADM-008, FR-AUD-007 and NFR-PRV-004, Platform now shows scheduled
+cleanup history and lets authorized administrators configure proposal and
+health assessment retention. A shortened health window remains in effect for
+existing assessments after a later increase. The populated upgrade, limited
+database roles, scheduled cleanup and both settings browser cases passed.
+This advances the health assessment and ingestion scope of AC-PRV-002.
+[Operator steps](exec-plans/EXEC-074-scheduled-ingestion-retention.md#configure-retention-and-check-cleanup) ·
+[Verified health retention evidence](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/14#issuecomment-7522782576)
 
 The [delivery signal record](../05-quality/DELIVERY_SIGNAL_ACCEPTANCE.md)
 links the executed blocker-age, overdue, provider-disabled, GOLDEN-002

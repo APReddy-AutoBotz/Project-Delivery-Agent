@@ -87,3 +87,26 @@ receipts must last at least as long as the audit history.
 The existing API-only policy commands continue to accept the three windows.
 The browser requires a fresh load after a conflict or an uncertain save.
 Revert the web and application changes together to roll back the form.
+
+## Configure retention and check cleanup
+
+Open **Platform & access** and choose **Load retention policy** in the panel
+for your role. Enter whole hours and choose **Save retention policy**.
+
+| Role | Panel | Settings |
+| --- | --- | --- |
+| PMO administrator | **Health assessment retention** | Set windows for assessment content, audit history and retry receipts, in that order. Each window must be at least as long as the preceding one. |
+| System administrator | **Ingestion proposal retention** | Set the window for retained proposal content. |
+
+If the policy changed while the form was open, use **Reload retention policy**
+before editing again. Use the same reload to check the current settings if the
+save outcome could not be confirmed.
+
+Shortening a window can make existing content immediately unavailable and
+eligible for permanent cleanup. A longer health window applies to new
+assessments. The scheduled worker processes expired records in batches.
+
+A system administrator can choose **Load cleanup history** under **Scheduled
+cleanup history** to see up to 30 changed batches from the last 30 days. Use
+the worker job and correlation IDs to trace the recorded counts for health
+assessments, source ingestion and project update requests and replies.
