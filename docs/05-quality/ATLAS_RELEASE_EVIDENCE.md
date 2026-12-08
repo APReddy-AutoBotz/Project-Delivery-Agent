@@ -69,13 +69,21 @@ agreement review remain deployment work.
 
 ## Human approval boundary
 
-The existing Atlas interpretation case exercises GOLDEN-014 with an assigned
-PM and an approved provider fixture. The owner confirmation creates a pending
-review for the assigned PM. The completion request supplies grounded fact
-fields. A completion that asks to approve the Jira comment is rejected and
-records the bounded unavailable outcome. Interpretation rejects the PM's
-requests before dispatch. The review stays pending until the assigned PM
-uses the decision service.
+AC-AI-001 and SEC-AI-001 cover the shipped reply and leadership completion
+paths. Both use the operator-configured HTTPS endpoint with no tools or
+functions in the request. The shared adapter rejects tool or function calls
+even when the response contains valid JSON. The leadership route supplies only
+claim slot names, checks the returned order against authorized claims and
+records the outcome. It uses the deterministic order after rejected output.
+[Main provider and API contract checks](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/48160592096/job/147811786492).
+
+In GOLDEN-014, owner confirmation creates a pending Atlas review for the
+assigned PM. The configured provider receives only the approved fact field.
+A completion containing an approval call returns no suggestions and records
+an unavailable outcome. The fact versions, pending decision and dispatch
+history stay intact. Interpretation denies the PM's direct requests before
+provider handoff. The assigned PM can decide through the separate authorized
+human route. [Main native case](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/48160592096/job/147811786371).
 
 ## Jira source projection
 
@@ -85,13 +93,10 @@ still reaches the proposal projection and the worker records the successful
 page with its job and request IDs. The comment is absent from the Jira field
 request, the stored proposal and the job audit. The rehearsal uses the local
 fixture for all Jira traffic. This covers the source-side behavior in
-GOLDEN-007 and FAIL-019. Customer Jira comment ingestion remains gated by OD-014.
-
-The shared completion adapter sends no tools and rejects tool or function calls
-even when the response contains valid output. The leadership route gives the
-model only claim slot names and checks the returned order against the authorized
-claims. It uses the deterministic order after rejected output and records the
-outcome. The PM approval case above covers the separate human decision path.
+GOLDEN-007 and FAIL-019. The shipped completion boundary and stored source
+projection together support AC-AI-001. Customer Jira comment ingestion retains
+the OD-014 gate and requires its own privacy and source-content checks.
+[Main scheduled Jira case](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/48160592096/job/147811786371).
 
 ## Secure invitation and reply proposal acceptance
 
