@@ -5110,11 +5110,11 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       } catch { throw new ProjectUpdateError("UNAVAILABLE"); }
       if (assessment.knownPosition.length !== dependencies.length)
         throw new ProjectUpdateError("DENIED");
-      const durable = row.obligationId ? await tx.$queryRawUnsafe<{ id: string }[]>(
-        'SELECT id FROM public."ProjectUpdateEngagement" WHERE "customerId"=$1::uuid AND "projectId"=$2::uuid AND "obligationId"=$3::uuid AND "policyRevisionId"=$4::uuid AND state IN (\'ACTIVE\',\'PAUSED\')',
+      const [durable] = row.obligationId ? await tx.$queryRawUnsafe<{ ownerSubject: string }[]>(
+        'SELECT "ownerSubject" FROM public."ProjectUpdateEngagement" WHERE "customerId"=$1::uuid AND "projectId"=$2::uuid AND "obligationId"=$3::uuid AND "policyRevisionId"=$4::uuid AND state IN (\'ACTIVE\',\'PAUSED\')',
         current.customerId, id, row.obligationId, row.policyRevisionId,
       ) : [];
-      if ((assessment.freshness.state !== "STALE" && durable.length === 0) ||
+      if ((assessment.freshness.state !== "STALE" && !durable) ||
           assessment.obligation?.state !== "OPEN")
         throw new ProjectUpdateError("CONFLICT");
 
@@ -5135,7 +5135,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           iso(sourceDate) !== assessment.freshness.sourceDate ||
           input.freshnessThresholdAt !== iso(dueAt) ||
           dueAt.getTime() !== sourceDate.getTime() + policy.freshnessWindowSeconds * 1000 ||
-          (durable.length === 0 && dueAt.getTime() !== row.dueAt.getTime()) ||
+          (!durable && dueAt.getTime() !== row.dueAt.getTime()) ||
           assessment.freshness.freshnessWindowSeconds !== policy.freshnessWindowSeconds ||
           savedSourceTimeBasis !== sourceTimeBasis ||
           row.assessedAt.getTime() <= row.dueAt.getTime())
@@ -5149,9 +5149,9 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         sourceDate: iso(sourceDate),
         sourceDateField: input.sourceDateField,
         sourceTimeBasis,
-        logicalDueAt: iso(durable.length > 0 ? row.dueAt! : dueAt),
+        logicalDueAt: iso(durable ? row.dueAt : dueAt),
         timeZone: policy.timeZone,
-        responsibleSubject: policy.responsibleSubject,
+        responsibleSubject: durable?.ownerSubject ?? policy.responsibleSubject,
         cadence: policyCadence(policy),
       });
     });

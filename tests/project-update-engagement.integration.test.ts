@@ -1435,6 +1435,9 @@ it("FR-UPD-011: authorized reassignment moves the open cycle and its pending sta
     .toMatchObject({ engagementId, ownerSubject: delegateSubject, state: "ACTIVE" });
   const reassigned = await db.projectUpdateEngagement.findUniqueOrThrow({ where: { id: engagementId } });
   expect(reassigned).toMatchObject({ obligationId: initial.obligationId, generation: initial.generation + 1, ownerSubject: delegateSubject });
+  const preview = await updates.schedulePreview(admin, projectId);
+  expect(preview.events.filter(({ kind }) => kind === "REQUEST" || kind === "REMINDER").map(({ recipientSubject }) => recipientSubject))
+    .toEqual([delegateSubject, delegateSubject, delegateSubject]);
   const allStages = await stages(engagementId);
   const replacements = allStages.filter(({ generation }) => generation === reassigned.generation);
   expect(replacements).toHaveLength(5);
