@@ -320,6 +320,27 @@ must be withdrawn after use, remove the UI and command route with its contract
 while retaining data-layer closure checks. Resolve paused cycles before removing
 their resume control.
 
+## Recipient cadence requests
+
+For FR-UPD-011, FR-AUD-001/003 and NFR-SEC-001, use the active invitation to
+record an absence date, nomination of another authorized project owner, a
+request that does not apply, or a request for PM reassignment. Treat each
+submission as a request for human review. Keep it out of fact interpretation
+and preserve the current cadence until an authorized workflow command changes
+it. The configured PM and scoped PMO can see the latest requests on the
+existing capture history panel while the engagement and capture context remain
+current. A request contains only its structured choice and the applicable date
+or nominee, with no free-text personal details.
+
+Reuse the project-first invitation guard and the existing append-only audit
+record. A retry of the same invitation command returns its original receipt.
+The future delegate approval must recheck the nominee's current responsibility
+and grant, suppress old-owner intents and schedule the replacement in one
+transaction. This submission path can roll back with its UI and OpenAPI while
+retaining the recorded history. Verify the invitation recipient, retry, project
+scope, reviewer visibility and unchanged fact and dispatch state in the
+existing synthetic fixture.
+
 ## Completion summary
 
 Pending staged implementation and criterion-specific evidence. Issue #9 remains open; accepted-story totals remain R0 3/5 and R1 2/33.

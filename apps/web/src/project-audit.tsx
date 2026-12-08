@@ -24,6 +24,7 @@ const reportEvents = {
 const workflowEvents = {
   "project_update.policy.changed": "Update policy changed",
   "project_update.engagement.controlled": "Update cadence changed",
+  "project_update.recipient_cadence.requested": "Recipient requested a cadence change",
   "project_update.assessed": "Update assessed",
   "outbound.project_shadow.changed": "Project shadow settings changed",
   "project_update.response.recorded": "Reply recorded",

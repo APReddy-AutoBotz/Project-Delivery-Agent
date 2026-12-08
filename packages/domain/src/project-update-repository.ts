@@ -5,7 +5,7 @@ import type { AtlasApprovalView, AtlasCommentAuditPage, AtlasCommentAuditSearch,
   AtlasReportDistributionReceipt } from "./atlas-update-approval.js";
 import type { IngestionReassessmentRetry, IngestionReassessmentItem, IngestionReassessmentPage } from "./ingestion-reassessment.js";
 import type { ProjectUpdateEngagementControl, ProjectUpdateEngagementStatus, ProjectUpdateEngagementView } from "./project-update-engagement.js";
-import type { ProjectUpdateCaptureHistory, ProjectUpdateRecipientRequestView, ProjectUpdateResponseReceipt,
+import type { ProjectUpdateCaptureHistory, ProjectUpdateCadenceRequestReceipt, ProjectUpdateRecipientRequestView, ProjectUpdateResponseReceipt,
   CapturedReplyInterpretation, ProjectUpdateClarificationReceipt, ProjectUpdateFactConfirmationReceipt, ProjectUpdateStatusConfirmationReceipt } from "./project-update-capture.js";
 import type { PortfolioUpdateFreshnessPage, ProjectUpdatePolicyView, ProjectUpdatePolicyChange, ProjectUpdateAssessmentView } from "./project-updates.js";
 import type { ProjectUpdateSchedulePreview } from "./project-update-schedule.js";
@@ -33,6 +33,7 @@ export interface ProjectUpdateRepository {
   processEngagements(limit: number, correlationId?: string, workerJobId?: string): Promise<number>;
   invitation(actor: Actor, locator: string): Promise<ProjectUpdateRecipientRequestView>;
   submitResponse(actor: Actor, locator: string, submission: unknown, correlationId: string): Promise<ProjectUpdateResponseReceipt>;
+  submitCadenceRequest(actor: Actor, locator: string, submission: unknown, correlationId: string): Promise<ProjectUpdateCadenceRequestReceipt>;
   requestCapturedStatusClarification(actor: Actor, projectId: string, request: unknown, correlationId: string): Promise<ProjectUpdateClarificationReceipt>;
   confirmCapturedStatus(actor: Actor, projectId: string, confirmation: unknown, correlationId: string): Promise<ProjectUpdateStatusConfirmationReceipt>;
   confirmCapturedFacts(actor: Actor, projectId: string, confirmation: unknown, correlationId: string): Promise<ProjectUpdateFactConfirmationReceipt>;

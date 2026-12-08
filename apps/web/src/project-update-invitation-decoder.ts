@@ -1,4 +1,5 @@
 import type { atlasCommentLimit, AtlasApprovalView, AtlasCommentReceipt, AtlasDelayAssessment, AtlasLeadershipAnswer, AtlasLeadershipFacts, AtlasManagementOutput, AtlasManagementPreview, AtlasReportDistributionReceipt, AtlasSchedule, LeadershipComparisonField, ProjectDelayCauseConfirmation, ProjectDelayCauseEvidence, ProjectDelayClarification, ProjectDelayClarificationReview, ProjectLeadershipAnswer, ProjectLeadershipFacts, ProjectManagementDraftOutput, ProjectUpdateRecipientRequestView, ProjectUpdateResponseReceipt } from "@pdaa/domain";
+import type { ProjectUpdateCadenceRequestReceipt } from "@pdaa/domain";
 
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const keys = (value: Record<string, unknown>, required: readonly string[], optional: readonly string[] = []) => {
@@ -69,8 +70,18 @@ function escalation(value: unknown, capturedAt: string, stageKind: unknown): boo
   return value.entries.length > 0;
 }
 
+export function decodeCadenceRequestReceipt(value: unknown): ProjectUpdateCadenceRequestReceipt | null {
+  if (!object(value) || !keys(value, ["receiptId", "requestId", "receivedAt", "change"]) ||
+      !uuid(value.receiptId) || !uuid(value.requestId) || !instant(value.receivedAt) || !object(value.change)) return null;
+  const change = value.change;
+  if (change.kind === "ABSENCE" ? !keys(change, ["kind", "until"]) || !date(change.until)
+    : change.kind === "NOMINATION" ? !keys(change, ["kind", "delegateSubject"]) || !subject(change.delegateSubject)
+      : !keys(change, ["kind"]) || (change.kind !== "NOT_APPLICABLE" && change.kind !== "REASSIGNMENT")) return null;
+  return value as ProjectUpdateCadenceRequestReceipt;
+}
+
 export function decodeInvitation(value: unknown): ProjectUpdateRecipientRequestView | null {
-  if (!object(value) || !keys(value, ["requestId", "project", "stageKind", "dueAt", "capturedAt", "expiresAt", "body", "requiredFacts", "rawResponseReaders", "responses"], ["escalationContext", "atlasInterpretation", "clarification", "responseChoices"]) ||
+  if (!object(value) || !keys(value, ["requestId", "project", "stageKind", "dueAt", "capturedAt", "expiresAt", "body", "requiredFacts", "rawResponseReaders", "responses"], ["escalationContext", "atlasInterpretation", "clarification", "responseChoices", "cadenceRequest"]) ||
       !uuid(value.requestId) || !object(value.project) || !keys(value.project, ["id", "code", "name"]) || !uuid(value.project.id) ||
       !label(value.project.code, 160) || !label(value.project.name, 160) || !stage(value.stageKind) ||
       !instant(value.dueAt) || !instant(value.capturedAt) || !instant(value.expiresAt) || typeof value.body !== "string" || !value.body.length || value.body.length > 65536 ||
@@ -79,7 +90,8 @@ export function decodeInvitation(value: unknown): ProjectUpdateRecipientRequestV
         /^[a-z][a-z0-9_.-]{0,95}$/.test(fact.factType) && label(fact.label, 160)) ||
       !dense(value.rawResponseReaders, 0, 33) || !value.rawResponseReaders.every(subject) ||
       !dense(value.responses, 0, 20) || !value.responses.every(response) ||
-      !escalation(value.escalationContext, value.capturedAt, value.stageKind)) return null;
+      !escalation(value.escalationContext, value.capturedAt, value.stageKind) ||
+      (value.cadenceRequest !== undefined && decodeCadenceRequestReceipt(value.cadenceRequest)?.requestId !== value.requestId)) return null;
   const choices = value.responseChoices;
   if (choices !== undefined && (!dense(choices, 1, 12) ||
       !choices.every((choice) => typeof choice === "string" && choice.length > 0 && choice.length <= 200 &&

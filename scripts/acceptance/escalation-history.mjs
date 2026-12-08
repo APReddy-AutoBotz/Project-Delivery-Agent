@@ -12,7 +12,7 @@ import { atlasSpreadsheetDates, reviewAtlasSpreadsheet } from "./atlas-spreadshe
 const { Pool } = createRequire(new URL("../../packages/data/package.json", import.meta.url))("pg");
 
 export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = false, customerId: selectedCustomerId,
-  includeOlderCycle = false, atlasApproval = false, atlasIntake = true, captureLaterStages = true } = {}) {
+  includeOlderCycle = false, atlasApproval = false, atlasIntake = true, captureLaterStages = true, delegateSubject } = {}) {
   const target = new URL(databaseUrl);
   assert(process.env.NODE_ENV !== "production" && process.env.DATA_MODE === "synthetic");
   assert(["localhost", "127.0.0.1"].includes(target.hostname));
@@ -94,6 +94,7 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
     canonical.responsibilities = canonical.responsibilities.map((entry) =>
       entry.role === "PROJECT_MANAGER" ? { ...entry, subject: pm.subject, displayName: "Synthetic escalation PM" }
         : entry.role === "RESPONSIBLE_OWNER" && atlasApproval ? { ...entry, subject: owner.subject } : entry);
+    if (delegateSubject) canonical.responsibilities.push({ role: "RESPONSIBLE_OWNER", subject: delegateSubject, displayName: "Synthetic delegate" });
     const project = await new DatabaseCanonicalProjectRepository(birth).createProject(
       admin, canonical, randomUUID());
     const projectId = project.id;
@@ -102,6 +103,9 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
       ? new DatabaseProjectFactRepository(fixtureCreateTimestamp("factEvidence", "observedAt", lastPmUpdateAt)) : null;
     for (const actor of [owner, pm]) await db.accessGrant.create({ data: {
       customerId, subject: actor.subject, scopeType: "project", scopeId: projectId, role: actor.roles[0],
+    } });
+    if (delegateSubject) await db.accessGrant.create({ data: {
+      customerId, subject: delegateSubject, scopeType: "project", scopeId: projectId, role: "contributor",
     } });
     if (atlasApproval) await db.accessGrant.create({ data: {
       customerId, subject: "leader-atlas", scopeType: "project", scopeId: projectId, role: "leadership",
