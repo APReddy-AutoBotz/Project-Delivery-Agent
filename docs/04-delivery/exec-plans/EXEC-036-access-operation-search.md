@@ -150,7 +150,9 @@ indexes, retained the audit row and left nothing pending on repeat deployment.
 
 The native suite exercises a populated upgrade with a conflicting table lock,
 retry, preserved rows and valid indexes. The search fixture covers dense and
-sparse access events under the restricted API role with a generic prepared plan.
+sparse access events under the restricted API role with a generic prepared plan
+in the separate upgrade database. The reference workload keeps its original
+data and table statistics.
 Packaged backup and restore compare both valid index definitions as part of
 the database projection. Separate-process recovery, cursor admission, monitoring
 and API and browser integration remain required before exposure.

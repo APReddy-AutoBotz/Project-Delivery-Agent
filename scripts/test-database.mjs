@@ -62,7 +62,8 @@ const creator = createDatabase(source.toString());
 await creator.$executeRawUnsafe('CREATE DATABASE "' + databaseName + '"');
 await creator.$disconnect();
 source.pathname = "/" + databaseName;
-const env = { ...process.env, PDAA_DATABASE_URL: source.toString() };
+const env = { ...process.env, PDAA_DATABASE_URL: source.toString(),
+  PDAA_ACCESS_SEARCH_PLAN_DATABASE: prefixNineUpgrade.databaseName };
 function node(args, cwd = process.cwd()) {
   const result = spawnSync(process.execPath, args, {
     cwd,
