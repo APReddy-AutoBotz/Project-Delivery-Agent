@@ -433,7 +433,7 @@ export function ProjectUpdates({
             Freshness threshold: {latestQuery.data.preview.freshnessThresholdAt}.
             Freshness: {latestQuery.data.preview.freshnessState}; completeness: {latestQuery.data.preview.completenessState}.
           </p>
-          <p>Default policy owner is {latestQuery.data.policy.responsibleSubject}. This preview is an unsent draft.</p>
+          <p>Default policy owner is {latestQuery.data.policy.responsibleSubject}. This preview has not been sent.</p>
           <ul aria-label="Requested update information">
             {latestQuery.data.preview.requiredFacts.map((fact) => (
               <li key={fact.factType}>
