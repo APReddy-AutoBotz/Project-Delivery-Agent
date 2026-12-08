@@ -7,14 +7,17 @@ export const { Pool } = createRequire(
 )("pg");
 
 export async function alignSyntheticFixtureOwnership(connection) {
-  const target = assertSyntheticDatabaseUrl(connection);
+  const target = new URL(connection);
   if (
     process.env.NODE_ENV === "production" ||
     process.env.DATA_MODE !== "synthetic" ||
-    !/^\/pdaa_test_[0-9]+$/.test(target.pathname)
+    !/^\/pdaa_(?:test|upgrade9|upgrade24)_[0-9]+$/.test(target.pathname)
   )
     throw new Error("Ownership alignment requires an isolated synthetic database");
 
+  const service = new URL(target);
+  service.pathname = "/pdaa";
+  assertSyntheticDatabaseUrl(service.href, "pdaa");
   const pool = new Pool({ connectionString: target.href });
   try {
     const { rows: [database] } = await pool.query("SELECT current_database() AS name");

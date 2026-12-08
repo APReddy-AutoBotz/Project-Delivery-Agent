@@ -10,6 +10,7 @@ import {
 import { engagementStorageTables, verifyEngagementStoragePrivileges } from "./update-engagement-storage.mjs";
 import { applyBusinessTableGrants } from "../../packages/operations/dist/business-grants.js";
 import { verifyHealthApiRoleAfterGrantReapply } from "./health-api-role.mjs";
+import { alignSyntheticFixtureOwnership } from "./common.mjs";
 
 const { Pool } = createRequire(
   new URL("../../packages/data/package.json", import.meta.url),
@@ -226,9 +227,7 @@ export async function verifyIngestionPrefixNineUpgrade(sourceUrl) {
       try { await blocker.query("ROLLBACK"); } finally { blocker.release(); }
     }
     await migrateDatabase(databaseConfig, migrations);
-    await assignSyntheticTableOwners(pool);
-    await pool.query(`ALTER FUNCTION public.apply_health_retention_policy_deadlines() OWNER TO pdaa_migrate;
-      ALTER FUNCTION public.shorten_health_retention_deadlines(uuid,timestamptz,integer,integer,integer) OWNER TO pdaa_migrate`);
+    await alignSyntheticFixtureOwnership(databaseUrl.toString());
     // Match the default function grant that a --no-acl restore must remove.
     await pool.query("GRANT EXECUTE ON FUNCTION public.purge_expired_health_retention(uuid,text) TO PUBLIC");
     await applyBusinessTableGrants(pool);
