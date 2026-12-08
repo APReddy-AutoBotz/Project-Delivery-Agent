@@ -92,10 +92,10 @@ unrequested synthetic comment in an issue response. The authorized status
 still reaches the proposal projection and the worker records the successful
 page with its job and request IDs. The comment is absent from the Jira field
 request, the stored proposal and the job audit. The rehearsal uses the local
-fixture for all Jira traffic. This covers the source-side behavior in
-GOLDEN-007 and FAIL-019. The shipped completion boundary and stored source
-projection together support AC-AI-001. Customer Jira comment ingestion retains
-the OD-014 gate and requires its own privacy and source-content checks.
+fixture for all Jira traffic. This covers the source projection portion of
+GOLDEN-007 and the shipped FAIL-019 boundary. AC-AI-001 remains open for
+handling Jira comments admitted as source evidence under OD-014. Any future
+registered tool also requires schema, scope, action and audit enforcement.
 [Main scheduled Jira case](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/48160592096/job/147811786371).
 
 ## Secure invitation and reply proposal acceptance

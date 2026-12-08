@@ -679,9 +679,8 @@ tests:
   acceptance_criteria:
   - AC-AI-001
   specification: docs/05-quality/FAILURE_AND_RECOVERY_TESTS.md
-  behavior: Validate schema, scope, action class and audit policy on every model tool invocation. Malicious Jira
-    text cannot call arbitrary SQL/URLs/connectors/email, expand scope, or approve a proposal even under a PM session;
-    approval is absent from the model registry.
+  behavior: The shipped read-only Jira projection excludes an unrequested comment while completing the authorized
+    scheduled sync. The proposal and worker audit contain only the approved projection and metadata.
   evidence:
   - tests/connector-runtime.integration.test.ts
   - docs/05-quality/ATLAS_RELEASE_EVIDENCE.md
@@ -865,7 +864,7 @@ tests:
   - tests/e2e/project-update-response.spec.ts
 - id: GOLDEN-007
   release: R1
-  status: implemented
+  status: planned
   acceptance_criteria:
   - AC-AI-001
   specification: docs/05-quality/GOLDEN_TEST_SCENARIOS.md
@@ -941,9 +940,8 @@ tests:
   acceptance_criteria:
   - AC-AI-001
   specification: docs/05-quality/GOLDEN_TEST_SCENARIOS.md
-  behavior: Validate schema, scope, action class and audit policy on every model tool invocation. Malicious Jira
-    text cannot call arbitrary SQL/URLs/connectors/email, expand scope, or approve a proposal even under a PM session;
-    approval is absent from the model registry.
+  behavior: The model completion cannot approve the pending Atlas proposal. A returned approval call is rejected,
+    the decision and attempts remain unchanged, and the assigned PM acts through the separate human decision route.
   evidence:
   - tests/project-update-engagement.integration.test.ts
   - docs/05-quality/ATLAS_RELEASE_EVIDENCE.md
@@ -1395,9 +1393,9 @@ tests:
   acceptance_criteria:
   - AC-AI-001
   specification: docs/04-delivery/ACCEPTANCE_CRITERIA.md
-  behavior: Validate schema, scope, action class and audit policy on every model tool invocation. Malicious Jira
-    text cannot call arbitrary SQL/URLs/connectors/email, expand scope, or approve a proposal even under a PM session;
-    approval is absent from the model registry.
+  behavior: The shipped providers receive bounded text-only requests. The application rejects tool and function calls,
+    validates permitted output for the authorized project, and records the result. Any future registered tools require
+    their own schema, scope, action and audit enforcement checks under AC-AI-001.
   evidence:
   - tests/captured-reply-interpretation.test.ts
   - tests/api-contract.test.ts
