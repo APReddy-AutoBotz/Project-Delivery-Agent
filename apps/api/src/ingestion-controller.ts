@@ -6,6 +6,7 @@ import {
   ExecutionContext,
   ForbiddenException,
   Get,
+  Header,
   HttpCode,
   HttpException,
   Inject,
@@ -32,6 +33,7 @@ import {
   ingestionCsvPreviewFormSchema,
   ingestionReviewedImportRequestSchema,
   ingestionReceiptReadSchema,
+  ingestionRetentionChangeSchema,
   IngestionPersistenceError,
   type Actor,
   type IngestionRepository,
@@ -66,6 +68,7 @@ export const unavailableIngestionRepository = {
   resetSync: unavailable,
   readReceipt: unavailable,
   recordHealth: unavailable,
+  readRetention: unavailable,
   setRetention: unavailable,
   purgeExpired: unavailable,
 } satisfies IngestionRepository;
@@ -134,6 +137,12 @@ export class IngestionController {
     return actor;
   }
 
+  private retentionAdministrator(request: Request): Actor {
+    const actor = this.actor(request);
+    if (!actor.roles.includes("system_admin")) throw new ForbiddenException();
+    return actor;
+  }
+
   private async run<T>(operation: () => Promise<T>): Promise<T> {
     try {
       return await operation();
@@ -159,6 +168,26 @@ export class IngestionController {
   async sources(@Req() request: Request) {
     const actor = this.admin(request);
     return this.run(() => this.ingestion.listSources(actor));
+  }
+
+  @Get("retention")
+  @Header("Cache-Control", "no-store")
+  async retention(@Req() request: Request) {
+    return this.run(() => this.ingestion.readRetention(this.retentionAdministrator(request), request.correlationId));
+  }
+
+  @Post("retention")
+  @HttpCode(200)
+  @Header("Cache-Control", "no-store")
+  async setRetention(@Req() request: Request, @Body() body: unknown) {
+    const actor = this.retentionAdministrator(request);
+    const input = ingestionRetentionChangeSchema.safeParse(body);
+    if (!input.success) throw new BadRequestException();
+    const { retentionHours, expectedRevision } = input.data;
+    return this.run(async () => ({
+      retentionHours,
+      revision: await this.ingestion.setRetention(actor, { retentionHours }, request.correlationId, expectedRevision),
+    }));
   }
 
   @Post("sources/configuration")

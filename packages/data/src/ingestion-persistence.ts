@@ -14,6 +14,7 @@ import {
   ingestionReceiptReadResultSchema,
   ingestionReceiptReadSchema,
   ingestionRetentionSchema,
+  type IngestionRetentionPolicy,
   ingestionReviewedImportRequestSchema,
   ingestionReviewedImportResultSchema,
   ingestionSafeErrorSchema,
@@ -2639,7 +2640,20 @@ export class DatabaseIngestionRepository implements IngestionRepository {
     });
   }
 
-  async setRetention(actorInputValue: Actor, input: { retentionHours: number }, correlationInput: string) {
+  async readRetention(actorInputValue: Actor, correlationInput: string): Promise<IngestionRetentionPolicy | null> {
+    const actor = parseActor(actorInputValue);
+    const correlationId = contextSchema(correlationInput);
+    return this.run(actor, "retention_read", correlationId, "PERSISTENCE_FAILED", async () =>
+      this.db.$transaction(async (tx) => {
+        await this.authorizeSystemAdministrator(tx, actor);
+        const [policy] = await tx.$queryRaw<IngestionRetentionPolicy[]>`
+          SELECT "retentionHours",revision FROM public."IngestionRetentionPolicy" WHERE "customerId"=${actor.customerId}::uuid`;
+        return policy ?? null;
+      }),
+    );
+  }
+
+  async setRetention(actorInputValue: Actor, input: { retentionHours: number }, correlationInput: string, expectedRevision?: number) {
     const actor = parseActor(actorInputValue);
     const correlationId = contextSchema(correlationInput);
     const policy = parseIngestion(ingestionRetentionSchema, input);
@@ -2648,7 +2662,10 @@ export class DatabaseIngestionRepository implements IngestionRepository {
         await this.authorizeSystemAdministrator(tx, actor);
         const previous = await tx.$queryRaw<{ revision: number }[]>`
           SELECT revision FROM public."IngestionRetentionPolicy" WHERE "customerId"=${actor.customerId}::uuid FOR UPDATE`;
-        const revision = (previous[0]?.revision ?? 0) + 1;
+        const currentRevision = previous[0]?.revision ?? 0;
+        if (expectedRevision !== undefined && expectedRevision !== currentRevision)
+          throw new IngestionPersistenceError("STALE_CONFIGURATION");
+        const revision = currentRevision + 1;
         const changedAt = new Date();
         const auditEventId = await this.audit(
           tx,
@@ -2662,10 +2679,13 @@ export class DatabaseIngestionRepository implements IngestionRepository {
           await tx.$executeRaw`
             UPDATE public."IngestionRetentionPolicy" SET "retentionHours"=${policy.retentionHours},revision=${revision},"changedBy"=${actor.subject},"auditEventId"=${auditEventId}::uuid,"changedAt"=${changedAt}
             WHERE "customerId"=${actor.customerId}::uuid`;
-        else
-          await tx.$executeRaw`
+        else {
+          const inserted = await tx.$executeRaw`
             INSERT INTO public."IngestionRetentionPolicy" ("customerId","retentionHours",revision,"changedBy","auditEventId","changedAt")
-            VALUES (${actor.customerId}::uuid,${policy.retentionHours},${revision},${actor.subject},${auditEventId}::uuid,${changedAt})`;
+            VALUES (${actor.customerId}::uuid,${policy.retentionHours},${revision},${actor.subject},${auditEventId}::uuid,${changedAt})
+            ON CONFLICT ("customerId") DO NOTHING`;
+          if (!inserted) throw new IngestionPersistenceError("STALE_CONFIGURATION");
+        }
         return revision;
       }, { isolationLevel: "ReadCommitted", maxWait: 5000, timeout: 30000 }),
     );

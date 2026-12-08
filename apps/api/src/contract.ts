@@ -50,6 +50,8 @@ import {
   scalarReconciliationAssignmentBodySchema,
   scalarReconciliationAssignmentResultSchema,
   ingestionConfigurationResultSchema,
+  ingestionRetentionChangeSchema,
+  ingestionRetentionPolicySchema,
   ingestionCsvPreviewResultSchema,
   ingestionReviewedImportResultSchema,
   ingestionProposalSchema,
@@ -494,6 +496,17 @@ export const contracts: Record<string, RouteContract> = {
     status: 200,
     response: z.array(ingestionSourceSummaryWireSchema),
     errors: [400, 503],
+  },
+  "get /api/ingestion/retention": {
+    status: 200,
+    response: ingestionRetentionPolicySchema.nullable(),
+    errors: [403, 404, 503],
+  },
+  "post /api/ingestion/retention": {
+    status: 200,
+    request: ingestionRetentionChangeSchema,
+    response: ingestionRetentionPolicySchema,
+    errors: [400, 403, 404, 409, 503],
   },
   "post /api/ingestion/sources/configuration": {
     status: 201,
