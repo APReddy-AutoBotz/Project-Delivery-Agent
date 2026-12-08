@@ -184,9 +184,13 @@ export async function verifyHealthApiRoleAfterGrantReapply(db, expectedDatabase,
   const agedHealth = new DatabaseHealthAssessmentRepository(api);
   agedHealth.now = async () => new Date(Date.parse(afterWait.assessedAt) + 2 * hour);
   assert.equal((await agedHealth.latest(manager, projectId)).contentAvailable, true);
-  await health.setRetention(admin, { contentRetentionHours: 1, auditRetentionHours: 3, idempotencyRetentionHours: 4 }, randomUUID());
+  const shortenedPolicy = { contentRetentionHours: 1, auditRetentionHours: 3, idempotencyRetentionHours: 4 };
+  const stalePolicyRequest = randomUUID();
+  await assert.rejects(health.setRetention(admin, shortenedPolicy, stalePolicyRequest, 0), { code: "CONFLICT" });
+  assert.equal(await db.auditEvent.count({ where: { customerId, correlationId: stalePolicyRequest } }), 0);
+  await health.setRetention(admin, shortenedPolicy, randomUUID(), 1);
   assert.equal((await agedHealth.latest(manager, projectId)).contentAvailable, false);
-  await health.setRetention(admin, { contentRetentionHours: 24, auditRetentionHours: 48, idempotencyRetentionHours: 72 }, randomUUID());
+  await health.setRetention(admin, { contentRetentionHours: 24, auditRetentionHours: 48, idempotencyRetentionHours: 72 }, randomUUID(), 2);
   const beforeCleanup = await agedHealth.latest(manager, projectId);
   assert.equal(beforeCleanup.assessmentId, afterWait.assessmentId);
   assert.equal(beforeCleanup.contentAvailable, false);

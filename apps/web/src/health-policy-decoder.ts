@@ -1,4 +1,4 @@
-import type { BlockerAgeThresholdPolicyView, ScheduleHealthPolicyChange, ScheduleHealthPolicyView } from "@pdaa/domain";
+import type { BlockerAgeThresholdPolicyView, HealthAssessmentRetentionView, ScheduleHealthPolicyChange, ScheduleHealthPolicyView } from "@pdaa/domain";
 
 const fail = (): never => { throw new Error("Policy information is unavailable."); };
 const object = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : fail();
@@ -64,6 +64,15 @@ function threshold(value: unknown): BlockerAgeThresholdPolicyView | null {
   return { minimumBlockerAgeDays: integer(v.minimumBlockerAgeDays, 1, 3650), auditRetentionHours: integer(v.auditRetentionHours, 1, 87600),
     revision: integer(v.revision, 1, 2147483647), changedBy: text(v.changedBy, 1, 256), changedAt: instant(v.changedAt) };
 }
+function healthRetention(value: unknown): HealthAssessmentRetentionView | null {
+  if (value === null) return null;
+  const v = object(value);
+  keys(v, ["contentRetentionHours", "auditRetentionHours", "idempotencyRetentionHours", "revision", "changedBy", "changedAt"]);
+  const contentRetentionHours = integer(v.contentRetentionHours, 1, 87600);
+  const auditRetentionHours = integer(v.auditRetentionHours, contentRetentionHours, 87600);
+  return { contentRetentionHours, auditRetentionHours, idempotencyRetentionHours: integer(v.idempotencyRetentionHours, auditRetentionHours, 87600),
+    revision: integer(v.revision, 1, 2147483647), changedBy: text(v.changedBy, 1, 256), changedAt: instant(v.changedAt) };
+}
 function thresholdChange(value: unknown): { expectedRevision: number; minimumBlockerAgeDays: number; auditRetentionHours: number } {
   const v = object(value); keys(v, ["expectedRevision", "minimumBlockerAgeDays", "auditRetentionHours"]);
   return { expectedRevision: integer(v.expectedRevision, 0, 2147483646), minimumBlockerAgeDays: integer(v.minimumBlockerAgeDays, 1, 3650), auditRetentionHours: integer(v.auditRetentionHours, 1, 87600) };
@@ -82,6 +91,7 @@ function guarded<T>(decode: (value: unknown) => T, value: unknown): T {
   try { return decode(value); } catch { return fail(); }
 }
 export const decodeThreshold = (value: unknown): BlockerAgeThresholdPolicyView | null => guarded(threshold, value);
+export const decodeHealthRetention = (value: unknown): HealthAssessmentRetentionView | null => guarded(healthRetention, value);
 export const decodeThresholdChange = (value: unknown): ReturnType<typeof thresholdChange> => guarded(thresholdChange, value);
 export const decodeSchedule = (value: unknown): ScheduleHealthPolicyView => guarded(schedule, value);
 export const decodeScheduleChange = (value: unknown): ScheduleHealthPolicyChange => guarded(scheduleChange, value);

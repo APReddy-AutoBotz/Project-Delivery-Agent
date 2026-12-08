@@ -379,7 +379,11 @@ const healthAssessmentRepository: ScheduleAdviceHealthRepository = {
     changedAt: "2026-09-27T00:00:00.000Z",
   })),
   retention: vi.fn(async () => healthAssessmentRetentionView),
-  setRetention: vi.fn(async () => healthAssessmentRetentionView),
+  setRetention: vi.fn(async (_actor, policy, _correlation, expectedRevision) => {
+    if (expectedRevision !== undefined && expectedRevision !== healthAssessmentRetentionView.revision)
+      throw new HealthAssessmentError("CONFLICT");
+    return { ...healthAssessmentRetentionView, ...policy, revision: expectedRevision === undefined ? 1 : 2 };
+  }),
   blockerAgeThresholdPolicy: vi.fn(async () => ({
     minimumBlockerAgeDays: 30,
     auditRetentionHours: 720,
@@ -1479,7 +1483,8 @@ it("CI-FND-001: every actual serialized success matches its published schema and
   await request("/api/projects/" + project.id + "/ingestion-reassessment-pages", 415, pmoPortfolio, "POST");
   await request("/api/projects/" + project.id + "/ingestion-reassessment-retries", 200, pmoPortfolio,
     "POST", { workId: project.id, expectedRecoveryRevision: 0 });
-  await request("/api/admin/health-assessment-retention", 200, pmoPortfolio);
+  const healthRetentionPath = "/api/admin/health-assessment-retention";
+  await request(healthRetentionPath, 200, pmoPortfolio);
   await request(
     "/api/admin/health-assessment-retention",
     200,
@@ -1491,6 +1496,12 @@ it("CI-FND-001: every actual serialized success matches its published schema and
       idempotencyRetentionHours: 720,
     },
   );
+  const healthRetentionCommand = { contentRetentionHours: 12, auditRetentionHours: 48, idempotencyRetentionHours: 96 };
+  check.request("POST", healthRetentionPath, { ...healthRetentionCommand, expectedRevision: 1 });
+  expect(await request(healthRetentionPath, 200, pmoPortfolio, "POST", {
+    ...healthRetentionCommand, expectedRevision: 1,
+  })).toMatchObject({ ...healthRetentionCommand, revision: 2 });
+  await request(healthRetentionPath, 409, pmoPortfolio, "POST", { ...healthRetentionCommand, expectedRevision: 0 });
   await request("/api/admin/blocker-age-threshold-policy", 200, pmoPortfolio);
   await request(
     "/api/admin/blocker-age-threshold-policy",

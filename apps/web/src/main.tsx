@@ -35,7 +35,7 @@ import { PortfolioUpdateFreshness } from "./portfolio-update-freshness.js";
 import { ProjectUpdateResponse } from "./project-update-response.js";
 import { AtlasPmApproval, atlasReviewProjectCode } from "./atlas-update-approval.js";
 import { ProjectAudit } from "./project-audit.js";
-import { IngestionRetentionSettings } from "./ingestion-retention-settings.js";
+import { RetentionSettings } from "./retention-settings.js";
 import { AccessOperationRows, AccessOperationSearchPanel, decodeAccessOperations, operationUuid } from "./access-operation-search.js";
 import { RetentionHistory } from "./retention-history.js";
 import { AtlasLeadershipAnswer } from "./atlas-leadership-answer.js";
@@ -1622,7 +1622,9 @@ function PlatformView({ actor, request, ownerScope, admissionScope, isCurrentSco
           if (active.current && isCurrentScope() && !saveShadow.isPending) saveShadow.mutate(command);
         }} />}
       {actor.roles.includes("system_admin") &&
-        <IngestionRetentionSettings key={admissionScope} request={request} isCurrent={isCurrentScope} />}
+        <RetentionSettings kind="ingestion" key={admissionScope + ":ingestion-retention"} request={request} isCurrent={isCurrentScope} />}
+      {actor.roles.includes("pmo_admin") &&
+        <RetentionSettings kind="health" key={admissionScope + ":health-retention"} request={request} isCurrent={isCurrentScope} />}
       {currentStatus && (
         <div>
           {providerSelection && (
