@@ -178,6 +178,34 @@ export async function verifyHealthApiRoleAfterGrantReapply(db, expectedDatabase,
   const afterWait = await pending;
   assert(Date.parse(afterWait.assessedAt) >= writerTime.now.getTime());
 
+  // Advance the read clock without waiting for cleanup or modifying the
+  // immutable assessment and receipt the API role has just written.
+  const hour = 3_600_000;
+  const agedHealth = new DatabaseHealthAssessmentRepository(api);
+  agedHealth.now = async () => new Date(Date.parse(afterWait.assessedAt) + 2 * hour);
+  assert.equal((await agedHealth.latest(manager, projectId)).contentAvailable, true);
+  await health.setRetention(admin, { contentRetentionHours: 1, auditRetentionHours: 3, idempotencyRetentionHours: 4 }, randomUUID());
+  assert.equal((await agedHealth.latest(manager, projectId)).contentAvailable, false);
+  await health.setRetention(admin, { contentRetentionHours: 24, auditRetentionHours: 48, idempotencyRetentionHours: 72 }, randomUUID());
+  const beforeCleanup = await agedHealth.latest(manager, projectId);
+  assert.equal(beforeCleanup.assessmentId, afterWait.assessmentId);
+  assert.equal(beforeCleanup.contentAvailable, false);
+  assert.equal(beforeCleanup.input, null);
+  assert.equal(beforeCleanup.result, null);
+  const shortened = await db.healthAssessment.findUniqueOrThrow({ where: { id: afterWait.assessmentId } });
+  const shortenedReceipt = await db.healthAssessmentCommandReceipt.findFirstOrThrow({
+    where: { customerId, projectId, assessmentId: afterWait.assessmentId },
+  });
+  assert.equal(shortened.redactedAt, null);
+  assert.equal(+shortened.contentExpiresAt, +shortened.assessedAt + hour);
+  assert.equal(+shortened.auditExpiresAt, +shortened.assessedAt + 3 * hour);
+  assert.equal(+shortenedReceipt.expiresAt, +shortenedReceipt.createdAt + 4 * hour);
+
+  const newer = await health.create(manager, projectId, "role-health-after-retention-increase", randomUUID());
+  const retainedLonger = await agedHealth.latest(manager, projectId);
+  assert.equal(retainedLonger.assessmentId, newer.assessmentId);
+  assert.equal(retainedLonger.contentAvailable, true);
+
   await facts.setSourceAccess(admin, { projectId, sourceId: firstSource.sourceId, expectedRevision: firstSource.revision,
     state: "AVAILABLE", readers: [admin.subject] }, context);
   const afterRevocation = await health.latest(manager, projectId);

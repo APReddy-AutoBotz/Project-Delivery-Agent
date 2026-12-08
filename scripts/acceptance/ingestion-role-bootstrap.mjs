@@ -19,6 +19,10 @@ const retentionFunctions = [
   "public.purge_expired_ingestion_proposal_content(uuid,text)",
   "public.purge_expired_health_retention(uuid,text)",
 ];
+const healthDeadlineFunctions = [
+  "public.apply_health_retention_policy_deadlines()",
+  "public.shorten_health_retention_deadlines(uuid,timestamptz,integer,integer,integer)",
+];
 const functions = ['valid_ingestion_reassessment_row(public."IngestionProjectReassessment")',
   "valid_ingestion_project_reassessment(uuid)", "guard_ingestion_project_reassessment()",
   "require_ingestion_reassessment_complete()", "lock_ingestion_reassessment_preview()",
@@ -93,6 +97,9 @@ async function privateBoundary(pool, presentRoles) {
     for (const signature of retentionFunctions)
       assert.equal((await pool.query("SELECT has_function_privilege($1,$2,'EXECUTE') AS allowed",
         [role, signature])).rows[0].allowed, role === "pdaa_worker", role + "/" + signature);
+    for (const signature of healthDeadlineFunctions)
+      assert.equal((await pool.query("SELECT has_function_privilege($1,$2,'EXECUTE') AS allowed",
+        [role, signature])).rows[0].allowed, false, role + "/" + signature);
     for (const name of functions)
       assert.equal((await pool.query("SELECT has_function_privilege($1,$2,'EXECUTE') AS allowed", [role, "public." + name])).rows[0].allowed,
         role === "pdaa_api" && apiFunctions.has(name), role + "/" + name);
@@ -145,7 +152,7 @@ export async function verifyIngestionRoleBootstrap(sourceUrl) {
   const url = new URL(sourceUrl);
   assert(["127.0.0.1", "localhost"].includes(url.hostname)); assert.equal(url.pathname, "/postgres");
   const creator = new Pool({ connectionString: url.toString() });
-  const migrations = readMigrations("packages/data/prisma/migrations"); assert.equal(migrations.length, 46);
+  const migrations = readMigrations("packages/data/prisma/migrations"); assert.equal(migrations.length, 47);
   try {
     assert.deepEqual((await creator.query("SELECT datname FROM pg_database ORDER BY datname")).rows.map((row) => row.datname), ["postgres", "template0", "template1"]);
     assert.deepEqual(await currentRoles(creator), []);
@@ -201,11 +208,13 @@ export async function verifyIngestionRoleBootstrap(sourceUrl) {
         await pool.query("ALTER FUNCTION " + xlsxReviewDetailsApi + " OWNER TO pdaa_migrate");
         for (const signature of dispatchFunctions) await pool.query("ALTER FUNCTION " + signature + " OWNER TO pdaa_migrate");
         for (const signature of retentionFunctions) await pool.query("ALTER FUNCTION " + signature + " OWNER TO pdaa_migrate");
+        for (const signature of healthDeadlineFunctions) await pool.query("ALTER FUNCTION " + signature + " OWNER TO pdaa_migrate");
         await pool.query("ALTER FUNCTION public.valid_canonical_state_binding(uuid) OWNER TO pdaa_migrate");
         await pool.query("GRANT EXECUTE ON FUNCTION " + dispatchFunctions.join(",") + " TO PUBLIC,pdaa_worker,pdaa_backup");
         // Simulate the default function EXECUTE grant introduced by --no-acl
         // restore, plus explicit role grants, before reconstructing the ACL.
         await pool.query("GRANT EXECUTE ON FUNCTION " + retentionFunctions.join(",") + " TO PUBLIC,pdaa_api,pdaa_backup");
+        await pool.query("GRANT EXECUTE ON FUNCTION " + healthDeadlineFunctions.join(",") + " TO PUBLIC,pdaa_api,pdaa_worker,pdaa_backup");
         await pool.query("GRANT EXECUTE ON FUNCTION public.guard_ingestion_reconfiguration_scope(),public.guard_ingestion_retention() TO PUBLIC,pdaa_api,pdaa_worker,pdaa_backup");
         await pool.query("GRANT EXECUTE ON FUNCTION "+csvComparisonFunctions.map((name) => "public."+name).join(",")+" TO PUBLIC,pdaa_api,pdaa_worker,pdaa_backup");
         await pool.query("GRANT EXECUTE ON FUNCTION " + xlsxReceiptCodecFunctions.join(",") + " TO PUBLIC,pdaa_api,pdaa_worker,pdaa_backup");

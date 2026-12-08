@@ -53,3 +53,24 @@ When another administrator changes the policy, reload it before saving.
 Shortening the window can make existing proposal content eligible for
 permanent cleanup. The web and API changes can be reverted together.
 Previously saved settings continue to drive the established cleanup worker.
+
+## Preserve shortened health assessment deadlines
+
+For Issue #14, FR-ADM-008, FR-AUD-007 and NFR-PRV-004, a health policy
+change shortens the saved assessment content, audit and command receipt
+deadlines in the same transaction as the existing policy audit. Increasing a
+window applies to later records. Current reads and the scheduled cleanup job
+use the saved deadlines, so content stays unavailable even if cleanup is
+delayed. Migration reuses the current policy and retained policy audit
+metadata to recover earlier deadlines where the record predates the policy
+change.
+
+The owner-only trigger changes deadlines. The API and worker roles retain
+their existing table grants and restore reapplies the trigger's function
+privileges. Extend the restricted PostgreSQL-role rehearsal to shorten and
+then increase a window before cleanup. Verify the saved deadlines, the
+continued withholding and the longer window for a new assessment.
+
+An application rollback can retain the migration and the shortened
+deadlines. Recover a failed database upgrade through the existing quarantined
+restore procedure.

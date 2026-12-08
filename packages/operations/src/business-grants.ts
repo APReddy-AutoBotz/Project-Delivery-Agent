@@ -180,11 +180,16 @@ export async function applyBusinessTableGrants(client: Pick<Client, "query">) {
       target regprocedure := to_regprocedure('public.purge_expired_health_retention(uuid,text)');
       legacy_assessment regprocedure := to_regprocedure('public.purge_expired_health_assessments()');
       legacy_threshold regprocedure := to_regprocedure('public.purge_expired_blocker_age_threshold_audit_events()');
+      deadline_hook regprocedure := to_regprocedure('public.apply_health_retention_policy_deadlines()');
+      deadline_writer regprocedure := to_regprocedure('public.shorten_health_retention_deadlines(uuid,timestamptz,integer,integer,integer)');
       recorded boolean := false;
+      deadlines_recorded boolean := false;
     BEGIN
       IF to_regclass('public._prisma_migrations') IS NOT NULL THEN
         SELECT EXISTS (SELECT 1 FROM public."_prisma_migrations"
           WHERE migration_name='202612070001_scoped_health_retention') INTO recorded;
+        SELECT EXISTS (SELECT 1 FROM public."_prisma_migrations"
+          WHERE migration_name='202612080002_health_retention_deadlines') INTO deadlines_recorded;
       END IF;
       IF target IS NOT NULL THEN
         IF legacy_assessment IS NOT NULL OR legacy_threshold IS NOT NULL
@@ -207,6 +212,22 @@ export async function applyBusinessTableGrants(client: Pick<Client, "query">) {
           REVOKE ALL ON FUNCTION public.purge_expired_blocker_age_threshold_audit_events() FROM PUBLIC,pdaa_api,pdaa_worker,pdaa_backup;
           GRANT EXECUTE ON FUNCTION public.purge_expired_blocker_age_threshold_audit_events() TO pdaa_worker;
         END IF;
+      END IF;
+      IF deadline_hook IS NOT NULL OR deadline_writer IS NOT NULL OR deadlines_recorded THEN
+        IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid=deadline_hook
+            AND p.proowner=to_regrole('pdaa_migrate') AND p.prosecdef
+            AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp'])
+          OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid=deadline_writer
+            AND p.proowner=to_regrole('pdaa_migrate') AND NOT p.prosecdef
+            AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp','TimeZone=UTC'])
+          OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t
+            WHERE t.tgfoid=deadline_hook AND t.tgrelid='public."HealthAssessmentRetentionPolicy"'::regclass
+              AND t.tgname='HealthAssessmentRetentionPolicy_deadlines' AND t.tgenabled='O') THEN
+          RAISE EXCEPTION 'Unexpected health retention deadline boundary';
+        END IF;
+        REVOKE ALL ON FUNCTION public.apply_health_retention_policy_deadlines(),
+          public.shorten_health_retention_deadlines(uuid,timestamptz,integer,integer,integer)
+          FROM PUBLIC,pdaa_api,pdaa_worker,pdaa_backup;
       END IF;
     END $health_retention_acl$;
     -- pg_restore --no-acl recreates PUBLIC EXECUTE. Historical rehearsal

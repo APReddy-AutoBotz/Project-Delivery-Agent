@@ -10,6 +10,7 @@ import {
 import { engagementStorageTables, verifyEngagementStoragePrivileges } from "./update-engagement-storage.mjs";
 import { applyBusinessTableGrants } from "../../packages/operations/dist/business-grants.js";
 import { verifyHealthApiRoleAfterGrantReapply } from "./health-api-role.mjs";
+import { alignSyntheticFixtureOwnership } from "./common.mjs";
 
 const { Pool } = createRequire(
   new URL("../../packages/data/package.json", import.meta.url),
@@ -115,7 +116,7 @@ export async function verifyIngestionPrefixNineUpgrade(sourceUrl) {
       ssl: false,
     };
     const migrations = readMigrations("packages/data/prisma/migrations");
-    assert.equal(migrations.length, 46);
+  assert.equal(migrations.length, 47);
     assert.equal(migrations[39].name, "202611230001_delivery_concern");
     assert.equal(migrations[40].name, "202611280001_scrum_master_role");
     assert.equal(migrations[41].name, "202611280002_canonical_work_item_capacity");
@@ -209,9 +210,9 @@ export async function verifyIngestionPrefixNineUpgrade(sourceUrl) {
       );
     }
 
-    const searchIndexMigration = migrations.at(-1);
+    const searchIndexMigration = migrations[45];
     assert.equal(searchIndexMigration.name, "202612080001_access_operation_search_indexes");
-    await migrateDatabase(databaseConfig, migrations.slice(0, -1));
+    await migrateDatabase(databaseConfig, migrations.slice(0, 45));
     const blocker = await pool.connect();
     try {
       await blocker.query('BEGIN; LOCK TABLE public."AuditEvent" IN ROW EXCLUSIVE MODE');
@@ -226,7 +227,7 @@ export async function verifyIngestionPrefixNineUpgrade(sourceUrl) {
       try { await blocker.query("ROLLBACK"); } finally { blocker.release(); }
     }
     await migrateDatabase(databaseConfig, migrations);
-    await assignSyntheticTableOwners(pool);
+    await alignSyntheticFixtureOwnership(databaseUrl.toString());
     // Match the default function grant that a --no-acl restore must remove.
     await pool.query("GRANT EXECUTE ON FUNCTION public.purge_expired_health_retention(uuid,text) TO PUBLIC");
     await applyBusinessTableGrants(pool);

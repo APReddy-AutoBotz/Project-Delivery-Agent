@@ -7,7 +7,7 @@ import { assertSyntheticDatabaseUrl, CredentialVault, CredentialKeyRingVault } f
 import { readMigrations, migrateDatabase } from "../../packages/operations/dist/index.js";
 import { canonicalFixture } from "./canonical-projects.mjs";
 import { claimReassessmentFixtureJob } from "./ingestion-reassessment.mjs";
-import { Pool } from "./common.mjs";
+import { alignSyntheticFixtureOwnership, Pool } from "./common.mjs";
 import { applyBusinessTableGrants } from "../../packages/operations/dist/business-grants.js";
 import {prepareCsvComparisonUpgrade,verifyCsvComparisonUpgrade} from "./csv-comparison-upgrade.mjs";
 import {applyReleased27BusinessGrants} from "./prior-twenty-seven-business-grants.mjs";
@@ -24,7 +24,7 @@ export async function verifyIngestionAssuranceUpgrade(sourceUrl) {
   const config = { host: locator.hostname, port: Number(locator.port), database: name,
     user: decodeURIComponent(locator.username), password: decodeURIComponent(locator.password), ssl: false };
   const migrations = readMigrations("packages/data/prisma/migrations");
-  assert.equal(migrations.length, 46);
+  assert.equal(migrations.length, 47);
   assert.equal(migrations[28].name, "202611180001_csv_comparison_validation_cost");
   assert.equal(migrations[29].name, "202611190001_xlsx_receipt_codec");
   assert.equal(migrations[30].name, "202611190002_xlsx_source_genesis");
@@ -227,12 +227,7 @@ export async function verifyIngestionAssuranceUpgrade(sourceUrl) {
     const grantPool = new Pool({ connectionString: locator.toString() });
     let xlsxReceiptCodec;
     try {
-      await grantPool.query(`DO $owners$ DECLARE item record; BEGIN
-        FOR item IN SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-          WHERE n.nspname='public' AND c.relkind IN ('r','p')
-            AND c.relowner=(SELECT oid FROM pg_roles WHERE rolname=current_user)
-        LOOP EXECUTE format('ALTER TABLE %I.%I OWNER TO pdaa_migrate','public',item.relname); END LOOP;
-      END $owners$`);
+      await alignSyntheticFixtureOwnership(locator.toString());
       await applyBusinessTableGrants(grantPool);
       xlsxReceiptCodec = await verifyXlsxReceiptCodec(grantPool);
     } finally { await grantPool.end(); }
