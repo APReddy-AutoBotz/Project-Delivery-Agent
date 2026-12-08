@@ -1342,7 +1342,13 @@ it("FR-UPD-011: the recipient can record cadence requests for their configured P
   const { customerId, projectId, engagementId } = f;
   const scope = { customerId, projectId };
   const owner = f.owner as Actor, admin = f.admin as Actor, pm = f.pm as Actor;
-  const updates = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
+  const runtimeDb = { ...apiDatabase, $transaction: (operation: (tx: unknown) => Promise<unknown>, options: unknown) =>
+    apiDatabase.$transaction(async (tx) => {
+      await (tx as typeof db).$executeRawUnsafe("SET LOCAL TIME ZONE 'Asia/Kolkata'");
+      return operation(tx);
+    }, options),
+  };
+  const updates = new DatabaseProjectUpdateRepository(runtimeDb as never, f.service, f.zones,
     () => ({ globalShadowMode: "false", configuration: f.configuration }));
   const { locator, requestId } = f.request;
   const responses = await db.projectUpdateResponse.count({ where: scope });
@@ -1351,7 +1357,11 @@ it("FR-UPD-011: the recipient can record cadence requests for their configured P
   await expect(updates.submitCadenceRequest(pm, locator, absence, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
   await expect(updates.submitCadenceRequest(owner, locator, { ...absence, change: { kind: "ABSENCE", until: "2000-01-01" } }, randomUUID()))
     .rejects.toMatchObject({ code: "INVALID_REQUEST" });
+  const clock = async () => (await db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`)[0]!.now;
+  const beforeWrite = await clock();
   const receipt = await updates.submitCadenceRequest(owner, locator, absence, randomUUID());
+  expect(Date.parse(receipt.receivedAt)).toBeGreaterThanOrEqual(beforeWrite.getTime());
+  expect(Date.parse(receipt.receivedAt)).toBeLessThanOrEqual((await clock()).getTime());
   expect(receipt).toMatchObject({ requestId, change: absence.change });
   expect(await updates.submitCadenceRequest(owner, locator, absence, randomUUID())).toEqual(receipt);
   await expect(updates.submitCadenceRequest(owner, locator, { ...absence, change: { kind: "REASSIGNMENT" } }, randomUUID()))

@@ -2365,8 +2365,12 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         WITH recording_clock AS MATERIALIZED (SELECT clock_timestamp() AS moment)
         INSERT INTO public."AuditEvent" (id,"customerId",actor,event,"correlationId",detail,"occurredAt")
         SELECT ${receiptId}::uuid,${current.customerId}::uuid,${current.subject},${projectUpdateCadenceRequestEvent},
-          ${correlationId},${stringify(detail)}::jsonb,date_trunc('milliseconds',moment)
-        FROM recording_clock WHERE moment<${row.expiresAt} AND moment<${row.purgeAfter}
+          ${correlationId},${stringify(detail)}::jsonb,date_trunc('milliseconds',moment) AT TIME ZONE 'UTC'
+        FROM recording_clock
+        JOIN public."ProjectUpdateInvitation" i ON i."customerId"=${current.customerId}::uuid
+          AND i."projectId"=${projectId}::uuid AND i.id=${row.invitationId}::uuid
+        JOIN public."ProjectUpdateCapturedRequest" r ON (r."customerId",r."projectId",r.id)=(i."customerId",i."projectId",i."requestId")
+        WHERE moment>=i."issuedAt" AND moment<i."expiresAt" AND moment<r."purgeAfter"
         RETURNING "occurredAt"`;
       if (!saved) throw new ProjectUpdateError("DENIED");
       return { receiptId, requestId: row.requestId, receivedAt: iso(saved.occurredAt), change };
