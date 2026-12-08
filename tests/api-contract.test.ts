@@ -607,7 +607,9 @@ const projectUpdateRepository: ProjectUpdateRepository = {
   })),
   processShadowEngagements: vi.fn(async () => 0),
   controlEngagement: vi.fn(async (_actor, _projectId, command) => ({
-    engagementId: command.engagementId, state: "PAUSED" as const, auditEventId: project.id,
+    engagementId: command.engagementId,
+    state: ({ PAUSE: "PAUSED", RESUME: "ACTIVE", CLOSE: "CLOSED", REASSIGN: "ACTIVE" } as const)[command.action],
+    auditEventId: project.id, ...(command.action === "REASSIGN" && { ownerSubject: command.delegateSubject }),
   })),
   processEngagements: vi.fn(async () => 0),
   purgeCaptureContent: vi.fn(async () => 0),
@@ -1344,6 +1346,10 @@ it("CI-FND-001: every actual serialized success matches its published schema and
   await request(`/api/projects/${project.id}/project-update-capture-history`, 200, manager);
   await request(`/api/projects/${project.id}/project-update-engagement-control`, 200, pmoPortfolio, "POST", {
     engagementId: project.id, expectedAuditEventId: project.id, action: "PAUSE", reason: "Owner unavailable this week.",
+  });
+  await request(`/api/projects/${project.id}/project-update-engagement-control`, 200, pmoPortfolio, "POST", {
+    engagementId: project.id, expectedAuditEventId: project.id, action: "REASSIGN", reason: "Approved alternate owner.",
+    delegateSubject: "delegate-atlas",
   });
   await request(`/api/projects/${project.id}/project-update-reply-interpretations`, 200, pmoPortfolio, "POST",
     { requestId: project.id, responseId: project.id });

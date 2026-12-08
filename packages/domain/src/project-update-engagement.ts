@@ -185,20 +185,28 @@ export const projectUpdateEngagementViewSchema = z.strictObject({
 });
 export type ProjectUpdateEngagementView = z.infer<typeof projectUpdateEngagementViewSchema>;
 
-export const projectUpdateEngagementChangeSchema = z.strictObject({
+const cadenceChange = z.strictObject({
   action: z.enum(["PAUSE", "RESUME", "CLOSE"]),
   reason: z.string().trim().min(1).max(240).regex(/^[^\p{Cc}]+$/u),
 });
-export const projectUpdateEngagementControlSchema = projectUpdateEngagementChangeSchema.extend({
+const cadenceReassignment = z.strictObject({
+  action: z.literal("REASSIGN"), reason: cadenceChange.shape.reason, delegateSubject: canonicalSubjectSchema,
+});
+export const projectUpdateEngagementChangeSchema = z.discriminatedUnion("action", [cadenceChange, cadenceReassignment]);
+const cadenceControlTarget = {
   engagementId: z.uuid(),
   expectedAuditEventId: z.uuid(),
-});
+};
+export const projectUpdateEngagementControlSchema = z.discriminatedUnion("action", [
+  cadenceChange.extend(cadenceControlTarget), cadenceReassignment.extend(cadenceControlTarget),
+]);
 export type ProjectUpdateEngagementControl = z.infer<typeof projectUpdateEngagementControlSchema>;
 
 export const projectUpdateEngagementStatusSchema = z.strictObject({
   engagementId: z.uuid(),
   state: projectUpdateStageGateInputSchema.shape.engagementState,
   auditEventId: z.uuid(),
+  ownerSubject: canonicalSubjectSchema.optional(),
 });
 export type ProjectUpdateEngagementStatus = z.infer<typeof projectUpdateEngagementStatusSchema>;
 

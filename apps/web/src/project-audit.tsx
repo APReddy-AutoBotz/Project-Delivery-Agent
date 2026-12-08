@@ -83,7 +83,7 @@ const identifier = (value: unknown) => typeof value === "string" && uuid.test(va
 const workerJobIdPattern = /^[1-9][0-9]{0,18}$/;
 const actorKinds = { human: "Human", service: "Service", worker: "Scheduled worker" } as const;
 const connectorOutcomes = { PAGE_COMMITTED: "Page saved", CURSOR_RESET: "Sync cursor reset" } as const;
-const engagementActions = { PAUSE: "Paused", RESUME: "Resumed", CLOSE: "Closed" } as const;
+const engagementActions = { PAUSE: "Paused", RESUME: "Resumed", CLOSE: "Closed", REASSIGN: "Reassigned" } as const;
 const revision = (value: unknown) => value === null || Number.isSafeInteger(value);
 
 function validAuditPage(page: AuditPage, projectId: string, kind: AuditKind) {
@@ -112,7 +112,9 @@ function validAuditPage(page: AuditPage, projectId: string, kind: AuditKind) {
     if (entry.event === "project_update.engagement.controlled") {
       if (!entry.engagementChange || !Object.hasOwn(engagementActions, entry.engagementChange.action) ||
         typeof entry.engagementChange.reason !== "string" || !entry.engagementChange.reason.trim() ||
-        entry.engagementChange.reason.length > 240 || entry.actorKind !== "human") return false;
+        entry.engagementChange.reason.length > 240 || entry.actorKind !== "human" ||
+        (entry.engagementChange.action === "REASSIGN" && (typeof entry.engagementChange.delegateSubject !== "string" ||
+          !entry.engagementChange.delegateSubject.trim() || entry.engagementChange.delegateSubject.length > 200))) return false;
     } else if (entry.engagementChange !== undefined) return false;
     return kind === "workflow" && Object.hasOwn(workflowEvents, entry.event) &&
       (entry.workerJobId === undefined || (typeof entry.workerJobId === "string" && workerJobIdPattern.test(entry.workerJobId)));
@@ -233,7 +235,8 @@ function ProjectAuditSearch({ kind, projectId, request, isCurrent }: AuditScope 
             </> : <>
               <p>Request {entry.correlationId}{entry.workerJobId && <> · Worker job {entry.workerJobId}</>}</p>
               {entry.connectorJob && <p>{connectorOutcomes[entry.connectorJob.outcome]} · Connector job {entry.connectorJob.id}</p>}
-              {entry.engagementChange && <p>{engagementActions[entry.engagementChange.action]} · {entry.engagementChange.reason}</p>}
+              {entry.engagementChange && <p>{engagementActions[entry.engagementChange.action]}
+                {entry.engagementChange.action === "REASSIGN" && ` to ${entry.engagementChange.delegateSubject}`} · {entry.engagementChange.reason}</p>}
             </>}
           </li>)}
         </ul>
