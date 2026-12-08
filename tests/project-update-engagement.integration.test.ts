@@ -895,9 +895,10 @@ it("FR-ESC-006: overdue reminders wait for actual capture and cannot reuse an ea
   expect(deferred.availableAt.getTime() - beforeProcess.getTime()).toBeLessThan(360000);
 
 });
-it.each(["missing", "captured"] as const)("FR-ESC-004: the team-lead cascade waits for the %s PM capture and its interval", async (predecessor) => {
+it.each(["missing", "captured", "shared PM after grant revocation"] as const)("FR-ESC-004: the team-lead cascade anchors to %s", async (predecessor) => {
+  const shared = predecessor === "shared PM after grant revocation";
   const f = await seedEscalationHistory(url, {
-    isolatedCustomer: true, includeTeamLead: true, capturePm: predecessor === "captured",
+    isolatedCustomer: true, includeTeamLead: true, capturePm: predecessor !== "missing", teamLeadSharesPm: shared,
   });
   const updates = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
     () => ({ globalShadowMode: "false", configuration: f.configuration }));
@@ -906,8 +907,12 @@ it.each(["missing", "captured"] as const)("FR-ESC-004: the team-lead cascade wai
     orderBy: { recipientRole: "asc" },
   });
   expect(stages.map(({ recipientRole, recipientSubject }) => [recipientRole, recipientSubject])).toEqual([
-    ["OWNER", f.owner.subject], ["PROJECT_MANAGER", f.pm.subject], ["TEAM_LEAD", f.lead!.subject],
+    ["OWNER", f.owner.subject], ["PROJECT_MANAGER", f.pm.subject],
+    ...(!shared ? [["TEAM_LEAD", f.lead!.subject]] : []),
   ]);
+  if (shared) await db.accessGrant.deleteMany({
+    where: { customerId: f.customerId, scopeId: f.projectId, subject: f.pm.subject, role: "project_manager" },
+  });
   const stageIds = stages.map(({ id }) => id);
   const [before] = await db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
   expect(await processOnBusinessDay(updates)).toBeGreaterThanOrEqual(stages.length);
@@ -933,18 +938,26 @@ it.each(["missing", "captured"] as const)("FR-ESC-004: the team-lead cascade wai
   expect(await db.projectUpdateCapturedRequest.count({ where: { stageId: { in: stageIds } } })).toBe(0);
 });
 
-it("FR-ESC-004 / FR-ESC-005: the captured lead invitation exposes scoped request history until access is revoked", async () => {
-  const f = await seedEscalationHistory(url, { isolatedCustomer: true, includeTeamLead: true, captureTeamLead: true });
+it.each([false, true])("FR-ESC-004 / FR-ESC-005: the lead can find their captured escalation until access is revoked (shared PM %s)", async (shared) => {
+  const f = await seedEscalationHistory(url, {
+    isolatedCustomer: true, includeTeamLead: true, captureTeamLead: true, teamLeadSharesPm: shared,
+  });
   const updates = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
     () => ({ globalShadowMode: "false", configuration: f.configuration }));
   const lead = f.lead as Actor;
-  const { locator } = f.leadEscalation!;
+  if (shared) await db.accessGrant.deleteMany({
+    where: { customerId: f.customerId, scopeId: f.projectId, subject: f.pm.subject, role: "project_manager" },
+  });
+  const { recipientPath } = (await updates.captureHistory(lead, f.projectId)).entries
+    .find(({ requestId }) => requestId === f.leadEscalation!.requestId)!;
+  expect(recipientPath).toMatch(/^\/update-requests\//);
+  const locator = recipientPath!.split("/").at(-1)!;
   const view = await updates.invitation(lead, locator);
   expect(view.escalationContext).toMatchObject({ state: "AVAILABLE", originalRequestId: f.request.requestId });
   expect(view.escalationContext?.entries.map(({ requestId }) => requestId)).toContain(f.escalation!.requestId);
   expect(JSON.stringify(view)).not.toContain(f.privateResponse);
   await expect(updates.invitation(f.pm as Actor, locator)).rejects.toMatchObject({ code: "DENIED" });
-  await db.accessGrant.deleteMany({ where: { customerId: f.customerId, scopeId: f.projectId, subject: lead.subject, role: "team_lead" } });
+  await db.accessGrant.deleteMany({ where: { customerId: f.customerId, subject: lead.subject, role: "team_lead" } });
   await expect(updates.invitation(lead, locator)).rejects.toMatchObject({ code: "DENIED" });
 });
 

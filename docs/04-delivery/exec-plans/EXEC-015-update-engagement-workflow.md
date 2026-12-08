@@ -392,7 +392,10 @@ issuance epoch and current request lineage, including a shared owner/PM stage.
 It then waits the policy's business-day difference from that capture.
 Existing satisfaction, closure, pause, shadow and source checks apply. The
 lead uses the existing recipient invitation and can see authorized escalation
-context under a current team-lead grant and project responsibility.
+context under a current team-lead grant and project responsibility. The lead
+finds their invitation in captured requests. If the lead also owns the update
+or serves as PM, the later stage retains one invitation and accepts either
+current entitlement for that named recipient.
 
 The change adds nullable policy fields and extends the existing stage role and
 policy guard. Apply the matching migration before deploying the API. Verify
@@ -401,8 +404,8 @@ suppression after confirmation. Disable active lead policies and settle their
 stages before rolling back application code. Keep audit and stage history in
 the retained schema. Customer email requires the separate delivery gate.
 
-Focused local evidence covers clean and repeat deployment, upgrade from the
-populated nine-migration baseline, and the policy editor's save, preview and
+Focused local evidence covers clean and repeat deployment, upgrade from
+populated nine- and 24-migration baselines, and the policy editor's save, preview and
 disable flow. The worker defers all later recipients when the owner's first
 escalation is captured but the PM's is missing. After PM capture it calculates
 the next eligible time from that receipt. A saved team-lead invitation shows
