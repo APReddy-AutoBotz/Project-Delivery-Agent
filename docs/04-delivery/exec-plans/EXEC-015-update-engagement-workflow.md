@@ -295,6 +295,29 @@ partial-response and failed-comment cases cover clarification and confirmation
 without optional write-back. This evidence uses capture mode and needs no
 mail delivery, schema change or change to the dispatch policy.
 
+## Manual pause, resume and close
+
+For FR-ESC-007, FR-AUD-001/003 and NFR-SEC-001, a PMO administrator with a
+current project or owning portfolio grant can control the current update cycle
+under **Captured update requests**. Each change requires a brief reason and
+appears in **Workflow audit**. Reload the status after a conflicting or
+unconfirmed change.
+
+Pause holds pending requests and replies until an authorized resume. Resume
+uses the existing scheduler and access, calendar and evidence checks. Close
+ends the selected cycle and suppresses its pending stages in the same
+transaction. The original assessment and request history remain available to
+authorized readers. A new cycle can begin under a different policy or when
+the project becomes current and later goes overdue. Its missing facts remain
+unresolved after closure.
+
+Use the existing project lock, engagement states, append-only audit and
+outbox suppression. Reuse the current audit ID to reject actions against a
+changed engagement. Verify the role and revision guards, paused dispatch,
+resume, and closed cycle deduplication in the native fixture. Revert the
+application and contract changes together. Resolve paused cycles first if
+operators need to resume them from the application after rollback.
+
 ## Completion summary
 
 Pending staged implementation and criterion-specific evidence. Issue #9 remains open; accepted-story totals remain R0 3/5 and R1 2/33.

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Message } from "./components.js";
+import { Button, Message, TextField } from "./components.js";
 import type { RequestFn } from "./canonical-project.js";
 import { atlasScheduleMovementText, decodeInvitation, decodeInvitationReceipt } from "./project-update-invitation-decoder.js";
 import { CanonicalCreationWriteRegistry, canonicalCommandFingerprint, canonicalCreationOwner } from "./canonical-creation-write-registry.js";
@@ -8,7 +8,7 @@ import { ManagedReadRegistry } from "./managed-read-registry.js";
 import { managedRead } from "./managed-read.js";
 import type { CapturedReplyInterpretation, CapturedUpdateFactType, ProjectUpdateCaptureHistory as CaptureHistory, ProjectUpdateRecipientRequestView,
   ProjectUpdateClarificationReceipt, ProjectUpdateFactConfirmation, ProjectUpdateFactConfirmationReceipt,
-  ProjectUpdateStatusConfirmationReceipt, ProjectUpdateEscalationContext } from "@pdaa/domain";
+  ProjectUpdateStatusConfirmationReceipt, ProjectUpdateEscalationContext, ProjectUpdateEngagementStatus } from "@pdaa/domain";
 import { ConfirmAtlasReply } from "./atlas-update-approval.js";
 import "./project-update-response.css";
 
@@ -391,6 +391,7 @@ export function ProjectUpdateCaptureHistory({ projectId, request, pmoAdmin, admi
   const [cursor, setCursor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const controlPending = useRef(false);
   const query = useQuery({ queryKey: ["project-update-capture-history", projectId, admissionScope, cursor], retry: false,
     // Keep the original response owned through completion when the logical
     // project view closes; unmount is not evidence of remote cancellation.
@@ -403,6 +404,40 @@ export function ProjectUpdateCaptureHistory({ projectId, request, pmoAdmin, admi
   const canApprove = data?.engagement?.mode === "SHADOW" ||
     (data?.entries.some((entry) => entry.status === "QUARANTINED") &&
       !data.entries.some((entry) => entry.status === "ACTIVE"));
+  const engagementStatus = data?.engagementStatus;
+  async function controlEngagement(event: React.FormEvent<HTMLFormElement>, status: ProjectUpdateEngagementStatus) {
+    event.preventDefault();
+    if (!pmoAdmin || busy || controlPending.current || !current()) return;
+    const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value");
+    if (action !== "PAUSE" && action !== "RESUME" && action !== "CLOSE") return;
+    const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
+    if (!reason || reason.length > 240) return;
+    const nextState = ({ PAUSE: "PAUSED", RESUME: "ACTIVE", CLOSE: "CLOSED" } as const)[action];
+    controlPending.current = true;
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await request<ProjectUpdateEngagementStatus>(`/projects/${projectId}/project-update-engagement-control`, {
+        method: "POST", body: JSON.stringify({ engagementId: status.engagementId, expectedAuditEventId: status.auditEventId, action, reason }),
+      }, 4096, undefined, undefined, current, 200);
+      if (!result || result.engagementId !== status.engagementId || result.state !== nextState ||
+          typeof result.auditEventId !== "string" || !result.auditEventId || result.auditEventId === status.auditEventId)
+        throw new Error("Cadence change receipt mismatch");
+      if (isCurrentScope()) setMessage("Update cadence change recorded.");
+    } catch {
+      if (isCurrentScope()) setMessage("The change could not be confirmed. Check the current cadence before trying again.");
+    } finally {
+      try {
+        if (isCurrentScope()) await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["project-update-capture-history", projectId, admissionScope] }),
+          queryClient.invalidateQueries({ queryKey: ["project-update-latest", projectId, admissionScope] }),
+        ]);
+      } finally {
+        controlPending.current = false;
+        if (isCurrentScope()) setBusy(false);
+      }
+    }
+  }
   async function approveCapture() {
     if (!data?.engagement || busy || !current()) return;
     setBusy(true); setMessage("");
@@ -457,6 +492,20 @@ export function ProjectUpdateCaptureHistory({ projectId, request, pmoAdmin, admi
   return <section className="panel" aria-label="Captured update requests">
     <h3>Captured update requests</h3>
     <p>Requests and unconfirmed responses are retained according to the customer’s content policy.</p>
+    {pmoAdmin && engagementStatus && <section aria-label="Update cadence controls">
+      <h4>Update cadence</h4>
+      <p>Status: {engagementStatus.state === "ACTIVE" ? "Active" : engagementStatus.state === "PAUSED" ? "Paused" : "Closed"}</p>
+      {engagementStatus.state !== "CLOSED" && <form key={engagementStatus.auditEventId} onSubmit={(event) => void controlEngagement(event, engagementStatus)}>
+        <TextField label="Reason for cadence change" name="reason" required maxLength={240}
+          help="The reason will appear in the project workflow audit." disabled={busy} />
+        <div className="actions">
+          {engagementStatus.state === "ACTIVE"
+            ? <Button type="submit" value="PAUSE" disabled={busy || !current()}>Pause requests</Button>
+            : <Button type="submit" value="RESUME" disabled={busy || !current()}>Resume requests</Button>}
+          <Button type="submit" value="CLOSE" disabled={busy || !current()}>Close current cycle</Button>
+        </div>
+      </form>}
+    </section>}
     {query.isError ? <Message error>Capture history is unavailable for this account.</Message> :
       !data ? <Message>Loading capture history…</Message> : <>
         {data.entries.length === 0 && <p>No captured requests on this page.</p>}

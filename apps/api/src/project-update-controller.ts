@@ -25,6 +25,7 @@ import {
   projectLeadershipAnswerSchema,
   projectUpdatePolicyChangeSchema,
   projectUpdateEngagementActivationSchema,
+  projectUpdateEngagementControlSchema,
   projectUpdateCaptureGenerationSchema,
   projectUpdateClarificationRequestSchema,
   projectUpdateFactConfirmationSchema,
@@ -72,6 +73,7 @@ export const unavailableProjectUpdateRepository: ProjectUpdateRepository = {
   async reassessments() { throw new ProjectUpdateError("UNAVAILABLE"); },
   async retryReassessment() { throw new ProjectUpdateError("UNAVAILABLE"); },
   async activateEngagement() { throw new ProjectUpdateError("UNAVAILABLE"); },
+  async controlEngagement() { throw new ProjectUpdateError("UNAVAILABLE"); },
   async processShadowEngagements() { throw new ProjectUpdateError("UNAVAILABLE"); },
   async processEngagements() { throw new ProjectUpdateError("UNAVAILABLE"); },
   async invitation() { throw new ProjectUpdateError("UNAVAILABLE"); },
@@ -533,6 +535,16 @@ export class ProjectUpdateController {
     return this.run(() => this.repository.activateEngagement(
       actor, id, parsed.data.expectedPolicyRevision, req.correlationId,
     ));
+  }
+
+  @Post("project-update-engagement-control")
+  @HttpCode(200)
+  async controlEngagement(@Req() req: Request, @Param("id") rawId: string, @Body() body: unknown) {
+    const actor = await this.actor(req);
+    const id = this.projectId(rawId);
+    const parsed = projectUpdateEngagementControlSchema.safeParse(body);
+    if (!parsed.success) throw new HttpException("", 400);
+    return this.run(() => this.repository.controlEngagement(actor, id, parsed.data, req.correlationId));
   }
 
   @Get("project-update-schedule-preview")

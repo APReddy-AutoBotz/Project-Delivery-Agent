@@ -4,7 +4,7 @@ import type { AtlasApprovalView, AtlasCommentAuditPage, AtlasCommentAuditSearch,
   AtlasDelayAssessment, AtlasDelayClarification, AtlasLeadershipAnswer, AtlasManagementSnapshot,
   AtlasReportDistributionReceipt } from "./atlas-update-approval.js";
 import type { IngestionReassessmentRetry, IngestionReassessmentItem, IngestionReassessmentPage } from "./ingestion-reassessment.js";
-import type { ProjectUpdateEngagementView } from "./project-update-engagement.js";
+import type { ProjectUpdateEngagementControl, ProjectUpdateEngagementStatus, ProjectUpdateEngagementView } from "./project-update-engagement.js";
 import type { ProjectUpdateCaptureHistory, ProjectUpdateRecipientRequestView, ProjectUpdateResponseReceipt,
   CapturedReplyInterpretation, ProjectUpdateClarificationReceipt, ProjectUpdateFactConfirmationReceipt, ProjectUpdateStatusConfirmationReceipt } from "./project-update-capture.js";
 import type { PortfolioUpdateFreshnessPage, ProjectUpdatePolicyView, ProjectUpdatePolicyChange, ProjectUpdateAssessmentView } from "./project-updates.js";
@@ -28,6 +28,7 @@ export interface ProjectUpdateRepository {
   reassessments(actor: Actor, projectId: string, cursor?: string | null): Promise<IngestionReassessmentPage>;
   retryReassessment(actor: Actor, projectId: string, change: IngestionReassessmentRetry, correlationId: string): Promise<IngestionReassessmentItem>;
   activateEngagement(actor: Actor, projectId: string, expectedPolicyRevision: number, correlationId: string): Promise<ProjectUpdateEngagementView | null>;
+  controlEngagement(actor: Actor, projectId: string, command: ProjectUpdateEngagementControl, correlationId: string): Promise<ProjectUpdateEngagementStatus>;
   processShadowEngagements(limit: number): Promise<number>;
   processEngagements(limit: number, correlationId?: string, workerJobId?: string): Promise<number>;
   invitation(actor: Actor, locator: string): Promise<ProjectUpdateRecipientRequestView>;

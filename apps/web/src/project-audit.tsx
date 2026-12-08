@@ -23,6 +23,7 @@ const reportEvents = {
 } satisfies Record<ProjectReportAuditPage["entries"][number]["event"], string>;
 const workflowEvents = {
   "project_update.policy.changed": "Update policy changed",
+  "project_update.engagement.controlled": "Update cadence changed",
   "project_update.assessed": "Update assessed",
   "outbound.project_shadow.changed": "Project shadow settings changed",
   "project_update.response.recorded": "Reply recorded",
@@ -81,6 +82,7 @@ const identifier = (value: unknown) => typeof value === "string" && uuid.test(va
 const workerJobIdPattern = /^[1-9][0-9]{0,18}$/;
 const actorKinds = { human: "Human", service: "Service", worker: "Scheduled worker" } as const;
 const connectorOutcomes = { PAGE_COMMITTED: "Page saved", CURSOR_RESET: "Sync cursor reset" } as const;
+const engagementActions = { PAUSE: "Paused", RESUME: "Resumed", CLOSE: "Closed" } as const;
 const revision = (value: unknown) => value === null || Number.isSafeInteger(value);
 
 function validAuditPage(page: AuditPage, projectId: string, kind: AuditKind) {
@@ -106,6 +108,11 @@ function validAuditPage(page: AuditPage, projectId: string, kind: AuditKind) {
         !Object.hasOwn(connectorOutcomes, entry.connectorJob.outcome) ||
         (entry.actorKind !== "service" && entry.actorKind !== "worker")) return false;
     } else if (entry.connectorJob !== undefined) return false;
+    if (entry.event === "project_update.engagement.controlled") {
+      if (!entry.engagementChange || !Object.hasOwn(engagementActions, entry.engagementChange.action) ||
+        typeof entry.engagementChange.reason !== "string" || !entry.engagementChange.reason.trim() ||
+        entry.engagementChange.reason.length > 240 || entry.actorKind !== "human") return false;
+    } else if (entry.engagementChange !== undefined) return false;
     return kind === "workflow" && Object.hasOwn(workflowEvents, entry.event) &&
       (entry.workerJobId === undefined || (typeof entry.workerJobId === "string" && workerJobIdPattern.test(entry.workerJobId)));
   });
@@ -225,6 +232,7 @@ function ProjectAuditSearch({ kind, projectId, request, isCurrent }: AuditScope 
             </> : <>
               <p>Request {entry.correlationId}{entry.workerJobId && <> · Worker job {entry.workerJobId}</>}</p>
               {entry.connectorJob && <p>{connectorOutcomes[entry.connectorJob.outcome]} · Connector job {entry.connectorJob.id}</p>}
+              {entry.engagementChange && <p>{engagementActions[entry.engagementChange.action]} · {entry.engagementChange.reason}</p>}
             </>}
           </li>)}
         </ul>

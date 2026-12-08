@@ -43,6 +43,8 @@ import {
   projectReportVersionSchema, projectReportDeliverySchema, projectReportEvents,
   projectReportAuditSearchSchema, projectReportAuditPageSchema, projectReportAuditPageSize, type ProjectReportAuditSearch,
   connectorJobOutcomeAuditEvent, projectDispatchAuditEvents, projectWorkflowAuditEvents, projectWorkflowAuditPageSchema, projectWorkflowAuditSearchSchema,
+  projectUpdateEngagementControlEvent, projectUpdateEngagementControlSchema, type ProjectUpdateEngagementControl,
+  type ProjectUpdateEngagementStatus,
   replyInterpretationAuditEvents,
   scheduledReassessmentAuditEvents, scheduledReportAuditEvents, workflowJobIdSchema,
   type ProjectWorkflowAuditSearch,
@@ -140,6 +142,7 @@ const projectDelayCauseConfirmedEvent = "project_delay.cause_confirmed";
 // These event types are recorded only by authorized interactive commands.
 const humanWorkflowAuditEvents = new Set<string>([
   "project_update.policy.changed",
+  projectUpdateEngagementControlEvent,
   "outbound.project_shadow.changed",
   "project_update.response.recorded",
   "project_update.response.status_confirmed",
@@ -694,6 +697,11 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         ON a."customerId"=o."customerId" AND a."projectId"=o."projectId" AND a.id=o."assessmentId"
       WHERE o."customerId"=${current.customerId}::uuid AND o."projectId"=${id}::uuid
         AND o.state='OPEN' AND o."policyRevisionId"=${policy.policyRevisionId}::uuid
+        AND NOT EXISTS (
+          SELECT 1 FROM public."ProjectUpdateEngagement" closed
+          WHERE closed."customerId"=o."customerId" AND closed."projectId"=o."projectId"
+            AND closed."obligationId"=o.id AND closed.state='CLOSED'
+        )
         AND (o."freshnessThresholdAt"=${thresholdAt} OR EXISTS (
           SELECT 1 FROM public."ProjectUpdateEngagement" e
           WHERE e."customerId"=o."customerId" AND e."projectId"=o."projectId"
@@ -1282,24 +1290,26 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       });
       const assessmentId = randomUUID();
       const open = await this.currentOpen(tx, current.customerId, id);
-      const activeCycle = open ? await tx.$queryRawUnsafe<{ id: string }[]>(
-        'SELECT id FROM public."ProjectUpdateEngagement" WHERE "customerId"=$1::uuid AND "projectId"=$2::uuid AND "obligationId"=$3::uuid AND state IN (\'ACTIVE\',\'PAUSED\') FOR UPDATE',
+      const engagements = open ? await tx.$queryRawUnsafe<Pick<EngagementRow, "state">[]>(
+        'SELECT state FROM public."ProjectUpdateEngagement" WHERE "customerId"=$1::uuid AND "projectId"=$2::uuid AND "obligationId"=$3::uuid FOR UPDATE',
         current.customerId, id, open.id,
       ) : [];
+      const engagementState = engagements[0]?.state;
+      const activeCycle = engagementState === "ACTIVE" || engagementState === "PAUSED";
       const samePolicy = open !== null && open.policyRevisionId === policy.policyRevisionId &&
         open.policyRevision === policy.revision;
       const stale = freshnessAssessment.freshness.state === "STALE" ||
-        (activeCycle.length > 0 && samePolicy && source.remainingFactTypes.length > 0);
-      // A durable cycle keeps its pending actions while any required facts remain
-      // unresolved. New source timestamps do not discard an active request.
-      const reuse = stale && open !== null &&
-        (open.cycleHash === cycleHash || activeCycle.length > 0) &&
-        open.policyRevisionId === policy.policyRevisionId && open.policyRevision === policy.revision;
+        (activeCycle && samePolicy && source.remainingFactTypes.length > 0);
+      // A source timestamp change during the same overdue period keeps the
+      // existing cycle, including a cycle an administrator has closed.
+      const reuse = stale && samePolicy &&
+        (open.cycleHash === cycleHash || activeCycle || engagementState === "CLOSED");
       const supersede = open !== null && !reuse;
-      const obligationId = stale
+      // The assessment still reports actual freshness for a closed cycle.
+      const updateRequired = stale && !(reuse && engagementState === "CLOSED");
+      const obligationId = updateRequired
         ? (reuse ? open!.id : randomUUID())
         : null;
-      const obligationState = stale ? "OPEN" as const : null;
       const safeInput = {
         project: {
           id, code: project.code, name: project.name,
@@ -1323,15 +1333,15 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       };
       const dependencyData: DependencyRow[] = evidence;
       const envelopeHash = hash({ input: safeInput, result: safeResult, dependencies: dependencyData });
-      const previewId = stale ? randomUUID() : null;
-      const previewRevisionRows = stale
+      const previewId = updateRequired ? randomUUID() : null;
+      const previewRevisionRows = updateRequired
         ? await tx.$queryRawUnsafe<{ revision: number }[]>(
             'SELECT COALESCE(MAX(revision),0)::int AS revision FROM public."ProjectUpdatePreview" WHERE "customerId"=$1::uuid AND "projectId"=$2::uuid AND "obligationId"=$3::uuid',
             current.customerId, id, obligationId,
           )
         : [];
-      const previewRevision = stale ? (previewRevisionRows[0]?.revision ?? 0) + 1 : null;
-      const preview: ProjectUpdatePreview | null = stale
+      const previewRevision = updateRequired ? (previewRevisionRows[0]?.revision ?? 0) + 1 : null;
+      const preview: ProjectUpdatePreview | null = updateRequired
         ? {
             id: previewId!,
             revision: previewRevision!,
@@ -1422,7 +1432,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         completeness,
         freshness: freshnessAssessment.freshness,
         obligation: obligationId
-          ? { id: obligationId, state: obligationState!, dueAt: iso(reuse ? open!.dueAt : freshnessThresholdAt) }
+          ? { id: obligationId, state: "OPEN", dueAt: iso(reuse ? open!.dueAt : freshnessThresholdAt) }
           : null,
         preview,
         knownPosition: knownPosition.sort((left, right) =>
@@ -1731,6 +1741,52 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       const prepared = await this.assessInTransaction(tx, current, id, correlationId, false);
       return this.createEngagement(tx, current, id, correlationId, prepared);
     });
+  }
+
+  private async currentEngagementStatus(tx: Tx, current: Actor, projectId: string) {
+    const [row] = await tx.$queryRaw<Array<ProjectUpdateEngagementStatus & { obligationId: string }>>`
+      SELECT e.id AS "engagementId",e.state,e."auditEventId",e."obligationId"
+      FROM public."ProjectUpdateEngagement" e
+      JOIN public."ProjectUpdateObligation" o
+        ON o."customerId"=e."customerId" AND o."projectId"=e."projectId" AND o.id=e."obligationId"
+      JOIN public."ProjectUpdatePolicy" p
+        ON p."customerId"=e."customerId" AND p."projectId"=e."projectId"
+      WHERE e."customerId"=${current.customerId}::uuid AND e."projectId"=${projectId}::uuid
+        AND o.state='OPEN' AND p.key='project-update' AND p.revision=e."policyRevision"
+      FOR UPDATE OF e`;
+    return row;
+  }
+
+  async controlEngagement(actorValue: Actor, projectValue: string, value: ProjectUpdateEngagementControl, correlationValue: string): Promise<ProjectUpdateEngagementStatus> {
+    const actor = parseActor(actorValue), projectId = parseProjectId(projectValue);
+    const correlationId = parseCorrelation(correlationValue);
+    if (!actor.roles.includes("pmo_admin")) throw new ProjectUpdateError("FORBIDDEN");
+    const parsed = projectUpdateEngagementControlSchema.safeParse(value);
+    if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
+    const { engagementId, expectedAuditEventId, action, reason } = parsed.data;
+    const state = ({ PAUSE: "PAUSED", RESUME: "ACTIVE", CLOSE: "CLOSED" } as const)[action];
+    return this.transaction(async (tx) => {
+      try { await authorizeFactProject(tx, actor, projectId, "access"); }
+      catch { throw new ProjectUpdateError("DENIED"); }
+      const current = await this.currentEngagementStatus(tx, actor, projectId);
+      if (!current || current.engagementId !== engagementId || current.auditEventId !== expectedAuditEventId ||
+          current.state === "CLOSED" || current.state === state)
+        throw new ProjectUpdateError("CONFLICT");
+      if (state === "CLOSED") {
+        for (const stage of await this.pendingStages(tx, actor, projectId, engagementId))
+          await this.suppressStage(tx, actor, projectId, stage, "OBLIGATION_ENDED", correlationId);
+        await tx.$executeRaw`
+          UPDATE public."ProjectUpdatePreview" SET state='SUPERSEDED'
+          WHERE "customerId"=${actor.customerId}::uuid AND "projectId"=${projectId}::uuid
+            AND "obligationId"=${current.obligationId}::uuid AND state='CURRENT'`;
+      }
+      const auditEventId = await this.engagementAudit(tx, actor, projectId, correlationId, projectUpdateEngagementControlEvent,
+        { projectId, engagementId, obligationId: current.obligationId, actorKind: "human", action, reason });
+      await tx.$executeRaw`
+        UPDATE public."ProjectUpdateEngagement" SET state=${state},"auditEventId"=${auditEventId}::uuid,"changedAt"=clock_timestamp()
+        WHERE "customerId"=${actor.customerId}::uuid AND "projectId"=${projectId}::uuid AND id=${engagementId}::uuid`;
+      return { engagementId, state, auditEventId };
+    }, "ReadCommitted");
   }
 
   private async deferStage(tx: Tx, current: Actor, projectId: string, stage: PendingStage, until: string, reason: string, correlationId: string) {
@@ -3778,23 +3834,28 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           WHEN event IN (${Prisma.join(reportEvents)}) THEN detail->>'projectId'=${projectId} AND (${hasWorkerJob})
           ELSE detail->>'projectId'=${projectId}
         END`;
-      type AuditRow = Omit<z.input<typeof projectWorkflowAuditPageSchema.shape.entries.element>, "occurredAt" | "workerJobId" | "connectorJob"> & {
+      type AuditEntry = z.input<typeof projectWorkflowAuditPageSchema.shape.entries.element>;
+      type AuditRow = Omit<AuditEntry, "occurredAt" | "workerJobId" | "connectorJob" | "engagementChange"> & {
         occurredAt: Date;
         workerJobId: string | null;
         connectorJob: { id: string; outcome: "PAGE_COMMITTED" | "CURSOR_RESET" } | null;
         connectorActorKind: "service" | "worker" | null;
+        engagementChange: AuditEntry["engagementChange"] | null;
       };
       const page = await this.readProjectAuditPage<AuditRow>(tx, current.customerId, projectId,
         parsed.data, [...projectWorkflowAuditEvents], { filter, projectScope, projection: Prisma.sql`
           ${workerJob} AS "workerJobId",
           CASE WHEN event=${connectorJobOutcomeAuditEvent} THEN detail->>'actorKind' END AS "connectorActorKind",
           CASE WHEN event=${connectorJobOutcomeAuditEvent}
-            THEN jsonb_build_object('id', detail->>'jobId', 'outcome', detail->>'outcome') END AS "connectorJob"
+            THEN jsonb_build_object('id', detail->>'jobId', 'outcome', detail->>'outcome') END AS "connectorJob",
+          CASE WHEN event=${projectUpdateEngagementControlEvent}
+            THEN jsonb_build_object('action', detail->>'action', 'reason', detail->>'reason') END AS "engagementChange"
         ` });
       return projectWorkflowAuditPageSchema.parse({
-        ...page, entries: page.entries.map(({ workerJobId, connectorJob, connectorActorKind, ...entry }) => {
+        ...page, entries: page.entries.map(({ workerJobId, connectorJob, connectorActorKind, engagementChange, ...entry }) => {
           if (connectorJob && connectorActorKind) return { ...entry, actorKind: connectorActorKind, connectorJob };
           if (workerJobId !== null) return { ...entry, actorKind: "worker", workerJobId };
+          if (engagementChange) return { ...entry, actorKind: "human", engagementChange };
           if (aiAssistedWorkflowAuditEvents.has(entry.event)) return { ...entry, actorKind: "human", aiAssisted: true };
           if (humanWorkflowAuditEvents.has(entry.event)) return { ...entry, actorKind: "human" };
           return entry;
@@ -4636,7 +4697,11 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         'SELECT e.id,e.generation,e."policyRevision",min(s.mode) AS mode FROM public."ProjectUpdateEngagement" e JOIN public."ProjectUpdateStage" s ON s."customerId"=e."customerId" AND s."projectId"=e."projectId" AND s."engagementId"=e.id AND s.generation=e.generation WHERE e."customerId"=$1::uuid AND e."projectId"=$2::uuid AND e.state=\'ACTIVE\' GROUP BY e.id,e.generation,e."policyRevision" ORDER BY e.id LIMIT 1',
         current.customerId, projectId,
       );
-      return { projectId, engagement: engagements[0] ?? null, entries, nextCursor: rows.length > 20 ? rows[19]!.requestId : null };
+      const status = administrator ? await this.currentEngagementStatus(tx, current, projectId) : undefined;
+      return {
+        projectId, engagement: engagements[0] ?? null, entries, nextCursor: rows.length > 20 ? rows[19]!.requestId : null,
+        ...(status && { engagementStatus: { engagementId: status.engagementId, state: status.state, auditEventId: status.auditEventId } }),
+      };
     });
   }
 
@@ -4844,7 +4909,13 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
   ) {
     const query = [
       'SELECT a.id,a."customerId",a."projectId",a."policyRevisionId",a."policyRevision",a."assessedAt",a.input,a.result,a.dependencies,a."envelopeHash",a."auditEventId",p.code,p.name,p."reportedStatus",c."createdAt",r."responsibleSubject",r."freshnessWindowSeconds",r."timeZone",r."reminderBusinessDayOffsets",r."escalationAfterBusinessDays",r."escalationRecipientSubject",r."quietHoursStartLocal",r."quietHoursEndLocal",r."requiredFacts",r."scheduledScanEnabled",r."changedBy",r."changedAt",o.id AS "obligationId",o.state AS "obligationState",o."freshnessThresholdAt" AS "dueAt",v.id AS "previewId",v.revision AS "previewRevision",v.preview',
-      'FROM public."ProjectUpdateAssessment" a JOIN public."ProjectUpdatePolicyRevision" r ON r."customerId"=a."customerId" AND r."projectId"=a."projectId" AND r.id=a."policyRevisionId" JOIN public."Project" p ON p."customerId"=a."customerId" AND p.id=a."projectId" JOIN public."CanonicalProject" c ON c."customerId"=p."customerId" AND c.id=p.id LEFT JOIN public."ProjectUpdateObligation" o ON o."customerId"=a."customerId" AND o."projectId"=a."projectId" AND o.state=\'OPEN\' LEFT JOIN public."ProjectUpdatePreview" v ON v."customerId"=o."customerId" AND v."projectId"=o."projectId" AND v."obligationId"=o.id AND v."assessmentId"=a.id AND v.state=\'CURRENT\'',
+      'FROM public."ProjectUpdateAssessment" a JOIN public."ProjectUpdatePolicyRevision" r ON r."customerId"=a."customerId" AND r."projectId"=a."projectId" AND r.id=a."policyRevisionId" JOIN public."Project" p ON p."customerId"=a."customerId" AND p.id=a."projectId" JOIN public."CanonicalProject" c ON c."customerId"=p."customerId" AND c.id=p.id LEFT JOIN public."ProjectUpdateObligation" o ON o."customerId"=a."customerId" AND o."projectId"=a."projectId" AND o.state=\'OPEN\'',
+      `AND NOT EXISTS (
+        SELECT 1 FROM public."ProjectUpdateEngagement" closed
+        WHERE closed."customerId"=o."customerId" AND closed."projectId"=o."projectId"
+          AND closed."obligationId"=o.id AND closed.state='CLOSED'
+      )`,
+      'LEFT JOIN public."ProjectUpdatePreview" v ON v."customerId"=o."customerId" AND v."projectId"=o."projectId" AND v."obligationId"=o.id AND v."assessmentId"=a.id AND v.state=\'CURRENT\'',
       'WHERE a."customerId"=$1::uuid AND a."projectId"=$2::uuid',
       ...(policyRevisionId ? ['AND a."policyRevisionId"=$3::uuid'] : []),
       'ORDER BY a."assessedAt" DESC,a.id DESC LIMIT 1 FOR SHARE OF p,c',

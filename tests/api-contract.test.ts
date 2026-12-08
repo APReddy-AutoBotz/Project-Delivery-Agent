@@ -606,6 +606,9 @@ const projectUpdateRepository: ProjectUpdateRepository = {
     mode: "SHADOW" as const, stageCount: 1, remainingFactTypes: ["project.forecast"], configurationActions: [],
   })),
   processShadowEngagements: vi.fn(async () => 0),
+  controlEngagement: vi.fn(async (_actor, _projectId, command) => ({
+    engagementId: command.engagementId, state: "PAUSED" as const, auditEventId: project.id,
+  })),
   processEngagements: vi.fn(async () => 0),
   purgeCaptureContent: vi.fn(async () => 0),
   invitation: vi.fn(async () => ({ requestId: project.id, project: { id: project.id, code: "ATLAS", name: "Atlas" },
@@ -1332,6 +1335,9 @@ it("CI-FND-001: every actual serialized success matches its published schema and
     text: "Synthetic unconfirmed response", idempotencyKey: "capture-contract", correctsResponseId: null,
   });
   await request(`/api/projects/${project.id}/project-update-capture-history`, 200, manager);
+  await request(`/api/projects/${project.id}/project-update-engagement-control`, 200, pmoPortfolio, "POST", {
+    engagementId: project.id, expectedAuditEventId: project.id, action: "PAUSE", reason: "Owner unavailable this week.",
+  });
   await request(`/api/projects/${project.id}/project-update-reply-interpretations`, 200, pmoPortfolio, "POST",
     { requestId: project.id, responseId: project.id });
   await request(`/api/projects/${project.id}/project-update-status-clarifications`, 200, pmoPortfolio, "POST", {

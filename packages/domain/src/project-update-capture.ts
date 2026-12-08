@@ -3,6 +3,7 @@ import { canonicalSubjectSchema } from "./canonical-project.js";
 import { atlasScheduleCitationSchema, atlasSuggestionStatusSchema } from "./atlas-update-approval.js";
 import { projectLeadershipScheduleSchema } from "./project-leadership-answer.js";
 import { calendarDayDifference } from "./overdue-signals.js";
+import { projectUpdateEngagementStatusSchema } from "./project-update-engagement.js";
 import {
   projectUpdateFactReferenceSchema,
   projectUpdateKnownPositionSchema,
@@ -439,6 +440,7 @@ export const projectUpdateCaptureHistorySchema = z.strictObject({
   projectId: z.uuid(),
   engagement: z.strictObject({ id: z.uuid(), generation: revision, policyRevision: revision,
     mode: z.enum(["SHADOW", "CAPTURE"]) }).nullable(),
+  engagementStatus: projectUpdateEngagementStatusSchema.optional(),
   entries: z.array(z.strictObject({
     requestId: z.uuid(),
     stageId: z.uuid(),
