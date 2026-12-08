@@ -14,8 +14,11 @@ export class AccessOperationSearch {
   private windowStart = -Infinity;
   private admitted = 0;
 
-  constructor(private readonly repository: AccessOperationSearchRepository, encryptionKey: string) {
-    this.cursors = new AccessOperationCursorCodec(encryptionKey);
+  constructor(private readonly repository: AccessOperationSearchRepository, configuredEncryptionKey: string) {
+    // Deployment configuration accepts equivalent Base64 spellings. The
+    // cursor codec requires a canonical spelling of those same key bytes.
+    const canonicalKey = Buffer.from(configuredEncryptionKey, "base64").toString("base64");
+    this.cursors = new AccessOperationCursorCodec(canonicalKey);
   }
 
   async page(actor: Actor, body: unknown, correlationId: string) {

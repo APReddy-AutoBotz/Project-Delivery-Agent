@@ -14,8 +14,6 @@ function isConfirmedPostgresCancellation(error: unknown): boolean {
     cause.code === cause.originalCode && (cause.code === "57014" || cause.code === "55P03");
 }
 
-// Not wired into the application: native concurrency, index and migration
-// verification, operational monitoring and process-recovery tests remain gates.
 export class DatabaseAccessOperationSearchRepository implements AccessOperationSearchRepository {
   constructor(private readonly db: Database, private readonly admission: AccessOperationAdmission = sharedAccessOperationAdmission) {}
 

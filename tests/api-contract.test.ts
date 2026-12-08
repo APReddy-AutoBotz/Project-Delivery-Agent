@@ -10,6 +10,7 @@ import { generateKeyPair, SignJWT } from "jose";
 import { createDisclosureCheck } from "../scripts/acceptance/disclosure.mjs";
 import { createApp } from "../apps/api/dist/app.js";
 import { AccessOperationSearch } from "../apps/api/dist/access-operation-search.js";
+import { AccessOperationCursorCodec } from "../apps/api/dist/access-operation-cursor.js";
 import { unavailableIngestionRepository } from "../apps/api/dist/ingestion-controller.js";
 import type { XlsxApplicationRepository } from "../apps/api/dist/xlsx-ingestion-controller.js";
 import { request as httpRequest } from "node:http";
@@ -72,6 +73,7 @@ import {
 
 const customerId = "10000000-0000-4000-8000-000000000001";
 const searchAccessOperations = vi.fn<AccessOperationSearchRepository["search"]>();
+const configuredSearchKey = "A".repeat(42) + "B=";
 const project: Project = {
   id: "30000000-0000-4000-8000-000000000001",
   portfolioId: "20000000-0000-4000-8000-000000000001",
@@ -751,7 +753,7 @@ beforeAll(async () => {
     null,
     replyProviderSelection,
     outboundShadow,
-    new AccessOperationSearch({ search: searchAccessOperations }, config.ENCRYPTION_KEY),
+    new AccessOperationSearch({ search: searchAccessOperations }, configuredSearchKey),
   ));
   check = compileContract(spec);
   await app.listen(0, "127.0.0.1");
@@ -1057,6 +1059,9 @@ it("authorizes, validates and limits access operation search across cursor pages
     const first = await request(path, 200, operator, "POST", { filters });
     expect(first.entries).toHaveLength(30);
     expect(first.nextCursor).toMatch(/^v2\./);
+    expect(new AccessOperationCursorCodec("A".repeat(43) + "=")
+      .open(first.nextCursor, { customerId, subject: "operator" }, filters).position)
+      .toEqual({ id: rows[29]?.id, occurredAt: occurredAt.toISOString() });
     const second = await request(path, 200, operator, "POST", { filters, cursor: first.nextCursor });
     expect(second).toEqual({ entries: [{ ...rows[30], occurredAt: occurredAt.toISOString() }], nextCursor: null });
     expect(searchAccessOperations.mock.calls).toEqual([
