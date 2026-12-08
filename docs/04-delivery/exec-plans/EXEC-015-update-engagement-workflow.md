@@ -360,6 +360,22 @@ cycles. Revert the controls with their contract while retaining application
 reads and scheduling for any recorded delegates, or resolve active delegated
 cycles before a full application rollback.
 
+## Shared owner and PM escalation
+
+For FR-ESC-003, FR-ESC-005, FR-ESC-006 and AC-UPD-008, keep one escalation
+intent when the same subject is both the current owner and the configured PM.
+The stage keeps the owner's schedule and continues to wait for the prior
+owner stages. The recipient can read the original request, preceding stage
+history and available impact through the existing invitation when their PM
+role and grant are current. An owner-only session keeps its ordinary request
+access. A different owner and PM continue to receive separate stages.
+
+Verify activation and stored escalation history in the existing capture
+fixture, including a same-subject read with and without the PM role. The
+change uses the existing schema and authorization checks. Revert the code
+to restore the previous planner and context gate. Resolve any shared-recipient
+policy before reverting, since the previous planner cannot activate it.
+
 ## Completion summary
 
 Pending staged implementation and criterion-specific evidence. Issue #9 remains open; accepted-story totals remain R0 3/5 and R1 2/33.

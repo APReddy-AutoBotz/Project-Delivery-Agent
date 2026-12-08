@@ -12,7 +12,8 @@ import { atlasSpreadsheetDates, reviewAtlasSpreadsheet } from "./atlas-spreadshe
 const { Pool } = createRequire(new URL("../../packages/data/package.json", import.meta.url))("pg");
 
 export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = false, customerId: selectedCustomerId,
-  includeOlderCycle = false, atlasApproval = false, atlasIntake = true, captureLaterStages = true, delegateSubject } = {}) {
+  includeOlderCycle = false, atlasApproval = false, atlasIntake = true, captureLaterStages = true, delegateSubject,
+  sharedRecipient = false } = {}) {
   const target = new URL(databaseUrl);
   assert(process.env.NODE_ENV !== "production" && process.env.DATA_MODE === "synthetic");
   assert(["localhost", "127.0.0.1"].includes(target.hostname));
@@ -22,15 +23,16 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
     assert(!(isolatedCustomer && selectedCustomerId));
     // Epoch renewal must never invalidate another fixture/customer's invitations.
     assert(!includeOlderCycle || isolatedCustomer);
+    assert(!sharedRecipient || (isolatedCustomer && !atlasApproval));
     const customerId = isolatedCustomer ? randomUUID() : selectedCustomerId ?? process.env.CUSTOMER_ID;
     assert(customerId);
     if (isolatedCustomer) await db.customer.create({ data: { id: customerId, name: "Synthetic isolated escalation customer" } });
     else assert(await db.customer.findUnique({ where: { id: customerId } }));
     const admin = { customerId, subject: atlasApproval ? "pmo-portfolio" : "escalation-reviewer-" + randomUUID(), roles: ["pmo_admin"] };
     const writer = { customerId, subject: "escalation-writer-" + randomUUID(), roles: ["pmo_admin"] };
-    const owner = { customerId, subject: atlasApproval ? "owner-atlas" : "synthetic-owner-4", roles: ["contributor"] };
     // Match IdentityService's real development PM persona for the saved browser journey.
     const pm = { customerId, subject: "pm-atlas", roles: ["project_manager"] };
+    const owner = { customerId, subject: sharedRecipient ? pm.subject : atlasApproval ? "owner-atlas" : "synthetic-owner-4", roles: ["contributor"] };
     const service = "escalation-service-" + randomUUID(), portfolioId = randomUUID();
     await db.portfolio.create({ data: { id: portfolioId, customerId, name: "Synthetic escalation history" } });
     for (const actor of [admin, writer]) await db.accessGrant.create({ data: {
@@ -93,7 +95,7 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
     }
     canonical.responsibilities = canonical.responsibilities.map((entry) =>
       entry.role === "PROJECT_MANAGER" ? { ...entry, subject: pm.subject, displayName: "Synthetic escalation PM" }
-        : entry.role === "RESPONSIBLE_OWNER" && atlasApproval ? { ...entry, subject: owner.subject } : entry);
+        : entry.role === "RESPONSIBLE_OWNER" && (atlasApproval || sharedRecipient) ? { ...entry, subject: owner.subject } : entry);
     if (delegateSubject) canonical.responsibilities.push({ role: "RESPONSIBLE_OWNER", subject: delegateSubject, displayName: "Synthetic delegate" });
     const project = await new DatabaseCanonicalProjectRepository(birth).createProject(
       admin, canonical, randomUUID());
@@ -101,9 +103,11 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
     const facts = new DatabaseProjectFactRepository(db);
     const historicalFacts = lastPmUpdateAt
       ? new DatabaseProjectFactRepository(fixtureCreateTimestamp("factEvidence", "observedAt", lastPmUpdateAt)) : null;
-    for (const actor of [owner, pm]) await db.accessGrant.create({ data: {
-      customerId, subject: actor.subject, scopeType: "project", scopeId: projectId, role: actor.roles[0],
-    } });
+    await db.accessGrant.createMany({ data: [
+      { customerId, subject: owner.subject, scopeType: sharedRecipient ? "portfolio" : "project",
+        scopeId: sharedRecipient ? portfolioId : projectId, role: owner.roles[0] },
+      { customerId, subject: pm.subject, scopeType: "project", scopeId: projectId, role: pm.roles[0] },
+    ] });
     if (delegateSubject) await db.accessGrant.create({ data: {
       customerId, subject: delegateSubject, scopeType: "project", scopeId: projectId, role: "contributor",
     } });
@@ -175,7 +179,7 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
     const sourceMarkerB = atlasApproval
       ? `The delivery team still needs an access date and an updated integration forecast for ${jiraIssue.key}.`
       : "CURRENT_SOURCE_B_" + randomUUID();
-    const readers = [admin.subject, writer.subject, owner.subject, pm.subject, service];
+    const readers = [...new Set([admin.subject, writer.subject, owner.subject, pm.subject, service])];
     if (delegateSubject) readers.push(delegateSubject);
     if (atlasApproval) readers.push("leader-atlas");
     const append = async (actor, factType, value, originalStatement, observedAt = null) => {
@@ -241,10 +245,10 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
       WHERE s."customerId"=$1 AND s."projectId"=$2 AND s."engagementId"=$3 AND s.generation=$4 ORDER BY s.ordinal,s."recipientRole"`,
     [customerId, projectId, activation.engagementId, generation])).rows;
     let stages = await loadStages(1);
-    assert.equal(stages.length, 5);
+    assert.equal(stages.length, sharedRecipient ? 4 : 5);
     let ownerStages = stages.filter((stage) => stage.recipientRole === "OWNER");
     let pmStage = stages.find((stage) => stage.recipientRole === "PROJECT_MANAGER");
-    assert(pmStage && ownerStages.length === 4);
+    assert(Boolean(pmStage) === !sharedRecipient && ownerStages.length === 4);
     const sameClockIds = [randomUUID(), randomUUID()].sort();
     const capture = async (stage, view, assessmentId, requestedId, capturedAtValue) => {
       const connection = await pool.connect();
@@ -308,11 +312,11 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
       const head = await db.projectUpdateEngagement.findUniqueOrThrow({ where: { id: activation.engagementId } });
       assert.equal(head.generation, 2);
       stages = await loadStages(2);
-      assert.equal(stages.length, 5);
+      assert.equal(stages.length, sharedRecipient ? 4 : 5);
       assert(stages.every((stage) => stage.policyRevision === 1));
       ownerStages = stages.filter((stage) => stage.recipientRole === "OWNER");
       pmStage = stages.find((stage) => stage.recipientRole === "PROJECT_MANAGER");
-      assert(pmStage && ownerStages.length === 4);
+      assert(Boolean(pmStage) === !sharedRecipient && ownerStages.length === 4);
     }
     const request = await capture(ownerStages[0], initial, ownerStages[0].assessmentId, sameClockIds[1]);
     const reminder = captureLaterStages ? await capture(ownerStages[1], initial, ownerStages[1].assessmentId,
@@ -339,9 +343,9 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
     configuration.contentRetentionSeconds = 172800;
     // A same-cycle capture can complete after the PM's own capture. It belongs
     // in the current history at read-as-of, with its actual later timestamp.
-    const earlyPm = includeOlderCycle && captureLaterStages ? await capture(pmStage, current, assessments[0].id) : null;
+    const earlyPm = includeOlderCycle && captureLaterStages && pmStage ? await capture(pmStage, current, assessments[0].id) : null;
     const ownerEscalation = captureLaterStages ? await capture(ownerStages[3], current, assessments[0].id) : undefined;
-    const escalation = earlyPm ?? (captureLaterStages ? await capture(pmStage, current, assessments[0].id) : undefined);
+    const escalation = earlyPm ?? (captureLaterStages && pmStage ? await capture(pmStage, current, assessments[0].id) : ownerEscalation);
     if (earlyPm) assert(Date.parse(ownerEscalation.capturedAt) > Date.parse(earlyPm.capturedAt));
     let lastForecast;
     if (lastPmUpdateAt) {
