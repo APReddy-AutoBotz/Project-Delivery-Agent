@@ -80,7 +80,7 @@ BEGIN
 
   FOR policy IN
     WITH history AS MATERIALIZED (
-      SELECT e."customerId",e."occurredAt",
+      SELECT e."customerId",e."occurredAt" AT TIME ZONE 'UTC' AS "occurredAt",
         CASE WHEN jsonb_typeof(e.detail->'contentRetentionHours')='number'
           AND e.detail->>'contentRetentionHours' ~ '^[1-9][0-9]{0,4}$'
           THEN (e.detail->>'contentRetentionHours')::integer END AS content,
@@ -91,7 +91,8 @@ BEGIN
           AND e.detail->>'idempotencyRetentionHours' ~ '^[1-9][0-9]{0,4}$'
           THEN (e.detail->>'idempotencyRetentionHours')::integer END AS receipt
       FROM public."AuditEvent" e
-      WHERE e.event='health.assessment.retention.changed' AND e."occurredAt"<=clock_timestamp()
+      WHERE e.event='health.assessment.retention.changed'
+        AND (e."occurredAt" AT TIME ZONE 'UTC')<=clock_timestamp()
     )
     SELECT * FROM history WHERE content<=audit AND audit<=receipt AND receipt<=87600
   LOOP
