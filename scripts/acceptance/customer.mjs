@@ -232,6 +232,16 @@ async function projection(pool) {
     result[table] = (
       await pool.query(`SELECT * FROM "${table}" t ORDER BY ${csvComparisonTables.includes(table) ? 'to_jsonb(t)::text COLLATE "C"' : '1'}`)
     ).rows;
+  const { rows: accessOperationIndexes } = await pool.query(`
+    SELECT c.relname AS name, pg_get_indexdef(i.indexrelid) AS definition,
+           i.indisvalid AS valid, i.indisready AS ready
+    FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
+    WHERE i.indrelid='public."AuditEvent"'::regclass
+      AND c.relname IN ('AuditEvent_access_operation_page_idx', 'AuditEvent_access_operation_actor_page_idx')
+    ORDER BY c.relname COLLATE "C"`);
+  assert.equal(accessOperationIndexes.length, 2);
+  assert(accessOperationIndexes.every((index) => index.valid && index.ready));
+  result.accessOperationIndexes = accessOperationIndexes;
   return JSON.parse(JSON.stringify(result));
 }
 
@@ -666,7 +676,8 @@ try {
     const migrations = readMigrations(
       "/workspace/packages/data/prisma/migrations",
     );
-    assert.equal(migrations.length, 45);
+    assert.equal(migrations.length, 46);
+    assert.equal(migrations[45].name, "202612080001_access_operation_search_indexes");
     assert.equal(migrations[44].name, "202612070001_scoped_health_retention");
     assert.equal(migrations[43].name, "202612020002_scheduled_ingestion_retention");
     assert.equal(migrations[39].name, "202611230001_delivery_concern");
@@ -951,7 +962,7 @@ try {
       csvComparisonPrivileges,
       xlsxReceiptCodec,
       engagementStorageTables,
-      migrationCount: 45,
+      migrationCount: state._prisma_migrations.length,
       scalarReconciliationWorkerDenied:
         await verifyScalarReconciliationWorkerDenials(
           loadDatabaseConfig({
