@@ -17,6 +17,8 @@ describe("FR-HLT-008 reporting policy presentation decoder", () => {
   });
   it("matches selected domain view-schema boundaries", () => {
     const duplicate = policy(); duplicate.requiredFacts.push({ ...duplicate.requiredFacts[0]! });
+    const pmPolicy = { ...policy(), escalationAfterBusinessDays: 3, escalationRecipientSubject: "synthetic-pm" };
+    const leadEscalation = { afterBusinessDays: 5, recipientSubject: "synthetic-lead" };
     const variants: unknown[] = [
       policy(), duplicate,
       { ...policy(), changedAt: "2026-02-30T00:00:00Z" },
@@ -28,6 +30,11 @@ describe("FR-HLT-008 reporting policy presentation decoder", () => {
       { ...policy(), requiredFacts: [{ factType: "project.status", label: "x".repeat(161) }] },
       { ...policy(), reminderBusinessDayOffsets: [2, 2] },
       { ...policy(), escalationAfterBusinessDays: 1, escalationRecipientSubject: null },
+      { ...pmPolicy, leadEscalation },
+      { ...policy(), leadEscalation },
+      { ...pmPolicy, leadEscalation: { ...leadEscalation, afterBusinessDays: 3 } },
+      { ...pmPolicy, leadEscalation: null },
+      { ...pmPolicy, leadEscalation: { ...leadEscalation, unexpected: true } },
       { ...policy(), quietHoursStartLocal: "12:00", quietHoursEndLocal: null },
       { ...policy(), unexpected: true },
     ];

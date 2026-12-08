@@ -11,6 +11,7 @@ export type Policy = {
   reminderBusinessDayOffsets: number[];
   escalationAfterBusinessDays: number;
   escalationRecipientSubject: string | null;
+  leadEscalation?: { afterBusinessDays: number; recipientSubject: string };
   quietHoursStartLocal: string | null;
   quietHoursEndLocal: string | null;
   changedBy: string;
@@ -24,7 +25,8 @@ export function decodePolicy(value: unknown, projectId: string): Policy | null {
   const policy = value as Record<string, unknown>;
   const expected = ["projectId", "key", "revision", "freshnessWindowSeconds", "timeZone", "requiredFacts", "responsibleSubject",
     "scheduledScanEnabled", "reminderBusinessDayOffsets", "escalationAfterBusinessDays", "escalationRecipientSubject",
-    "quietHoursStartLocal", "quietHoursEndLocal", "changedBy", "changedAt"].sort();
+    "quietHoursStartLocal", "quietHoursEndLocal", "changedBy", "changedAt"];
+  if (Object.hasOwn(policy, "leadEscalation")) expected.push("leadEscalation");
   const integer = (item: unknown, min: number, max: number) => typeof item === "number" && Number.isSafeInteger(item) && item >= min && item <= max;
   const text = (item: unknown) => typeof item === "string" && item.length > 0 && item.length <= 200 &&
     // eslint-disable-next-line no-control-regex -- Match the wire subject contract.
@@ -39,7 +41,7 @@ export function decodePolicy(value: unknown, projectId: string): Policy | null {
     return date.getUTCFullYear() === year && date.getUTCMonth() + 1 === month && date.getUTCDate() === day &&
       date.getUTCHours() === hour && date.getUTCMinutes() === minute && date.getUTCSeconds() === second;
   };
-  if (Object.keys(policy).sort().join("\0") !== expected.join("\0") || policy.projectId !== projectId ||
+  if (Object.keys(policy).sort().join("\0") !== expected.sort().join("\0") || policy.projectId !== projectId ||
       typeof policy.key !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$/.test(policy.key) ||
       !integer(policy.revision, 1, 2147483647) || !integer(policy.freshnessWindowSeconds, 1, 315360000) ||
       typeof policy.timeZone !== "string" || !policy.timeZone.length || policy.timeZone.length > 64 ||
@@ -64,5 +66,13 @@ export function decodePolicy(value: unknown, projectId: string): Policy | null {
       ((policy.escalationAfterBusinessDays as number) > 0 && (policy.escalationAfterBusinessDays as number) <= ((offsets.at(-1) as number | undefined) ?? 0)) ||
       (policy.quietHoursStartLocal === null) !== (policy.quietHoursEndLocal === null) ||
       (policy.quietHoursStartLocal !== null && policy.quietHoursStartLocal === policy.quietHoursEndLocal)) throw new Error("Reporting policy is unavailable.");
+  if (Object.hasOwn(policy, "leadEscalation")) {
+    const lead = policy.leadEscalation as Record<string, unknown> | null;
+    const pmOffset = policy.escalationAfterBusinessDays as number;
+    if (!lead || typeof lead !== "object" || Array.isArray(lead) ||
+        Object.keys(lead).sort().join(",") !== "afterBusinessDays,recipientSubject" ||
+        pmOffset === 0 || !integer(lead.afterBusinessDays, pmOffset + 1, 90) ||
+        !text(lead.recipientSubject)) throw new Error("Reporting policy is unavailable.");
+  }
   return policy as Policy;
 }

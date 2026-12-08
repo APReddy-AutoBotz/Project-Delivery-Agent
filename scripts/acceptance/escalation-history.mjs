@@ -13,7 +13,7 @@ const { Pool } = createRequire(new URL("../../packages/data/package.json", impor
 
 export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = false, customerId: selectedCustomerId,
   includeOlderCycle = false, atlasApproval = false, atlasIntake = true, captureLaterStages = true, delegateSubject,
-  sharedRecipient = false } = {}) {
+  sharedRecipient = false, includeTeamLead = false, captureTeamLead = false, capturePm = true } = {}) {
   const target = new URL(databaseUrl);
   assert(process.env.NODE_ENV !== "production" && process.env.DATA_MODE === "synthetic");
   assert(["localhost", "127.0.0.1"].includes(target.hostname));
@@ -24,6 +24,7 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
     // Epoch renewal must never invalidate another fixture/customer's invitations.
     assert(!includeOlderCycle || isolatedCustomer);
     assert(!sharedRecipient || (isolatedCustomer && !atlasApproval));
+    assert(!captureTeamLead || (includeTeamLead && captureLaterStages && capturePm));
     const customerId = isolatedCustomer ? randomUUID() : selectedCustomerId ?? process.env.CUSTOMER_ID;
     assert(customerId);
     if (isolatedCustomer) await db.customer.create({ data: { id: customerId, name: "Synthetic isolated escalation customer" } });
@@ -33,6 +34,7 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
     // Match IdentityService's real development PM persona for the saved browser journey.
     const pm = { customerId, subject: "pm-atlas", roles: ["project_manager"] };
     const owner = { customerId, subject: sharedRecipient ? pm.subject : atlasApproval ? "owner-atlas" : "synthetic-owner-4", roles: ["contributor"] };
+    const lead = includeTeamLead ? { customerId, subject: "synthetic-owner-3", roles: ["team_lead"] } : undefined;
     const service = "escalation-service-" + randomUUID(), portfolioId = randomUUID();
     await db.portfolio.create({ data: { id: portfolioId, customerId, name: "Synthetic escalation history" } });
     for (const actor of [admin, writer]) await db.accessGrant.create({ data: {
@@ -108,6 +110,9 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
         scopeId: sharedRecipient ? portfolioId : projectId, role: owner.roles[0] },
       { customerId, subject: pm.subject, scopeType: "project", scopeId: projectId, role: pm.roles[0] },
     ] });
+    if (lead) await db.accessGrant.create({ data: {
+      customerId, subject: lead.subject, scopeType: "project", scopeId: projectId, role: "team_lead",
+    } });
     if (delegateSubject) await db.accessGrant.create({ data: {
       customerId, subject: delegateSubject, scopeType: "project", scopeId: projectId, role: "contributor",
     } });
@@ -180,6 +185,7 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
       ? `The delivery team still needs an access date and an updated integration forecast for ${jiraIssue.key}.`
       : "CURRENT_SOURCE_B_" + randomUUID();
     const readers = [...new Set([admin.subject, writer.subject, owner.subject, pm.subject, service])];
+    if (lead) readers.push(lead.subject);
     if (delegateSubject) readers.push(delegateSubject);
     if (atlasApproval) readers.push("leader-atlas");
     const append = async (actor, factType, value, originalStatement, observedAt = null) => {
@@ -234,6 +240,7 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
     await updates.setPolicy(admin, projectId, { expectedRevision: 0, freshnessWindowSeconds: atlasApproval ? 7 * 86400 : 3600,
       timeZone: "UTC", requiredFacts, responsibleSubject: owner.subject, scheduledScanEnabled: true,
       reminderBusinessDayOffsets: [1, 2], escalationAfterBusinessDays: 3,
+      ...(lead && { leadEscalation: { afterBusinessDays: 5, recipientSubject: lead.subject } }),
       escalationRecipientSubject: pm.subject, quietHoursStartLocal: null, quietHoursEndLocal: null }, randomUUID());
     const initial = await updates.assess(admin, projectId, randomUUID());
     assert.equal(initial.obligation?.state, "OPEN");
@@ -245,8 +252,8 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
       WHERE s."customerId"=$1 AND s."projectId"=$2 AND s."engagementId"=$3 AND s.generation=$4 ORDER BY s.ordinal,s."recipientRole"`,
     [customerId, projectId, activation.engagementId, generation])).rows;
     let stages = await loadStages(1);
-    assert.equal(stages.length, sharedRecipient ? 4 : 5);
-    let ownerStages = stages.filter((stage) => stage.recipientRole === "OWNER");
+    assert.equal(stages.length, (sharedRecipient ? 4 : 5) + (lead ? (sharedRecipient ? 2 : 3) : 0));
+    let ownerStages = stages.filter((stage) => stage.recipientRole === "OWNER" && stage.ordinal <= 3);
     let pmStage = stages.find((stage) => stage.recipientRole === "PROJECT_MANAGER");
     assert(Boolean(pmStage) === !sharedRecipient && ownerStages.length === 4);
     const sameClockIds = [randomUUID(), randomUUID()].sort();
@@ -314,7 +321,7 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
       stages = await loadStages(2);
       assert.equal(stages.length, sharedRecipient ? 4 : 5);
       assert(stages.every((stage) => stage.policyRevision === 1));
-      ownerStages = stages.filter((stage) => stage.recipientRole === "OWNER");
+      ownerStages = stages.filter((stage) => stage.recipientRole === "OWNER" && stage.ordinal <= 3);
       pmStage = stages.find((stage) => stage.recipientRole === "PROJECT_MANAGER");
       assert(Boolean(pmStage) === !sharedRecipient && ownerStages.length === 4);
     }
@@ -343,9 +350,13 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
     configuration.contentRetentionSeconds = 172800;
     // A same-cycle capture can complete after the PM's own capture. It belongs
     // in the current history at read-as-of, with its actual later timestamp.
-    const earlyPm = includeOlderCycle && captureLaterStages && pmStage ? await capture(pmStage, current, assessments[0].id) : null;
+    const earlyPm = includeOlderCycle && captureLaterStages && capturePm && pmStage ? await capture(pmStage, current, assessments[0].id) : null;
     const ownerEscalation = captureLaterStages ? await capture(ownerStages[3], current, assessments[0].id) : undefined;
-    const escalation = earlyPm ?? (captureLaterStages && pmStage ? await capture(pmStage, current, assessments[0].id) : ownerEscalation);
+    const escalation = earlyPm ?? (sharedRecipient ? ownerEscalation
+      : captureLaterStages && capturePm ? await capture(pmStage, current, assessments[0].id) : undefined);
+    const leadEscalation = captureTeamLead
+      ? await capture(stages.find((stage) => stage.recipientRole === "TEAM_LEAD"), current, assessments[0].id)
+      : undefined;
     if (earlyPm) assert(Date.parse(ownerEscalation.capturedAt) > Date.parse(earlyPm.capturedAt));
     let lastForecast;
     if (lastPmUpdateAt) {
@@ -370,9 +381,9 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
       { text: privateResponse, idempotencyKey: randomUUID(), correctsResponseId: null }, randomUUID());
     if (escalation) await updates.submitResponse(pm, escalation.locator,
       { text: "PM own unconfirmed reply", idempotencyKey: randomUUID(), correctsResponseId: null }, randomUUID());
-    return { customerId, projectId, admin, writer, owner, pm, service, zones, configuration, readers,
+    return { customerId, projectId, admin, writer, owner, pm, lead, service, zones, configuration, readers,
       sourceA, sourceB, sourceMarkerA, sourceMarkerB, privateResponse,
-      request, reminder, secondReminder, ownerEscalation, escalation, olderCycle,
+      request, reminder, secondReminder, ownerEscalation, escalation, leadEscalation, olderCycle,
       engagementId: activation.engagementId, jiraIntake, spreadsheetIntake, lastPmUpdateAt: lastPmUpdateAt?.toISOString(), lastForecast };
   } finally { await db.$disconnect(); await pool.end(); }
 }

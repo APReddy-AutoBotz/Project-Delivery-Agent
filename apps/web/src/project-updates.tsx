@@ -127,6 +127,8 @@ export function ProjectUpdates({
   const [reminderOffsets, setReminderOffsets] = useState("");
   const [escalationAfter, setEscalationAfter] = useState("0");
   const [escalationRecipient, setEscalationRecipient] = useState("");
+  const [leadAfter, setLeadAfter] = useState("0");
+  const [leadRecipient, setLeadRecipient] = useState("");
   const [quietStart, setQuietStart] = useState("");
   const [quietEnd, setQuietEnd] = useState("");
   const [schedulePreview, setSchedulePreview] = useState<SchedulePreview | null>(null);
@@ -168,6 +170,8 @@ export function ProjectUpdates({
       setReminderOffsets("");
       setEscalationAfter("0");
       setEscalationRecipient("");
+      setLeadAfter("0");
+      setLeadRecipient("");
       setQuietStart("");
       setQuietEnd("");
       setSchedulePreview(null);
@@ -183,6 +187,8 @@ export function ProjectUpdates({
     setReminderOffsets(policy.reminderBusinessDayOffsets.join(", "));
     setEscalationAfter(String(policy.escalationAfterBusinessDays));
     setEscalationRecipient(policy.escalationRecipientSubject ?? "");
+    setLeadAfter(String(policy.leadEscalation?.afterBusinessDays ?? 0));
+    setLeadRecipient(policy.leadEscalation?.recipientSubject ?? "");
     setQuietStart(policy.quietHoursStartLocal ?? "");
     setQuietEnd(policy.quietHoursEndLocal ?? "");
     setSchedulePreview(null);
@@ -208,6 +214,9 @@ export function ProjectUpdates({
     setMessage("");
     setIsError(false);
     try {
+      const leadEscalation = Number(leadAfter) > 0
+        ? { afterBusinessDays: Number(leadAfter), recipientSubject: leadRecipient.trim() }
+        : null;
       const payload = {
         expectedRevision: draftRevision,
         freshnessWindowSeconds: Number(windowSeconds),
@@ -222,6 +231,7 @@ export function ProjectUpdates({
         escalationRecipientSubject: Number(escalationAfter) > 0
           ? escalationRecipient.trim()
           : null,
+        ...((leadEscalation || policyQuery.data?.leadEscalation) && { leadEscalation }),
         quietHoursStartLocal: quietStart.trim() || null,
         quietHoursEndLocal: quietEnd.trim() || null,
       };
@@ -232,7 +242,10 @@ export function ProjectUpdates({
       ), projectId);
       if (!current()) return;
       if (!saved || saved.revision !== draftRevision + 1 || Object.entries(payload).some(([field, value]) =>
-        field !== "expectedRevision" && field !== "requiredFacts" && JSON.stringify(saved[field as keyof Policy]) !== JSON.stringify(value)) ||
+        field !== "expectedRevision" && field !== "requiredFacts" && field !== "leadEscalation" &&
+        JSON.stringify(saved[field as keyof Policy]) !== JSON.stringify(value)) ||
+        saved.leadEscalation?.afterBusinessDays !== leadEscalation?.afterBusinessDays ||
+        saved.leadEscalation?.recipientSubject !== leadEscalation?.recipientSubject ||
         saved.requiredFacts.length !== payload.requiredFacts.length || saved.requiredFacts.some((fact, index) =>
           fact.factType !== payload.requiredFacts[index]?.factType || fact.label !== payload.requiredFacts[index]?.label))
         throw new Error("The policy save could not be confirmed. The draft has been retained.");
@@ -514,6 +527,25 @@ export function ProjectUpdates({
               onChange={(event) => { if (!busy && !operation.current && isCurrentScope()) { setDraftDirty(true); setEscalationRecipient(event.target.value); } }}
               placeholder="Must be a current PROJECT_MANAGER with project access"
             />
+            <div className="form-row">
+              <TextField
+                label="Team-lead escalation after (business days, 0 disables)"
+                type="number"
+                min={0}
+                max={90}
+                step={1}
+                value={leadAfter}
+                onChange={(event) => { if (!busy && !operation.current && isCurrentScope()) { setDraftDirty(true); setLeadAfter(event.target.value); } }}
+              />
+              <TextField
+                label="Team-lead escalation recipient subject"
+                maxLength={200}
+                required={Number(leadAfter) > 0}
+                value={leadRecipient}
+                onChange={(event) => { if (!busy && !operation.current && isCurrentScope()) { setDraftDirty(true); setLeadRecipient(event.target.value); } }}
+                placeholder="Must be a current team lead with project access"
+              />
+            </div>
             <div className="form-row">
               <TextField
                 label="Quiet hours start (project local time)"
