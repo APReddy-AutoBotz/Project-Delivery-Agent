@@ -1,6 +1,6 @@
-// A rejected transaction can leave its server-side outcome uncertain. Retain
-// that permit until process restart; successful transaction resolution releases
-// it. This intentionally trades availability for a conservative local bound.
+// Retain permits for transactions with uncertain server-side outcomes until
+// restart. A successful resolution or confirmed PostgreSQL cancellation can
+// release a permit.
 export function createAccessOperationAdmission(limit = 4) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 4) throw new Error("Access operation admission unavailable");
   let used = 0, poisoned = 0;

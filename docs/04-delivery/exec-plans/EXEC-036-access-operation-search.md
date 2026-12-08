@@ -51,8 +51,8 @@ database to four slots and one per hashed tenant. These are availability control
 not authorization or a limit on unrelated SQL, other databases or bypassing
 clients. Tenant hash collisions can deny unrelated tenants, lock identifiers may
 be visible to database observers, and fairness is not guaranteed. On an uncertain
-transaction failure the process permanently retains the permit until restart;
-four ordinary failures can disable search. Recovery, nonsensitive monitoring,
+transaction failure the process retains the permit until restart;
+four uncertain failures can disable search. Recovery, nonsensitive monitoring,
 backend termination and old/new process overlap need verification before exposure.
 The default admission object must be shared by every search path in each process.
 The existing mock tests do not establish server-side lock or cancellation behavior.
@@ -156,3 +156,19 @@ data and table statistics.
 Packaged backup and restore compare both valid index definitions as part of
 the database projection. Separate-process recovery, cursor admission, monitoring
 and API and browser integration remain required before exposure.
+
+## Cancellation and replacement processes
+
+The repository releases a permit after the PostgreSQL adapter confirms a
+statement cancellation or lock timeout in the search transaction. It still
+retains the permit after an uncertain failure such as a lost connection. Both
+paths return the same bounded application error. The native suite sees the
+actual advisory locks disappear and verifies that the next search succeeds.
+
+The separate-process rehearsal holds a search in an old process while a second
+process tries the same tenant. The second process can search after the old
+backend terminates. The old process retains one poisoned permit and a
+restarted process searches without carrying it forward. These tests switch to
+the API database role in the isolated database. Production still requires
+nonsensitive monitoring, authenticated cursor admission, and API and browser
+integration.

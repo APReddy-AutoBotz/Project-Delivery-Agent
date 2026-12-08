@@ -15,6 +15,7 @@ import {
 } from "../packages/platform/dist/index.js";
 import { createApp } from "../apps/api/dist/app.js";
 import type { Actor, Grant } from "../packages/domain/src/index.js";
+import { verifyAccessOperationProcessRecovery } from "../scripts/acceptance/access-operation-search-recovery.mjs";
 
 const url = process.env.PDAA_DATABASE_URL!;
 const target = assertSyntheticDatabaseUrl(url ?? "");
@@ -210,6 +211,50 @@ describe("Real database and HTTP foundation boundaries", () => {
     }
     await expect(roleBound.search(principal, filters, null)).resolves.toEqual([]);
   }, 30000);
+  it("releases permits after PostgreSQL statement cancellation and lock timeout", async () => {
+    const customer = randomUUID();
+    await db.customer.create({ data: { id: customer, name: "Synthetic access cancellation" } });
+    const audit = await db.auditEvent.create({ data: { customerId: customer, actor: "synthetic-actor",
+      event: "access.granted", correlationId: "synthetic", detail: {}, occurredAt: new Date("2026-10-15T12:00:00.000Z") } });
+    const admission = createAccessOperationAdmission();
+    let sleepBeforeRead = true;
+    let lastPid: number;
+    const roleBound = new DatabaseAccessOperationSearchRepository({
+      $transaction: (operation: (tx: unknown) => unknown, options: unknown) => db.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL ROLE pdaa_api`;
+        const [connection] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+        lastPid = connection!.pid;
+        return operation({
+          $executeRawUnsafe: tx.$executeRawUnsafe.bind(tx),
+          $queryRawUnsafe: async (sql: string, ...args: unknown[]) => {
+            if (sleepBeforeRead && sql.includes("CROSS JOIN LATERAL"))
+              await tx.$queryRaw`SELECT 1::int FROM pg_catalog.pg_sleep(8)`;
+            return tx.$queryRawUnsafe(sql, ...args);
+          },
+        });
+      }, options as never),
+    } as unknown as typeof db, admission);
+    const principal: Actor = { subject: "operator", roles: ["system_admin"], customerId: customer };
+    const filters = { from: "2026-10-15T00:00:00.000Z", until: "2026-10-16T00:00:00.000Z" };
+    const expectReleased = async () => {
+      await expect(roleBound.search(principal, filters, null)).rejects.toThrow("Access operation search unavailable");
+      expect(admission.status()).toEqual({ used: 0, poisoned: 0, limit: 4 });
+      const locks = await db.$queryRaw`SELECT classid FROM pg_locks
+        WHERE pid=${lastPid!}::integer AND locktype='advisory' AND classid IN (1346650450, 1346650451)`;
+      expect(locks).toEqual([]);
+    };
+    await expectReleased();
+    sleepBeforeRead = false;
+    await db.$transaction(async (blocker) => {
+      await blocker.$executeRaw`LOCK TABLE public."AuditEvent" IN ACCESS EXCLUSIVE MODE`;
+      await expectReleased();
+    }, { timeout: 10000 });
+    const recovered = await roleBound.search(principal, filters, null);
+    expect(recovered.map((row) => row.id)).toEqual([audit.id]);
+  }, 30000);
+  it("releases PostgreSQL slots when a search backend is terminated across processes", async () => {
+    await verifyAccessOperationProcessRecovery(url);
+  }, 35000);
   it("searches access operations with role-switched, non-UTC recorded-wall-time keysets", async () => {
     const customer = randomUUID(), other = randomUUID();
     await db.customer.createMany({ data: [{ id: customer, name: "Synthetic search A" }, { id: other, name: "Synthetic search B" }] });
