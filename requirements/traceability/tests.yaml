@@ -896,14 +896,19 @@ tests:
   evidence: []
 - id: GOLDEN-010
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-AI-002
   specification: docs/05-quality/GOLDEN_TEST_SCENARIOS.md
   behavior: The same validated extraction/claim contract runs through mock and approved alternate provider adapters
     without domain changes. Invalid schema/timeouts preserve responses for manual structuring. Pin and record provider/prompt/schema
     versions; deterministic CI fixtures require no live keys.
-  evidence: []
+  evidence:
+  - tests/project-update-engagement.integration.test.ts
+  - tests/e2e/project-update-response.spec.ts
+  - scripts/acceptance/golden-source-observations.mjs
+  - scripts/acceptance/xlsx-customer-browser.mjs
+  - docs/05-quality/ATLAS_RELEASE_EVIDENCE.md
 - id: GOLDEN-012
   release: R1
   status: implemented

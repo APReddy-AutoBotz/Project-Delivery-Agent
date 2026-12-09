@@ -68,6 +68,16 @@ making any statement about training. Customer endpoint interoperability and
 agreement review remain deployment work.
 [Packaged evidence](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47199683661/artifacts/15772674439)
 
+## Manual review when the provider is unavailable
+
+GOLDEN-010 and AC-AI-002 use the existing reply-review flow. The native case
+checks a provider timeout and invalid output, the retained owner response,
+unchanged fact versions and the pending human review. The browser case checks
+that the same response stays visible and the reviewer can enter and confirm a
+value after the provider returns no suggestions. The
+[packaged no-AI cases](#packaged-monitoring-and-reporting-with-ai-disabled)
+exercise deterministic source synchronization and health assessment separately.
+
 ## Human approval boundary
 
 AC-AI-001 and SEC-AI-001 cover the shipped reply and leadership completion
