@@ -13,7 +13,8 @@ import {
   projectUpdateClarificationRequestSchema, projectUpdateClarificationReceiptSchema,
   projectUpdateFactConfirmationSchema, projectUpdateFactConfirmationReceiptSchema, type CapturedUpdateFactType,
   projectFactValueSchema,
-  jiraCommentDecisionEvent, jiraCommentReviewCommandSchema, jiraCommentReviewSchema, jiraCommentReviewTargetSchema,
+  jiraCommentDecisionEvent, jiraCommentDecisionReasonSchema, jiraCommentReviewCommandSchema, jiraCommentReviewSchema,
+  jiraCommentReviewTargetSchema,
   extractExplicitCapturedFacts,
   projectUpdateStatusConfirmationSchema, projectUpdateStatusConfirmationReceiptSchema,
   capturedReplyInterpretationRequestSchema, capturedReplyInterpretationSchema, readGroundedReplySuggestions,
@@ -2995,6 +2996,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       decision: z.enum(["APPROVED", "REJECTED"]),
       includeReplyDate: z.literal(true).optional(),
       payloadDigest: payloadDigestSchema.optional(),
+      reason: jiraCommentDecisionReasonSchema.optional(),
     }).parse(recorded.detail) : null;
     const includeReplyDate = saved?.includeReplyDate === true;
     const proposedComment = includeReplyDate ? datedComment.text : input.proposedComment;
@@ -3005,7 +3007,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const view = jiraCommentReviewSchema.parse({ ...input, proposedComment, comparisonDigest,
       ...(!recorded && { datedComment }),
       decision: recorded ? { id: recorded.id, decidedAt: iso(recorded.occurredAt),
-        choice: saved?.decision } : null });
+        choice: saved?.decision, ...(saved?.reason !== undefined && { reason: saved.reason }) } : null });
     return { view, datedComment, includeReplyDate, references, expiry, epoch: row.issuanceEpoch };
   }
 
@@ -3024,7 +3026,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const correlationId = parseCorrelation(correlationValue);
     const parsed = jiraCommentReviewCommandSchema.safeParse(value);
     if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
-    const { comparisonDigest, decision, editedCommentDigest, ...target } = parsed.data;
+    const { comparisonDigest, decision, editedCommentDigest, reason, ...target } = parsed.data;
     const includeReplyDate = editedCommentDigest !== undefined;
     return this.transaction(async (tx) => {
       const review = await this.loadJiraCommentReview(tx, current, projectId, target);
@@ -3032,7 +3034,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       if (includeReplyDate && review.datedComment.payloadDigest !== editedCommentDigest)
         throw new ProjectUpdateError("CONFLICT");
       if (review.view.decision) {
-        if (review.view.decision.choice !== decision || review.includeReplyDate !== includeReplyDate)
+        if (review.view.decision.choice !== decision || review.includeReplyDate !== includeReplyDate ||
+            review.view.decision.reason !== reason)
           throw new ProjectUpdateError("CONFLICT");
         return review.view;
       }
@@ -3040,13 +3043,13 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       const id = await this.engagementAudit(tx, current, projectId, correlationId, jiraCommentDecisionEvent,
         { ...review.references, comparisonDigest, decision, expiresAt: iso(review.expiry),
           ...(decision === "APPROVED" && { payloadDigest: hash({ comparisonDigest, proposedComment }) }),
-          ...(includeReplyDate && { includeReplyDate: true }) },
+          ...(includeReplyDate && { includeReplyDate: true }), ...(reason !== undefined && { reason }) },
         { expiresAt: review.expiry, generation: review.epoch, retainedJiraReview: true });
       const saved = await tx.auditEvent.findUniqueOrThrow({ where: { id }, select: { occurredAt: true } });
       const decidedView = { ...review.view, proposedComment };
       delete decidedView.datedComment;
       return jiraCommentReviewSchema.parse({ ...decidedView,
-        decision: { id, choice: decision, decidedAt: iso(saved.occurredAt) } });
+        decision: { id, choice: decision, decidedAt: iso(saved.occurredAt), ...(reason !== undefined && { reason }) } });
     }, "ReadCommitted");
   }
 

@@ -57,10 +57,10 @@ test("EXEC-023: update suggestions revalidate scope, access and visibility", asy
     if (body.comparisonDigest !== currentReview.comparisonDigest)
       return route.fulfill({ status: 409, json: { statusCode: 409, message: "Conflict" } });
     expect(body).toEqual({ issueKey: "SAFE-77", factType: "project.status", comparisonDigest: "b".repeat(64),
-      decision: "APPROVED", editedCommentDigest: "d".repeat(64) });
+      decision: "APPROVED", editedCommentDigest: "d".repeat(64), reason: "SOURCE_EVIDENCE" });
     const { datedComment, ...reviewed } = currentReview;
     await route.fulfill({ json: { ...reviewed, proposedComment: datedComment.text,
-      decision: { id: randomUUID(), choice: "APPROVED", decidedAt: new Date().toISOString() } } });
+      decision: { id: randomUUID(), choice: "APPROVED", decidedAt: new Date().toISOString(), reason: body.reason } } });
   });
   await jira.getByRole("textbox", { name: "Jira issue key" }).fill("SAFE-77");
   await jira.getByRole("button", { name: "Load review" }).click();
@@ -84,9 +84,11 @@ test("EXEC-023: update suggestions revalidate scope, access and visibility", asy
   await jira.getByRole("button", { name: "Load review" }).click();
   await expect(jira).toContainText("In Progress");
   await jira.getByRole("checkbox", { name: "Include the owner’s reply date" }).check();
+  await jira.getByRole("combobox", { name: "Decision reason (optional)" }).selectOption("SOURCE_EVIDENCE");
   await expect(jira.locator("blockquote")).toContainText("Owner reply received: 2026-11-29 (UTC).");
   await jira.getByRole("button", { name: "Approve in shadow mode" }).click();
   await expect(jira).toContainText("Recorded approved");
+  await expect(jira).toContainText("Decision reason · Source evidence");
   await expect(jira.locator("blockquote")).toContainText("Owner reply received: 2026-11-29 (UTC).");
   await page.unroute(reviewRoute);
   const panel = page.getByRole("region", { name: "Update information" });

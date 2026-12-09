@@ -3,6 +3,7 @@ import { canonicalSubjectSchema } from "./canonical-project.js";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/u);
 const choice = z.enum(["APPROVED", "REJECTED"]);
+export const jiraCommentDecisionReasonSchema = z.enum(["SOURCE_EVIDENCE", "ISSUE_RELEVANCE", "COMMENT_TIMING", "NEED_FOR_COMMENT"]);
 export const jiraCommentDecisionEvent = "jira_comment.shadow_review.decided";
 export const jiraCommentReviewTargetSchema = z.strictObject({
   issueKey: z.string().max(128).regex(/^[A-Z][A-Z0-9_]{0,49}-[0-9]+$/u),
@@ -12,6 +13,7 @@ export const jiraCommentReviewCommandSchema = jiraCommentReviewTargetSchema.exte
   comparisonDigest: digest,
   decision: choice,
   editedCommentDigest: digest.optional(),
+  reason: jiraCommentDecisionReasonSchema.optional(),
 }).refine((value) => value.decision === "APPROVED" || value.editedCommentDigest === undefined, {
   path: ["editedCommentDigest"], message: "Edited wording applies to approval.",
 });
@@ -29,6 +31,7 @@ export const jiraCommentReviewSchema = jiraCommentReviewTargetSchema.extend({
   approver: canonicalSubjectSchema,
   expiresAt: z.iso.datetime(),
   comparisonDigest: digest,
-  decision: z.strictObject({ id: z.uuid(), choice, decidedAt: z.iso.datetime() }).nullable(),
+  decision: z.strictObject({ id: z.uuid(), choice, decidedAt: z.iso.datetime(),
+    reason: jiraCommentDecisionReasonSchema.optional() }).nullable(),
 });
 export type JiraCommentReview = z.infer<typeof jiraCommentReviewSchema>;

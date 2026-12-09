@@ -468,6 +468,21 @@ Run the existing Jira shadow decision and project browser cases for
 revision changes, edit approval, reload and repeat approval. The retained
 selection requires no new content storage or connector scope.
 
+## Record the PM's reason
+
+For FR-APP-004, the assigned PM can approve or reject with an optional
+reason category. The decision audit stores the selected category alongside
+the comparison and renders it when the same review is reopened. For example,
+an approved proposal can show **Decision reason · Source evidence**. An exact
+retry returns the saved decision. A retry with a different reason conflicts.
+Previously recorded decisions have no reason value.
+
+Use the existing review and audit path so the decision can capture a reason
+without retaining free text. The existing native and browser cases exercise
+approval, rejection, exact retry and withholding after expiry. Roll back the
+web and API together. Restrict the Jira review route during a rollback to an
+API that cannot display the saved reason.
+
 ## Stable Jira issue identity
 
 Issue #10, STORY-023 and STORY-024. FR-APP-007 and FR-WRB-003 require
