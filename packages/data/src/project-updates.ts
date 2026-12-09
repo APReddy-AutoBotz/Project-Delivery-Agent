@@ -12,6 +12,8 @@ import {
   projectUpdateClarificationQuestion, projectUpdateForecastClarificationQuestion,
   projectUpdateClarificationRequestSchema, projectUpdateClarificationReceiptSchema,
   projectUpdateFactConfirmationSchema, projectUpdateFactConfirmationReceiptSchema, type CapturedUpdateFactType,
+  projectFactValueSchema,
+  jiraCommentDecisionEvent, jiraCommentReviewCommandSchema, jiraCommentReviewSchema, jiraCommentReviewTargetSchema,
   extractExplicitCapturedFacts,
   projectUpdateStatusConfirmationSchema, projectUpdateStatusConfirmationReceiptSchema,
   capturedReplyInterpretationRequestSchema, capturedReplyInterpretationSchema, readGroundedReplySuggestions,
@@ -96,11 +98,12 @@ import { Prisma, type PrismaClient as Database } from "./generated/prisma/client
 import { actorInput, authorizeFactProject } from "./fact-authorization.js";
 import { DatabaseAuthorityRepository } from "./authority-persistence.js";
 import { DatabaseProjectFactRepository } from "./project-facts.js";
+import { assessmentDependenciesReadable } from "./source-authority-reads.js";
 import {
   blockDisabledPolicyCauses, mayReadReassessmentSource, sourceStillMatches,
   reassessmentAudit, reassessmentNow, type ReassessmentCause,
 } from "./ingestion-reassessments.js";
-import { ProjectUpdateScanCoordinator } from "./project-update-scan.js";
+import { isReassessmentContention as isSourceLockContention, ProjectUpdateScanCoordinator } from "./project-update-scan.js";
 import { projectEscalationHistoryBody } from "./project-update-history.js";
 import type { DatabaseIngestionRepository } from "./ingestion-persistence.js";
 import type { DatabaseOutboundShadow } from "./outbound-shadow.js";
@@ -154,6 +157,7 @@ const humanWorkflowAuditEvents = new Set<string>([
   "project_update.response.recorded",
   "project_update.response.status_confirmed",
   "project_update.response.forecast_confirmed",
+  jiraCommentDecisionEvent,
   projectDelayClarificationEvent,
   projectDelayCauseConfirmedEvent,
 ]);
@@ -559,7 +563,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     },
     private readonly atlasDemoEnabled = false,
     private readonly replyInterpreter?: CapturedReplyInterpreter | Pick<DatabaseReplyProviderSelection, "resolve">,
-    private readonly reviewedCsv?: Pick<DatabaseIngestionRepository, "readReviewedCsvRow">,
+    private readonly ingestionReads?: Partial<Pick<DatabaseIngestionRepository, "readReviewedCsvRow" | "readJiraCommentBase">>,
     private readonly reportSchedule: ProjectReportSchedule | null = null,
     private readonly outboundShadow?: Pick<DatabaseOutboundShadow, "blocks">,
     private readonly mail?: ProjectUpdateMailSender,
@@ -1504,9 +1508,9 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
   }
 
   private async engagementAudit(tx: Tx, current: WorkflowAuditActor, projectId: string, correlationId: string, event: string, detail: unknown,
-    captureFence?: { expiresAt: Date; generation: string }, approval?: NotificationApproval) {
+    captureFence?: { expiresAt: Date; generation: string; retainedJiraReview?: true }, approval?: NotificationApproval) {
     const auditId = randomUUID();
-    const capture = this.captureConfiguration(current.customerId);
+    const capture = this.captureConfiguration(current.customerId, captureFence?.retainedJiraReview === true);
     const issuanceEpoch = approval ? approval.issuanceEpoch : capture?.issuanceEpoch;
     const recordedDetail = (issuanceEpoch || current.workerJobId) && typeof detail === "object" && detail !== null
       ? { ...detail, ...(issuanceEpoch ? { captureIssuanceEpoch: issuanceEpoch } : {}),
@@ -2328,9 +2332,10 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     return boundary?.globalShadowMode !== "false" || boundary.notificationShadowed === true;
   }
 
-  private captureConfiguration(customerId: string): ProjectUpdateCaptureConfiguration | null {
+  private captureConfiguration(customerId: string, retainedJiraReview = false): ProjectUpdateCaptureConfiguration | null {
     const boundary = this.captureReader?.();
-    if (!boundary || boundary.globalShadowMode !== "false") return null;
+    if (!boundary || (boundary.globalShadowMode !== "false" &&
+        !(retainedJiraReview && boundary.globalShadowMode === "true"))) return null;
     const parsed = projectUpdateCaptureConfigurationSchema.safeParse(boundary.configuration);
     return parsed.success && parsed.data.customerId === customerId ? parsed.data : null;
   }
@@ -2367,9 +2372,9 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
   }
 
   private async authorizedInvitation(tx: Tx, current: Actor, locatorValue: string,
-    review?: "pm" | "leadership" | "leadership-escalation" | "response-review") {
+    review?: "pm" | "leadership" | "leadership-escalation" | "response-review" | "jira-review") {
     const locator = projectUpdateInvitationLocatorSchema.safeParse(locatorValue);
-    const configuration = this.captureConfiguration(current.customerId);
+    const configuration = this.captureConfiguration(current.customerId, review === "jira-review");
     if (!locator.success || !configuration) throw new ProjectUpdateError("DENIED");
     // Resolve only a scoped identifier; no project or message content is returned
     // before current project-first authorization and gate locking.
@@ -2400,7 +2405,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       catch { throw new ProjectUpdateError("DENIED"); }
     } else if (review) {
       const pm = policy.escalationRecipientSubject;
-      if (!this.atlasDemoEnabled || row.code !== atlasApprovalProjectCode || !pm || current.subject === row.recipientSubject)
+      if ((review !== "jira-review" && (!this.atlasDemoEnabled || row.code !== atlasApprovalProjectCode)) ||
+          !pm || current.subject === row.recipientSubject)
         throw new ProjectUpdateError("DENIED");
       if (review === "leadership-escalation") {
         if (current.roles.length !== 1 || current.roles[0] !== "leadership" || row.stageKind !== "ESCALATION" ||
@@ -2408,7 +2414,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       } else {
         if (row.stageKind !== "REQUEST" || row.recipientRole !== "OWNER" || pm === row.recipientSubject)
           throw new ProjectUpdateError("DENIED");
-        const reviewerAuthorized = review === "pm"
+        const reviewerAuthorized = review === "pm" || review === "jira-review"
           ? pm === current.subject && await this.actorRecipientAuthorized(tx, current, projectId, "PROJECT_MANAGER")
           : await this.recipientAuthorized(tx, current.customerId, projectId, pm, "PROJECT_MANAGER");
         if (!reviewerAuthorized) throw new ProjectUpdateError("DENIED");
@@ -2440,9 +2446,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       contentExpiresAt: iso(row.purgeAfter), asOf: iso(asOf),
     };
     if (!(review ? isActiveProjectUpdateCapture(capture) : mayAccessProjectUpdateInvitation(capture))) {
-      // Atlas reviewers can continue the optional comment and report workflow after
-      // the required facts end reminders. Other closed engagements stay unavailable.
-      if ((review !== "pm" && review !== "leadership") || row.engagementState !== "CLOSED" ||
+      // Review can continue after satisfied facts end reminders.
+      if ((review !== "pm" && review !== "leadership" && review !== "jira-review") || row.engagementState !== "CLOSED" ||
           row.obligationState !== "SUPERSEDED" || !isRetainedProjectUpdateCapture(capture))
         throw new ProjectUpdateError("DENIED");
       const [closed] = await tx.$queryRaw<{ id: string }[]>`
@@ -2910,6 +2915,116 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     }, "ReadCommitted");
   }
 
+  private async loadJiraCommentReview(tx: Tx, current: Actor, projectId: string,
+    target: z.infer<typeof jiraCommentReviewTargetSchema>) {
+    // Serialize the review decision with captured replies, fact changes and
+    // responsibility revocation. The ingestion reader also locks the source.
+    const [project] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM public."Project" WHERE "customerId"=${current.customerId}::uuid
+        AND id=${projectId}::uuid FOR UPDATE`;
+    if (!project || !await this.actorRecipientAuthorized(tx, current, projectId, "PROJECT_MANAGER"))
+      throw new ProjectUpdateError("DENIED");
+    const confirmation = await tx.auditEvent.findFirst({
+      where: { customerId: current.customerId, event: capturedFactConfirmedEvents[target.factType],
+        detail: { path: ["projectId"], equals: projectId } },
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      select: { id: true, actor: true, detail: true },
+    });
+    if (!confirmation) return null;
+    const detail = storedCapturedFactConfirmation.parse(confirmation.detail);
+    const invitation = await tx.projectUpdateInvitation.findFirst({
+      where: { customerId: current.customerId, projectId, requestId: detail.requestId },
+      select: { locator: true },
+    });
+    if (!invitation) return null;
+    const capture = await this.authorizedInvitation(tx, current, invitation.locator, "jira-review").catch((error: unknown) => {
+      if (error instanceof ProjectUpdateError && error.code === "DENIED") return null;
+      throw error;
+    });
+    if (!capture || capture.row.issuanceEpoch !== detail.captureIssuanceEpoch) return null;
+    const { row, asOf } = capture;
+    const response = await this.latestRetainedReply(tx, current.customerId, projectId, detail.requestId, asOf);
+    if (response?.id !== detail.responseId || response.submittedBy !== row.recipientSubject) return null;
+    const version = await tx.projectFactVersion.findFirst({
+      where: { customerId: current.customerId, projectId, id: detail.versionId,
+        factId: detail.factId, evidenceId: detail.evidenceId, provenance: "HUMAN_CONFIRMED",
+        fact: { factType: target.factType }, evidence: { providedBy: confirmation.actor } },
+      select: { id: true, factId: true, sourceId: true, provenance: true, revision: true, value: true,
+        effectiveAt: true, validUntil: true, fact: { select: { revision: true } } },
+    });
+    if (!version || version.revision !== version.fact.revision ||
+        version.effectiveAt.getTime() !== response.receivedAt.getTime() ||
+        !await assessmentDependenciesReadable(tx, current, projectId, [version])) return null;
+    const base = await this.ingestionReads?.readJiraCommentBase?.(tx, current, projectId, target.issueKey).catch((error: unknown) => {
+      if (isSourceLockContention(error)) throw new ProjectUpdateError("CONFLICT");
+      throw error;
+    });
+    if (!base) return null;
+    const value = projectFactValueSchema.parse(version.value);
+    if (value.type !== (target.factType === "project.status" ? "text" : "date") || typeof value.value !== "string")
+      throw new ProjectUpdateError("UNAVAILABLE");
+    const expiry = new Date(Math.min(row.expiresAt.getTime(), row.purgeAfter.getTime(),
+      response.purgeAfter.getTime(), base.availableUntil.getTime(), version.validUntil?.getTime() ?? Infinity));
+    if (expiry <= await this.now(tx)) return null;
+    const input = {
+      ...target, origin: base.origin, sourceRevision: base.revision, currentStatus: base.currentStatus,
+      proposedComment: target.factType === "project.status"
+        ? `Confirmed project status: ${value.value}`
+        : `Confirmed project forecast finish: ${value.value}`,
+      requestId: detail.requestId, responseId: detail.responseId, confirmationId: confirmation.id,
+      confirmedBy: confirmation.actor, evidenceId: detail.evidenceId, approver: current.subject, expiresAt: iso(expiry),
+    };
+    const references = {
+      projectId, sourceId: base.sourceId, recordId: base.recordId, sourceRevisionId: base.revisionId,
+      sourceHash: base.sourceHash, configRevision: base.configRevision, mappingRevision: base.mappingRevision,
+      requestId: detail.requestId, responseId: detail.responseId, confirmationId: confirmation.id,
+      factVersionId: version.id, evidenceId: detail.evidenceId,
+    };
+    const comparisonDigest = hash({ input, references, captureIssuanceEpoch: row.issuanceEpoch });
+    const recorded = await tx.auditEvent.findFirst({
+      where: { customerId: current.customerId, actor: current.subject, event: jiraCommentDecisionEvent, AND: [
+        { detail: { path: ["projectId"], equals: projectId } },
+        { detail: { path: ["comparisonDigest"], equals: comparisonDigest } },
+      ] }, select: { id: true, occurredAt: true, detail: true },
+    });
+    const view = jiraCommentReviewSchema.parse({ ...input, comparisonDigest,
+      decision: recorded ? { id: recorded.id, decidedAt: iso(recorded.occurredAt),
+        choice: safeObject.parse(recorded.detail).decision } : null });
+    return { view, references, expiry, epoch: row.issuanceEpoch };
+  }
+
+  async jiraCommentReview(actorValue: Actor, projectValue: string, value: unknown) {
+    const current = parseActor(actorValue);
+    const projectId = parseProjectId(projectValue);
+    const parsed = jiraCommentReviewTargetSchema.safeParse(value);
+    if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
+    return this.transaction(async (tx) =>
+      (await this.loadJiraCommentReview(tx, current, projectId, parsed.data))?.view ?? null, "ReadCommitted");
+  }
+
+  async decideJiraCommentReview(actorValue: Actor, projectValue: string, value: unknown, correlationValue: string) {
+    const current = parseActor(actorValue);
+    const projectId = parseProjectId(projectValue);
+    const correlationId = parseCorrelation(correlationValue);
+    const parsed = jiraCommentReviewCommandSchema.safeParse(value);
+    if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
+    const { comparisonDigest, decision, ...target } = parsed.data;
+    return this.transaction(async (tx) => {
+      const review = await this.loadJiraCommentReview(tx, current, projectId, target);
+      if (!review || review.view.comparisonDigest !== comparisonDigest) throw new ProjectUpdateError("CONFLICT");
+      if (review.view.decision) {
+        if (review.view.decision.choice !== decision) throw new ProjectUpdateError("CONFLICT");
+        return review.view;
+      }
+      const id = await this.engagementAudit(tx, current, projectId, correlationId, jiraCommentDecisionEvent,
+        { ...review.references, comparisonDigest, decision, expiresAt: iso(review.expiry) },
+        { expiresAt: review.expiry, generation: review.epoch, retainedJiraReview: true });
+      const saved = await tx.auditEvent.findUniqueOrThrow({ where: { id }, select: { occurredAt: true } });
+      return jiraCommentReviewSchema.parse({ ...review.view,
+        decision: { id, choice: decision, decidedAt: iso(saved.occurredAt) } });
+    }, "ReadCommitted");
+  }
+
   async confirmCapturedStatus(actorValue: Actor, projectValue: string, value: unknown, correlationValue: string) {
     const parsed = projectUpdateStatusConfirmationSchema.safeParse(value);
     if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
@@ -3222,7 +3337,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     if (!mapping) return expected ? null : { schedule };
     let reviewed;
     try {
-      reviewed = await this.reviewedCsv?.readReviewedCsvRow(tx, current, {
+      reviewed = await this.ingestionReads?.readReviewedCsvRow?.(tx, current, {
         projectId, origin: atlasSpreadsheetOrigin, sheet: "Portfolio", rowKey: mapping.externalId,
         ...(expected && { sourceId: expected.sourceId, receiptId: expected.receiptId }),
       });

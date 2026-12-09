@@ -302,6 +302,66 @@ it.each(["PENDING", "TERMINAL"] as const)(
   expect(send).toHaveBeenCalledTimes(earlierSends + 1);
 });
 
+it("AC-APP-002 / AC-APP-006: only the assigned PM can record a decision on the exact Jira comparison", async () => {
+  const f = await captureFixture();
+  const { admin, owner, projectId } = f;
+  const pm: Actor = { customerId: admin.customerId, subject: f.change.escalationRecipientSubject, roles: ["project_manager"] };
+  const base = {
+    sourceId: randomUUID(), recordId: randomUUID(), revisionId: randomUUID(),
+    revision: "2026-11-29T01:22:34.000Z", currentStatus: "To Do", origin: "https://tenant.atlassian.net",
+    sourceHash: "a".repeat(64), availableUntil: new Date(f.now.getTime() + 3600000),
+    configRevision: 1, mappingRevision: 1,
+  };
+  const readJiraCommentBase = vi.fn(async () => base);
+  let globalShadowMode = "false";
+  const updates = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
+    () => ({ globalShadowMode, configuration: f.configuration }), false, undefined, { readJiraCommentBase });
+  await updates.activateEngagement(admin, projectId, 1, randomUUID());
+  expect(await processOnBusinessDay(updates)).toBe(1);
+  const request = (await updates.captureHistory(owner, projectId)).entries[0]!;
+  const locator = request.recipientPath!.split("/").at(-1)!;
+  const original = "Raw working notes with a private detail.";
+  const { responseId } = await updates.submitResponse(owner, locator, { text: original, idempotencyKey: randomUUID() }, randomUUID());
+  const status = "Integration testing is blocked.";
+  const confirmation = await updates.confirmCapturedStatus(admin, projectId,
+    { requestId: request.requestId, responseId, expectedRevision: 0, status }, randomUUID());
+  globalShadowMode = "true";
+  const target = { issueKey: "SAFE-77", factType: "project.status" };
+  await expect(updates.jiraCommentReview(owner, projectId, target)).rejects.toMatchObject({ code: "DENIED" });
+  await expect(updates.jiraCommentReview(pm, projectId, target)).resolves.toBeNull();
+  expect(readJiraCommentBase).not.toHaveBeenCalled();
+  const fact = await db.projectFactVersion.findFirstOrThrow({
+    where: { customerId: admin.customerId, projectId, fact: { factType: "project.status" } },
+  });
+  const access = await f.facts.getSourceAccess(admin, { projectId, sourceId: fact.sourceId });
+  await f.facts.setSourceAccess(admin, { projectId, sourceId: fact.sourceId, expectedRevision: access!.revision, state: "AVAILABLE",
+    readers: [admin.subject, pm.subject] }, { correlationId: randomUUID() });
+  readJiraCommentBase.mockRejectedValueOnce({ code: "55P03" });
+  await expect(updates.jiraCommentReview(pm, projectId, target)).rejects.toMatchObject({ code: "CONFLICT" });
+  const first = (await updates.jiraCommentReview(pm, projectId, target))!;
+  expect(first).toMatchObject({ ...target, currentStatus: "To Do", proposedComment: `Confirmed project status: ${status}`,
+    confirmationId: confirmation.receiptId, evidenceId: fact.evidenceId, approver: pm.subject, responseId, decision: null });
+  expect(JSON.stringify(first)).not.toContain(original);
+  const command = { ...target, comparisonDigest: first.comparisonDigest, decision: "APPROVED" };
+  readJiraCommentBase.mockResolvedValue({ ...base, revision: "2026-11-29T01:45:00.000Z", revisionId: randomUUID(),
+    currentStatus: "In Progress", sourceHash: "b".repeat(64) });
+  await expect(updates.decideJiraCommentReview(pm, projectId, command, randomUUID())).rejects.toMatchObject({ code: "CONFLICT" });
+  const refreshed = (await updates.jiraCommentReview(pm, projectId, target))!;
+  expect(refreshed.currentStatus).toBe("In Progress");
+  const updated = { ...command, comparisonDigest: refreshed.comparisonDigest };
+  const approved = await updates.decideJiraCommentReview(pm, projectId, updated, randomUUID());
+  expect(approved.decision).toMatchObject({ choice: "APPROVED" });
+  await expect(updates.decideJiraCommentReview(pm, projectId, updated, randomUUID())).resolves.toEqual(approved);
+  await expect(updates.decideJiraCommentReview(pm, projectId, { ...updated, decision: "REJECTED" }, randomUUID()))
+    .rejects.toMatchObject({ code: "CONFLICT" });
+  const audits = await db.auditEvent.findMany({ where: { customerId: admin.customerId,
+    event: "jira_comment.shadow_review.decided", detail: { path: ["projectId"], equals: projectId } } });
+  expect(audits).toHaveLength(1);
+  expect(audits[0]).toMatchObject({ id: approved.decision?.id, actor: pm.subject,
+    detail: { comparisonDigest: refreshed.comparisonDigest, factVersionId: fact.id, decision: "APPROVED" } });
+  expect(JSON.stringify(audits[0])).not.toContain(status);
+});
+
 it.each(["service-readable", "reviewer-private"] as const)("AC-EVD-006 / AC-UPD-006: records a %s status", async (visibility) => {
   const f = await captureFixture();
   const projectId = f.projectId, customerId = f.admin.customerId;

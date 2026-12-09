@@ -34,6 +34,7 @@ import { ProjectUpdates } from "./project-updates.js";
 import { PortfolioUpdateFreshness } from "./portfolio-update-freshness.js";
 import { ProjectUpdateResponse } from "./project-update-response.js";
 import { AtlasPmApproval, atlasReviewProjectCode } from "./atlas-update-approval.js";
+import { JiraCommentReviewPanel } from "./jira-comment-review.js";
 import { ProjectAudit } from "./project-audit.js";
 import { RetentionSettings } from "./retention-settings.js";
 import { AccessOperationRows, AccessOperationSearchPanel, decodeAccessOperations, operationUuid } from "./access-operation-search.js";
@@ -1142,7 +1143,9 @@ function App() {
                       request={projectRequest} isCurrent={isCurrentProjectAdmission} />
                     <ProjectReportApproval key={`report-approval:${project.data.id}`} projectId={project.data.id}
                       scope={JSON.stringify([renderedSessionGeneration, selectionEpoch, me.data.subject])}
-                      request={projectRequest} isCurrent={isCurrentProjectAdmission} /></>}
+                      request={projectRequest} isCurrent={isCurrentProjectAdmission} />
+                    <JiraCommentReviewPanel key={`jira-review:${renderedIdentityIssuance}:${renderedProjectIssuance}`}
+                      projectId={project.data.id} request={projectRequest} isCurrent={isCurrentProjectAdmission} /></>}
                   {retainedProject && (
                     <ProjectUpdates
                       key={`project-updates:${retainedProject.id}`}

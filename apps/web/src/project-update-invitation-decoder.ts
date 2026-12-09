@@ -1,5 +1,5 @@
 import type { atlasCommentLimit, AtlasApprovalView, AtlasCommentReceipt, AtlasDelayAssessment, AtlasLeadershipAnswer, AtlasLeadershipFacts, AtlasManagementOutput, AtlasManagementPreview, AtlasReportDistributionReceipt, AtlasSchedule, LeadershipComparisonField, ProjectDelayCauseConfirmation, ProjectDelayCauseEvidence, ProjectDelayClarification, ProjectDelayClarificationReview, ProjectLeadershipAnswer, ProjectLeadershipFacts, ProjectManagementDraftOutput, ProjectUpdateRecipientRequestView, ProjectUpdateResponseReceipt } from "@pdaa/domain";
-import type { ProjectUpdateCadenceRequestReceipt } from "@pdaa/domain";
+import type { JiraCommentReview, ProjectUpdateCadenceRequestReceipt } from "@pdaa/domain";
 
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const keys = (value: Record<string, unknown>, required: readonly string[], optional: readonly string[] = []) => {
@@ -26,6 +26,25 @@ const subject = (value: unknown) => typeof value === "string" && value.length > 
   /^\S(?:[^\u0000-\u001f\u007f]*\S)?$/.test(value) && !/[\u0000-\u001f\u007f]/.test(value);
 const stage = (value: unknown) => value === "REQUEST" || value === "REMINDER" || value === "ESCALATION";
 const accessStatus = (value: unknown) => value === "ACCESS_PENDING" || value === "ACCESS_RESTORED";
+export function decodeJiraCommentReview(value: unknown): JiraCommentReview | null {
+  if (!object(value) || !keys(value, ["issueKey", "factType", "origin", "sourceRevision", "currentStatus",
+    "proposedComment", "requestId", "responseId", "confirmationId", "confirmedBy", "evidenceId", "approver",
+    "expiresAt", "comparisonDigest", "decision"]) ||
+    typeof value.issueKey !== "string" || value.issueKey.length > 128 || !/^[A-Z][A-Z0-9_]{0,49}-[0-9]+$/u.test(value.issueKey) ||
+    (value.factType !== "project.status" && value.factType !== "project.forecast") ||
+    typeof value.origin !== "string" || !value.origin.startsWith("https://") || value.origin.length > 2048 ||
+    !instant(value.sourceRevision) || typeof value.currentStatus !== "string" || !value.currentStatus || value.currentStatus.length > 8192 ||
+    typeof value.proposedComment !== "string" || !value.proposedComment || value.proposedComment.length > 600 ||
+    !uuid(value.requestId) || !uuid(value.responseId) || !uuid(value.confirmationId) || !uuid(value.evidenceId) ||
+    !subject(value.confirmedBy) || !subject(value.approver) || !instant(value.expiresAt) ||
+    typeof value.comparisonDigest !== "string" || !/^[0-9a-f]{64}$/u.test(value.comparisonDigest)) return null;
+  const decision = value.decision;
+  if (decision !== null && (!object(decision) || !keys(decision, ["id", "choice", "decidedAt"]) ||
+      !uuid(decision.id) || (decision.choice !== "APPROVED" && decision.choice !== "REJECTED") ||
+      !instant(decision.decidedAt) || Date.parse(decision.decidedAt) >= Date.parse(value.expiresAt))) return null;
+  return value as JiraCommentReview;
+}
+
 const response = (value: unknown) => object(value) && keys(value, ["id", "submittedBy", "receivedAt", "correctsResponseId", "state", "contentState", "text"]) &&
   uuid(value.id) && subject(value.submittedBy) && instant(value.receivedAt) && (value.correctsResponseId === null || uuid(value.correctsResponseId)) &&
   value.state === "UNCONFIRMED" && (value.contentState === "PRESENT" || value.contentState === "EXPIRED") &&

@@ -97,6 +97,9 @@ import {
   atlasReplyConfirmationSchema,
   atlasApprovalDecisionSchema,
   atlasApprovalViewSchema,
+  jiraCommentReviewCommandSchema,
+  jiraCommentReviewSchema,
+  jiraCommentReviewTargetSchema,
   atlasCommentCommandSchema,
   atlasCommentReceiptSchema,
   atlasLeadershipAnswerSchema,
@@ -309,6 +312,14 @@ export const contracts: Record<string, RouteContract> = {
   "post /api/project-update-invitations/{locator}/atlas-confirmation": {
     status: 200, request: atlasReplyConfirmationSchema, response: z.strictObject({ approvalId: z.uuid() }),
     parameters: { locator: z.uuid() }, errors: [400, 403, 404, 409, 413, 415, 429, 503],
+  },
+  "get /api/projects/{id}/jira-comment-review": {
+    status: 200, response: jiraCommentReviewSchema.nullable(),
+    parameters: { id: z.uuid() }, query: jiraCommentReviewTargetSchema.shape, errors: [400, 403, 404, 409, 503],
+  },
+  "post /api/projects/{id}/jira-comment-review": {
+    status: 200, request: jiraCommentReviewCommandSchema, response: jiraCommentReviewSchema,
+    parameters: { id: z.uuid() }, errors: [400, 403, 404, 409, 413, 415, 503],
   },
   "get /api/projects/{id}/atlas-approval": {
     status: 200, response: atlasApprovalViewSchema.nullable(), parameters: { id: z.uuid() },

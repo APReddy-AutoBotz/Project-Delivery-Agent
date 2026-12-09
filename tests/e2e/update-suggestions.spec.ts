@@ -36,6 +36,37 @@ test("EXEC-023: update suggestions revalidate scope, access and visibility", asy
   await page.goto("/");
   await page.getByRole("button", { name: /^Project manager / }).click();
   await page.getByRole("button", { name: new RegExp(fixture.name) }).click();
+  const jira = page.getByRole("region", { name: "Jira comment review" });
+  const firstReview = {
+    issueKey: "SAFE-77", factType: "project.status", origin: "https://tenant.atlassian.net",
+    sourceRevision: "2026-11-29T01:22:34.000Z", currentStatus: "To Do",
+    proposedComment: "Confirmed project status: Integration testing is blocked.",
+    requestId: randomUUID(), responseId: randomUUID(), confirmationId: randomUUID(), evidenceId: randomUUID(),
+    confirmedBy: "pmo-portfolio", approver: "pm-atlas", expiresAt: new Date(Date.now() + 3600000).toISOString(),
+    comparisonDigest: "a".repeat(64), decision: null,
+  };
+  let currentReview = firstReview;
+  const reviewRoute = /\/jira-comment-review(?:\?|$)/;
+  await page.route(reviewRoute, async (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: currentReview });
+    const body = route.request().postDataJSON();
+    if (body.comparisonDigest !== currentReview.comparisonDigest)
+      return route.fulfill({ status: 409, json: { statusCode: 409, message: "Conflict" } });
+    expect(body).toEqual({ issueKey: "SAFE-77", factType: "project.status", comparisonDigest: "b".repeat(64), decision: "APPROVED" });
+    await route.fulfill({ json: { ...currentReview,
+      decision: { id: randomUUID(), choice: "APPROVED", decidedAt: new Date().toISOString() } } });
+  });
+  await jira.getByRole("textbox", { name: "Jira issue key" }).fill("SAFE-77");
+  await jira.getByRole("button", { name: "Load review" }).click();
+  await expect(jira).toContainText(firstReview.proposedComment);
+  currentReview = { ...firstReview, currentStatus: "In Progress", comparisonDigest: "b".repeat(64) };
+  await jira.getByRole("button", { name: "Approve in shadow mode" }).click();
+  await expect(jira).toContainText("Load the review again before deciding");
+  await jira.getByRole("button", { name: "Load review" }).click();
+  await expect(jira).toContainText("In Progress");
+  await jira.getByRole("button", { name: "Approve in shadow mode" }).click();
+  await expect(jira).toContainText("Recorded approved");
+  await page.unroute(reviewRoute);
   const panel = page.getByRole("region", { name: "Update information" });
   await expect(panel).toContainText("No project update policy is configured");
   const policy = await api("pmo-portfolio", `/projects/${projectId}/project-update-policy`, "POST", {
