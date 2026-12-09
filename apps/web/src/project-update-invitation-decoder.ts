@@ -42,10 +42,13 @@ export const jiraCommentDecisionReasonLabels: Record<JiraCommentDecisionReason, 
   COMMENT_TIMING: "Timing of the comment",
   NEED_FOR_COMMENT: "Need for a Jira comment",
 };
+const validJiraCommentPolicy = (value: unknown) => object(value) && keys(value, ["riskClass", "approvalClass"]) &&
+  value.riskClass === "MATERIAL" && value.approvalClass === "PROJECT_MANAGER";
 export function decodeJiraCommentReview(value: unknown): JiraCommentReview | null {
   if (!object(value) || !keys(value, ["issueKey", "factType", "origin", "sourceRevision", "currentStatus",
     "proposedComment", "requestId", "responseId", "confirmationId", "confirmedBy", "evidenceId", "approver",
-    "expiresAt", "comparisonDigest", "decision"], ["datedComment"]) ||
+    "expiresAt", "comparisonDigest", "decision", "approvalPolicy"], ["datedComment"]) ||
+    !validJiraCommentPolicy(value.approvalPolicy) ||
     typeof value.issueKey !== "string" || value.issueKey.length > 128 || !/^[A-Z][A-Z0-9_]{0,49}-[0-9]+$/u.test(value.issueKey) ||
     (value.factType !== "project.status" && value.factType !== "project.forecast") ||
     !httpsOrigin(value.origin) ||
@@ -405,8 +408,7 @@ export function decodeAtlasApproval(value: unknown): AtlasApprovalView | null {
   if (confirmation !== undefined && (!object(confirmation) || !keys(confirmation, ["id", "confirmedAt"]) ||
     !uuid(confirmation.id) || !instant(confirmation.confirmedAt))) return null;
   const policy = value.approvalPolicy;
-  if (policy !== undefined && (!object(policy) || !keys(policy, ["riskClass", "approvalClass"]) ||
-    policy.riskClass !== "MATERIAL" || policy.approvalClass !== "PROJECT_MANAGER")) return null;
+  if (policy !== undefined && !validJiraCommentPolicy(policy)) return null;
   const receipt = decodeAtlasCommentReceipt(value.receipt);
   if (value.receipt !== null) {
     if (!receipt || value.decision !== "APPROVED" || receipt.approvalId !== value.approvalId ||

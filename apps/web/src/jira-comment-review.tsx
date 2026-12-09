@@ -105,7 +105,7 @@ export function JiraCommentReviewPanel({ projectId, request, isCurrent }: {
           <dt>Evidence</dt><dd>{comparison.evidenceId}</dd>
         </dl>
       </details>
-      <p>Required approver <strong>{comparison.approver}</strong> (assigned project manager) · Expires {comparison.expiresAt}</p>
+      <p>Material change requiring project manager approval. Required approver <strong>{comparison.approver}</strong> · Expires {comparison.expiresAt}</p>
       <p>The proposed action adds one comment and leaves the Jira status and fields as they are.
         Shadow mode records the decision here. Posting to Jira is disabled.</p>
       {comparison.decision

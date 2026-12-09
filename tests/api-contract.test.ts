@@ -531,6 +531,7 @@ const projectAnswerFixture = { projectId: project.id, asOf: "2026-10-21T11:00:00
 const projectDelayFixture = { id: project.id, requestedAt: projectAnswerFixture.asOf, schedule: projectAnswerFixture.schedule };
 const jiraReviewFixture = {
   issueKey: "SAFE-77", factType: "project.status" as const, origin: "https://tenant.atlassian.net",
+  approvalPolicy: { riskClass: "MATERIAL", approvalClass: "PROJECT_MANAGER" } as const,
   sourceRevision: "2026-10-19T01:00:00.000Z", currentStatus: "In Progress",
   proposedComment: "Confirmed project status: Integration testing is blocked.",
   requestId: project.id, responseId: project.id, confirmationId: project.id, evidenceId: project.id,
@@ -1298,7 +1299,8 @@ it("CI-FND-001: every actual serialized success matches its published schema and
   await request(`/api/project-update-invitations/${project.id}/atlas-confirmation`, 200, manager, "POST",
     { responseId: project.id, accessStatus: "ACCESS_PENDING" });
   const jiraPath = `/api/projects/${project.id}/jira-comment-review`;
-  await request(`${jiraPath}?issueKey=SAFE-77&factType=project.status`, 200, manager);
+  expect(await request(`${jiraPath}?issueKey=SAFE-77&factType=project.status`, 200, manager))
+    .toHaveProperty("approvalPolicy", jiraReviewFixture.approvalPolicy);
   const jiraDecision = { issueKey: "SAFE-77", factType: "project.status",
     comparisonDigest: jiraReviewFixture.comparisonDigest, decision: "APPROVED" };
   await request(jiraPath, 200, manager, "POST", jiraDecision);

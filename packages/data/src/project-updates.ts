@@ -13,7 +13,7 @@ import {
   projectUpdateClarificationRequestSchema, projectUpdateClarificationReceiptSchema,
   projectUpdateFactConfirmationSchema, projectUpdateFactConfirmationReceiptSchema, type CapturedUpdateFactType,
   projectFactValueSchema,
-  jiraCommentDecisionEvent, jiraCommentDecisionReasonSchema, jiraCommentReviewCommandSchema, jiraCommentReviewSchema,
+  jiraCommentApprovalPolicy, jiraCommentDecisionEvent, jiraCommentDecisionReasonSchema, jiraCommentReviewCommandSchema, jiraCommentReviewSchema,
   jiraCommentReviewTargetSchema,
   extractExplicitCapturedFacts,
   projectUpdateStatusConfirmationSchema, projectUpdateStatusConfirmationReceiptSchema,
@@ -22,7 +22,7 @@ import {
   projectUpdateEscalationContextSchema, type ProjectUpdateEscalationContext,
   mayAccessProjectUpdateInvitation, isActiveProjectUpdateCapture, isRetainedProjectUpdateCapture, renderProjectUpdateCapture,
   atlasApprovalDecisionSchema, atlasApprovalProjectCode, atlasApprovalViewSchema, atlasComment,
-  atlasCommentApprovalPolicy, atlasCommentTemplate, atlasReplyConfirmationSchema,
+  atlasCommentTemplate, atlasReplyConfirmationSchema,
   atlasCommentCommandSchema, atlasCommentReceiptSchema, type AtlasCommentReceipt,
   atlasCommentAuditEvents, atlasCommentAuditSearchSchema, atlasCommentAuditPageSchema,
   type AtlasCommentAuditSearch, type AtlasCommentAuditError,
@@ -2417,7 +2417,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         if (row.stageKind !== "REQUEST" || row.recipientRole !== "OWNER" || pm === row.recipientSubject)
           throw new ProjectUpdateError("DENIED");
         const reviewerAuthorized = review === "pm" || review === "jira-review"
-          ? pm === current.subject && await this.actorRecipientAuthorized(tx, current, projectId, "PROJECT_MANAGER")
+          ? pm === current.subject && await this.actorRecipientAuthorized(tx, current, projectId, jiraCommentApprovalPolicy.approvalClass)
           : await this.recipientAuthorized(tx, current.customerId, projectId, pm, "PROJECT_MANAGER");
         if (!reviewerAuthorized) throw new ProjectUpdateError("DENIED");
       }
@@ -2924,7 +2924,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const [project] = await tx.$queryRaw<{ id: string }[]>`
       SELECT id FROM public."Project" WHERE "customerId"=${current.customerId}::uuid
         AND id=${projectId}::uuid FOR UPDATE`;
-    if (!project || !await this.actorRecipientAuthorized(tx, current, projectId, "PROJECT_MANAGER"))
+    if (!project || !await this.actorRecipientAuthorized(tx, current, projectId, jiraCommentApprovalPolicy.approvalClass))
       throw new ProjectUpdateError("DENIED");
     const confirmation = await tx.auditEvent.findFirst({
       where: { customerId: current.customerId, event: capturedFactConfirmedEvents[target.factType],
@@ -3005,7 +3005,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     if ((includeReplyDate && (saved?.decision !== "APPROVED" || saved.payloadDigest === undefined)) ||
         (saved?.payloadDigest !== undefined && saved.payloadDigest !== payloadDigest))
       throw new ProjectUpdateError("UNAVAILABLE");
-    const view = jiraCommentReviewSchema.parse({ ...input, proposedComment, comparisonDigest,
+    const view = jiraCommentReviewSchema.parse({ ...input, proposedComment, comparisonDigest, approvalPolicy: jiraCommentApprovalPolicy,
       ...(!recorded && { datedComment }),
       decision: recorded ? { id: recorded.id, decidedAt: iso(recorded.occurredAt),
         choice: saved?.decision, ...(saved?.reason !== undefined && { reason: saved.reason }) } : null });
@@ -3142,7 +3142,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       const approver = policy.escalationRecipientSubject;
       if (row.code !== atlasApprovalProjectCode || row.stageKind !== "REQUEST" || row.recipientRole !== "OWNER" ||
           !approver || approver === current.subject ||
-          !await this.recipientAuthorized(tx, current.customerId, projectId, approver, atlasCommentApprovalPolicy.approvalClass))
+          !await this.recipientAuthorized(tx, current.customerId, projectId, approver, jiraCommentApprovalPolicy.approvalClass))
         throw new ProjectUpdateError("DENIED");
       const parsed = atlasReplyConfirmationSchema.safeParse(value);
       if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
@@ -3215,7 +3215,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       if (current.roles.length !== 1 || current.roles[0] !== "leadership") throw new ProjectUpdateError("DENIED");
       await this.authorize(tx, current, projectId, false);
     }
-    else if (!await this.actorRecipientAuthorized(tx, current, projectId, atlasCommentApprovalPolicy.approvalClass))
+    else if (!await this.actorRecipientAuthorized(tx, current, projectId, jiraCommentApprovalPolicy.approvalClass))
       throw new ProjectUpdateError("DENIED");
     const confirmed = await tx.auditEvent.findFirst({
       where: { customerId: current.customerId, event: atlasConfirmedEvent, detail: { path: ["projectId"], equals: projectId } },
@@ -3319,7 +3319,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       approvalId, responseId: latest.id, replyReceivedAt: iso(latest.receivedAt),
       ...(audience === "pm" && { ownerConfirmation: { id: confirmed.id, confirmedAt: iso(confirmed.occurredAt) } }),
       confirmedBy: confirmed.actor, approver: detail.approver, accessStatus: detail.accessStatus,
-      approvalPolicy: atlasCommentApprovalPolicy,
+      approvalPolicy: jiraCommentApprovalPolicy,
       target, currentComment: comparison ? comparison.currentComment : detail.currentComment, proposedComment, sourceRevision,
       replacesApprovalId: comparison?.replacesApprovalId,
       expiresAt: new Date(Math.min(row.expiresAt.getTime(), row.purgeAfter.getTime(), latest.purgeAfter.getTime())).toISOString(),

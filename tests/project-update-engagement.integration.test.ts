@@ -341,6 +341,7 @@ it("AC-APP-002 / AC-APP-003 / AC-APP-006: only the assigned PM can approve the e
   await expect(updates.jiraCommentReview(pm, projectId, target)).rejects.toMatchObject({ code: "CONFLICT" });
   const first = (await updates.jiraCommentReview(pm, projectId, target))!;
   expect(first).toMatchObject({ ...target, currentStatus: "To Do", proposedComment: `Confirmed project status: ${status}`,
+    approvalPolicy: { riskClass: "MATERIAL", approvalClass: "PROJECT_MANAGER" },
     confirmationId: confirmation.receiptId, evidenceId: fact.evidenceId, approver: pm.subject, responseId, decision: null });
   expect(JSON.stringify(first)).not.toContain(original);
   const command = { ...target, comparisonDigest: first.comparisonDigest, decision: "APPROVED" };

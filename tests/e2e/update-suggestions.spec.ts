@@ -39,6 +39,7 @@ test("EXEC-023: update suggestions revalidate scope, access and visibility", asy
   const jira = page.getByRole("region", { name: "Jira comment review" });
   const firstReview = {
     issueKey: "SAFE-77", factType: "project.status", origin: "https://tenant.atlassian.net",
+    approvalPolicy: { riskClass: "MATERIAL", approvalClass: "PROJECT_MANAGER" },
     sourceRevision: "2026-11-29T01:22:34.000Z", currentStatus: "To Do",
     proposedComment: "Confirmed project status: Integration testing is blocked.",
     datedComment: {
@@ -72,7 +73,7 @@ test("EXEC-023: update suggestions revalidate scope, access and visibility", asy
   await expect(jira.getByRole("link", { name: "SAFE-77" })).toHaveAttribute("href", "https://tenant.atlassian.net/browse/SAFE-77");
   await expect(jira).toContainText("pmo-portfolio confirmed the project status from the owner’s reply");
   await expect(jira).toContainText("The proposed action adds one comment and leaves the Jira status and fields as they are.");
-  await expect(jira).toContainText("pm-atlas (assigned project manager)");
+  await expect(jira).toContainText("Material change requiring project manager approval. Required approver pm-atlas");
   await jira.getByText("Source reply and evidence references", { exact: true }).click();
   await expect(jira.getByText(firstReview.responseId)).toBeVisible();
   await expect(jira.getByText(firstReview.confirmationId)).toBeVisible();
