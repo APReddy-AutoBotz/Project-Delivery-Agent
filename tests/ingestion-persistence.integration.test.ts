@@ -1001,6 +1001,30 @@ describe.sequential("durable ingestion persistence", () => {
     const afterExpiryRead = (await lockDelayedRead) as { outcomes: { contentAvailable: boolean; proposals: unknown }[] };
     expect(afterExpiryRead.outcomes[0]).toMatchObject({ contentAvailable: false, proposals: null });
 
+    await repository.setRetention(systemAdmin, { retentionHours: 23 }, "ingestion-test-retention-shorter");
+    await repository.setRetention(systemAdmin, { retentionHours: 48 }, "ingestion-test-retention-longer");
+    const afterPolicyChange = await repository.readReceipt(manager, { sourceId, receiptId: persisted.receiptId });
+    expect(afterPolicyChange.outcomes[0]).toMatchObject({ contentAvailable: false, proposals: null });
+
+    const newerRevision = "remote-revision-new-retention";
+    const newEvent = await repository.persistConnectorEvent(manager, {
+      sourceId,
+      configRevision: remap.configRevision,
+      mappingRevision: remap.mappingRevision,
+      commandKey: "new-revision-longer-retention",
+      eventId: "new-revision-longer-retention-event",
+      record: { ...eventRecord, revision: newerRevision },
+    }, "ingestion-test-new-revision-retention");
+    const afterNewEvent = await repository.readReceipt(manager, { sourceId, receiptId: newEvent.receiptId });
+    expect(afterNewEvent.outcomes[0]).toMatchObject({ contentAvailable: true });
+    const windows = await db.$queryRaw<{ revision: string; hours: number }[]>`
+      SELECT revision,"proposalRetentionHours" AS hours FROM public."IngestionSourceRevision"
+      WHERE "customerId"=${customerId}::uuid AND "sourceId"=${sourceId}::uuid
+        AND (id=${sourceRevision[0]!.id}::uuid OR revision=${newerRevision})`;
+    expect(new Map(windows.map(({ revision, hours }) => [revision, hours]))).toEqual(new Map([
+      [eventRecord.revision, 23], [newerRevision, 48],
+    ]));
+
     const jobId = Date.now().toString();
     const routine = "public.purge_expired_ingestion_proposal_content(uuid,text)";
     const [privileges] = await db.$queryRaw<{ worker: boolean; api: boolean; backup: boolean; direct: boolean }[]>`

@@ -1121,6 +1121,7 @@ model IngestionSourceRevision {
   remoteObservedAt DateTime? @db.Timestamptz(3)
   remoteEffectiveAt DateTime? @db.Timestamptz(3)
   receivedAt DateTime @default(now()) @db.Timestamptz(3)
+  proposalRetentionHours Int @default(0)
   @@unique([customerId, sourceId, recordId, revision], map: "IngestionSourceRevision_identity_key")
   @@unique([customerId, sourceId, recordId, id], map: "IngestionSourceRevision_scope_key")
 }

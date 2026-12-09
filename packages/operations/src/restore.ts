@@ -56,9 +56,8 @@ async function purgeExpiredIngestionContent(
     await client.query(`SELECT count(*)::int AS n FROM "IngestionProposalContent" c
       JOIN "IngestionProposalProjection" p ON p.id=c."projectionId" AND p."customerId"=c."customerId"
       JOIN "IngestionSourceRevision" r ON r.id=p."sourceRevisionId" AND r."customerId"=p."customerId"
-      JOIN "IngestionRetentionPolicy" policy ON policy."customerId"=c."customerId"
       WHERE c."customerId"=$1 AND c.proposals IS NOT NULL AND c."redactedAt" IS NULL
-        AND r."receivedAt"+make_interval(hours=>policy."retentionHours")<=CURRENT_TIMESTAMP`,
+        AND r."receivedAt"+make_interval(hours=>r."proposalRetentionHours")<=CURRENT_TIMESTAMP`,
     [customerId],
   )).rows[0]!.n as number;
   if (expired === 0) return 0;
@@ -70,12 +69,11 @@ async function purgeExpiredIngestionContent(
   );
   const redacted = await client.query(`UPDATE "IngestionProposalContent" c
     SET proposals=NULL,"redactedAt"=CURRENT_TIMESTAMP,"redactionAuditEventId"=$1
-    FROM "IngestionProposalProjection" p,"IngestionSourceRevision" r,"IngestionRetentionPolicy" policy
+    FROM "IngestionProposalProjection" p,"IngestionSourceRevision" r
     WHERE p.id=c."projectionId" AND p."customerId"=c."customerId"
       AND r.id=p."sourceRevisionId" AND r."customerId"=p."customerId"
-      AND policy."customerId"=c."customerId"
       AND c."customerId"=$2 AND c.proposals IS NOT NULL AND c."redactedAt" IS NULL
-      AND r."receivedAt"+make_interval(hours=>policy."retentionHours")<=CURRENT_TIMESTAMP`,
+      AND r."receivedAt"+make_interval(hours=>r."proposalRetentionHours")<=CURRENT_TIMESTAMP`,
     [auditEventId, customerId],
   );
   if (redacted.rowCount !== expired)

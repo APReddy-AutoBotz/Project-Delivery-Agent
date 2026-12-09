@@ -110,7 +110,7 @@ function assertReleasedSnapshot(before) {
     .filter((e) => e.isDirectory())
     .map((e) => e.name)
     .sort();
-  assert.equal(names.length, 48);
+  assert.equal(names.length, 49);
   assert.equal(names[28], "202611180001_csv_comparison_validation_cost");
   assert.equal(names[34], "202611190006_xlsx_reviewed_import");
   assert.equal(names[35], "202611190007_xlsx_preview_receipt_read");

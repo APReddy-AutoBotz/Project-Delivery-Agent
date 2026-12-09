@@ -212,11 +212,10 @@ async function materializeWorkbookBaseline(
         AND ref.key_hash COLLATE "C"=e."recordKey" COLLATE "C"
     JOIN public."IngestionSourceRevision" v ON v."customerId"=p."customerId" AND v."sourceId"=p."sourceId"
       AND v."recordId"=p."recordId" AND v.id=p."sourceRevisionId"
-    JOIN public."IngestionRetentionPolicy" policy ON policy."customerId"=c."customerId"
     WHERE c."customerId"=${customerId}::uuid AND c."sourceId"=${sourceId}::uuid
       AND p."mappingRevision"=${mappingRevision}::integer AND e."recordType"=${`xlsx:${sheet}`}::text
       AND c.proposals IS NOT NULL AND c."redactedAt" IS NULL
-      AND v."receivedAt"+make_interval(hours=>policy."retentionHours")>clock_timestamp()
+      AND v."receivedAt"+make_interval(hours=>v."proposalRetentionHours")>clock_timestamp()
     ORDER BY c."projectionId"`;
   if (contents.length !== projectionIds.length) return unavailable();
   const types = new Map(dictionary);

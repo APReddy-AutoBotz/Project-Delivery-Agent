@@ -534,8 +534,10 @@ export class DatabaseIngestionRepository implements IngestionRepository {
     sourceId: string,
     scope: readonly string[],
     action: "read" | "write",
+    lockRetention = false,
   ) {
     await authorizeIngestionProjects(tx, actor, scope, action);
+    if (lockRetention) await this.retention(tx, actor.customerId);
     const source = await this.currentSource(
       tx,
       actor.customerId,
@@ -549,7 +551,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
 
   private async retention(tx: Tx, customerId: string) {
     const policies = await tx.$queryRaw<{ retentionHours: number; revision: number }[]>`
-      SELECT "retentionHours",revision FROM public."IngestionRetentionPolicy" WHERE "customerId"=${customerId}::uuid`;
+      SELECT "retentionHours",revision FROM public."IngestionRetentionPolicy" WHERE "customerId"=${customerId}::uuid FOR SHARE`;
     if (!policies[0]) throw new IngestionPersistenceError("RETENTION_REQUIRED");
     return policies[0];
   }
@@ -1246,6 +1248,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
       const locator = await tx.$queryRaw<{ sourceId: string }[]>`
         SELECT "sourceId" FROM public."ConnectorSyncJob" WHERE "customerId"=${customerId}::uuid AND id=${jobId}::uuid`;
       if (!locator[0]) throw new IngestionPersistenceError("NOT_FOUND");
+      await this.retention(tx, customerId);
       const source = await this.currentSource(tx, customerId, locator[0].sourceId, "UPDATE");
       const jobs = await tx.$queryRaw<{
         state: string; configRevision: number; mappingRevision: number; attempts: number; resetRequested: boolean; resetCompleted: boolean; leaseUntil: Date | null; expiresAt: Date;
@@ -1306,7 +1309,6 @@ export class DatabaseIngestionRepository implements IngestionRepository {
           projectionId: saved.projectionId,
         };
       });
-      await this.retention(tx, customerId);
       const nextCursorRevision = source.cursorRevision + 1n;
       const cursorEnvelope = validated.terminal || validated.nextCursor === null
         ? null
@@ -1695,7 +1697,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
       if (pageInput.records.some((record) => record.observations.some((item) => !allowedFactTypes.includes(item.factType))))
         throw new IngestionPersistenceError("INVALID_REQUEST");
       return this.db.$transaction(async (tx) => {
-        const { source, config } = await this.lockAuthorizedSource(tx, actor, sourceId, projectIds, "write");
+        const { source, config } = await this.lockAuthorizedSource(tx, actor, sourceId, projectIds, "write", true);
         if (source.currentConfigRevision !== input.configRevision || source.mappingRevision !== input.mappingRevision || snapshot.configRevision !== input.configRevision || snapshot.mappingRevision !== input.mappingRevision)
           throw new IngestionPersistenceError("STALE_CONFIGURATION");
         const existing = await this.commandReceipt(tx, actor.customerId, sourceId, actor.subject, "CONNECTOR_PAGE", commandKey);
@@ -1740,7 +1742,6 @@ export class DatabaseIngestionRepository implements IngestionRepository {
             projectionId: saved.projectionId,
           };
         });
-        await this.retention(tx, actor.customerId);
         const nextCursorRevision = source.cursorRevision + 1n;
         const nextGeneration = source.syncGeneration;
         const cursorEnvelope = validated.terminal || validated.nextCursor === null
@@ -1816,7 +1817,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
       }));
       return this.db.$transaction(async (tx) => {
         const projectIds = scope.projectIds;
-        const { source, config } = await this.lockAuthorizedSource(tx, actor, sourceId, projectIds, "write");
+        const { source, config } = await this.lockAuthorizedSource(tx, actor, sourceId, projectIds, "write", true);
         if (source.currentConfigRevision !== snapshot.configRevision || source.mappingRevision !== snapshot.mappingRevision)
           throw new IngestionPersistenceError("STALE_CONFIGURATION");
         if (source.currentConfigRevision !== input.configRevision || source.mappingRevision !== input.mappingRevision)
@@ -1849,7 +1850,6 @@ export class DatabaseIngestionRepository implements IngestionRepository {
         boundedJson(pending);
         const [saved] = await this.prepareRecords(tx, source, input.mappingRevision, pending);
         if (!saved) throw new IngestionPersistenceError("PERSISTENCE_FAILED");
-        await this.retention(tx, actor.customerId);
         const outcome: OutcomeInput = {
           state: "ACCEPTED",
           operation: saved.recordCreated ? "CREATE" : saved.projectionCreated || saved.revisionCreated ? "UPDATE" : "UNCHANGED",
@@ -2321,13 +2321,12 @@ export class DatabaseIngestionRepository implements IngestionRepository {
           contentAvailable: boolean; proposalHash: string | null; actualProposalHash: string | null;
         }[]>`
           SELECT o.ordinal,o.state,o.operation,o."errorCodes",o."projectId",o."recordKey",o."recordId",o."sourceRevisionId",o."projectionId",c.proposals,
-            (c.proposals IS NOT NULL AND c."redactedAt" IS NULL AND v."receivedAt"+make_interval(hours=>policy."retentionHours")>clock_timestamp()) AS "contentAvailable",
+            (c.proposals IS NOT NULL AND c."redactedAt" IS NULL AND v."receivedAt"+make_interval(hours=>v."proposalRetentionHours")>clock_timestamp()) AS "contentAvailable",
             p."proposalHash",CASE WHEN c.proposals IS NOT NULL THEN encode(sha256(convert_to(c.proposals::text,'UTF8')),'hex') ELSE NULL END AS "actualProposalHash"
           FROM public."IngestionRowOutcome" o
           JOIN public."IngestionProposalProjection" p ON p."customerId"=o."customerId" AND p."sourceId"=o."sourceId" AND p."recordId"=o."recordId" AND p.id=o."projectionId"
           JOIN public."IngestionProposalContent" c ON c."customerId"=p."customerId" AND c."sourceId"=p."sourceId" AND c."recordId"=p."recordId" AND c."projectionId"=p.id
           JOIN public."IngestionSourceRevision" v ON v."customerId"=p."customerId" AND v."sourceId"=p."sourceId" AND v."recordId"=p."recordId" AND v.id=p."sourceRevisionId"
-          JOIN public."IngestionRetentionPolicy" policy ON policy."customerId"=v."customerId"
           WHERE o."customerId"=${actor.customerId}::uuid AND o."sourceId"=${sourceId}::uuid
             AND o."receiptId"=${previewReceiptId}::uuid AND o.ordinal=ANY(${rowOrdinals}::integer[])
           ORDER BY o.ordinal FOR SHARE OF c`;
@@ -2490,12 +2489,14 @@ export class DatabaseIngestionRepository implements IngestionRepository {
           WHERE "customerId"=${actor.customerId}::uuid AND "sourceId"=${sourceId}::uuid AND "receiptId"=${receiptId}::uuid`;
         if ((receipt.kind === "CSV_REVIEWED_IMPORT") !== (reviewed.length === 1))
           throw new IngestionPersistenceError("INTEGRITY_CONFLICT");
+        // The legacy CSV upgrade rehearsal reads receipts before the saved
+        // bound exists. A migrated revision always has a positive saved bound.
         const rows = await tx.$queryRaw<{
           ordinal: number; parentOrdinal: number | null; state: string; operation: string; errorCodes: string[]; projectId: string | null; recordKey: string | null; recordType: string | null; proposals: unknown; contentAvailable: boolean; proposalHash: string | null; actualProposalHash: string | null;
         }[]>`
           SELECT o.ordinal,link."previewOrdinal" AS "parentOrdinal",o.state,o.operation,o."errorCodes",o."projectId",o."recordKey",e."recordType",
-            CASE WHEN c.proposals IS NOT NULL AND c."redactedAt" IS NULL AND v."receivedAt"+make_interval(hours=>policy."retentionHours")>clock_timestamp() THEN c.proposals ELSE NULL END AS proposals,
-            (c.proposals IS NOT NULL AND c."redactedAt" IS NULL AND v."receivedAt"+make_interval(hours=>policy."retentionHours")>clock_timestamp()) AS "contentAvailable",
+            CASE WHEN retained.available THEN c.proposals ELSE NULL END AS proposals,
+            retained.available AS "contentAvailable",
             p."proposalHash",CASE WHEN c.proposals IS NOT NULL THEN encode(sha256(convert_to(c.proposals::text,'UTF8')),'hex') ELSE NULL END AS "actualProposalHash"
           FROM public."IngestionRowOutcome" o
           LEFT JOIN public."IngestionExternalRecord" e ON e.id=o."recordId" AND e."customerId"=o."customerId" AND e."sourceId"=o."sourceId"
@@ -2503,6 +2504,10 @@ export class DatabaseIngestionRepository implements IngestionRepository {
           LEFT JOIN public."IngestionProposalProjection" p ON p.id=o."projectionId" AND p."customerId"=o."customerId"
           LEFT JOIN public."IngestionProposalContent" c ON c."projectionId"=o."projectionId" AND c."customerId"=o."customerId"
           LEFT JOIN public."IngestionRetentionPolicy" policy ON policy."customerId"=o."customerId"
+          CROSS JOIN LATERAL (
+            SELECT c.proposals IS NOT NULL AND c."redactedAt" IS NULL
+              AND v."receivedAt"+make_interval(hours=>COALESCE((to_jsonb(v)->>'proposalRetentionHours')::integer,policy."retentionHours"))>clock_timestamp() AS available
+          ) retained
           LEFT JOIN public."IngestionReviewedImportRow" link ON link."customerId"=o."customerId" AND link."sourceId"=o."sourceId" AND link."receiptId"=o."receiptId" AND link.ordinal=o.ordinal
           WHERE o."customerId"=${actor.customerId}::uuid AND o."sourceId"=${sourceId}::uuid AND o."receiptId"=${receiptId}::uuid
           ORDER BY o.ordinal`;
@@ -2563,7 +2568,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
     if (!policy) return null;
     const rows = await tx.$queryRaw<{ sourceId: string; receiptId: string; availableUntil: Date }[]>`
       SELECT r."sourceId", r.id AS "receiptId",
-        v."receivedAt"+make_interval(hours=>${policy.retentionHours}::integer) AS "availableUntil"
+        v."receivedAt"+make_interval(hours=>v."proposalRetentionHours") AS "availableUntil"
       FROM public."IngestionOperationReceipt" r
       JOIN public."IngestionSource" s ON (s."customerId",s.id)=(r."customerId",r."sourceId")
       JOIN public."IngestionRowOutcome" o ON (o."customerId",o."sourceId",o."receiptId")=(r."customerId",r."sourceId",r.id)
@@ -2710,7 +2715,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
           JOIN public."IngestionProposalProjection" p ON p.id=c."projectionId" AND p."customerId"=c."customerId"
           JOIN public."IngestionSourceRevision" r ON r.id=p."sourceRevisionId" AND r."customerId"=p."customerId"
           WHERE c."customerId"=${actor.customerId}::uuid AND c.proposals IS NOT NULL
-            AND c."redactedAt" IS NULL AND r."receivedAt"+make_interval(hours=>${policyRows[0].retentionHours})<=clock_timestamp()
+            AND c."redactedAt" IS NULL AND r."receivedAt"+make_interval(hours=>r."proposalRetentionHours")<=clock_timestamp()
           ORDER BY p."sourceId",p."recordId",p."sourceRevisionId",p.id LIMIT 1000`;
         if (!candidates.length) return 0;
         const projectionIds = candidates.map((row) => row.projectionId).sort(exactCompare);

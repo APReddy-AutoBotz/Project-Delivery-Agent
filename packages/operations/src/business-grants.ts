@@ -163,7 +163,9 @@ export async function applyBusinessTableGrants(client: Pick<Client, "query">) {
     GRANT SELECT ON ALL TABLES IN SCHEMA public TO pdaa_backup;
     -- Restore discards function ACLs. Recreate the worker-only entry point when installed.
     DO $ingestion_retention_acl$
-    DECLARE target regprocedure := to_regprocedure('public.purge_expired_ingestion_proposal_content(uuid,text)');
+    DECLARE
+      target regprocedure := to_regprocedure('public.purge_expired_ingestion_proposal_content(uuid,text)');
+      policy_hook regprocedure := to_regprocedure('public.shorten_ingestion_proposal_retention()');
     BEGIN
       IF target IS NOT NULL THEN
         IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid=target
@@ -173,6 +175,14 @@ export async function applyBusinessTableGrants(client: Pick<Client, "query">) {
         END IF;
         REVOKE ALL ON FUNCTION public.purge_expired_ingestion_proposal_content(uuid,text) FROM PUBLIC,pdaa_api,pdaa_worker,pdaa_backup;
         GRANT EXECUTE ON FUNCTION public.purge_expired_ingestion_proposal_content(uuid,text) TO pdaa_worker;
+      END IF;
+      IF policy_hook IS NOT NULL THEN
+        IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid=policy_hook
+          AND p.proowner=to_regrole('pdaa_migrate') AND p.prosecdef
+          AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp']) THEN
+          RAISE EXCEPTION 'Unexpected ingestion retention policy trigger boundary';
+        END IF;
+        REVOKE ALL ON FUNCTION public.shorten_ingestion_proposal_retention() FROM PUBLIC,pdaa_api,pdaa_worker,pdaa_backup;
       END IF;
     END $ingestion_retention_acl$;
     DO $health_retention_acl$
