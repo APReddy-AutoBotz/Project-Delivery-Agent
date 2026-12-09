@@ -257,11 +257,15 @@ export async function verifyIngestionPrefixNineUpgrade(sourceUrl) {
       ]);
       assert.equal(afterTables.length, beforeTables.length + introducedTables.length);
       assert(introducedTables.every((table) => afterTables.includes(table)));
+      const [legacyAuditDeadlines] = await after.$queryRaw`
+        SELECT count(*)::int AS n FROM public."AuditEvent" WHERE "aiExpiresAt" IS NOT NULL`;
+      assert.equal(legacyAuditDeadlines.n, 0);
       for (const table of beforeTables) {
         assert(afterTables.includes(table));
+        const fields = table === "AuditEvent" ? "(to_jsonb(t)-'aiExpiresAt')" : "to_jsonb(t)";
         assert.deepEqual(
           await after.$queryRawUnsafe(
-            `SELECT to_jsonb(t)::text AS row FROM public."${table}" t ORDER BY to_jsonb(t)::text COLLATE "C"`,
+            `SELECT ${fields}::text AS row FROM public."${table}" t ORDER BY ${fields}::text COLLATE "C"`,
           ),
           beforeRows.get(table),
           `Released-nine ${table} rows must remain byte-for-byte equivalent`,

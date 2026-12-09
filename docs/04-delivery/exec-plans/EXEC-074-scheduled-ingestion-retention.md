@@ -234,6 +234,9 @@ retention rules. Backups and exported copies follow the customer's policy.
 Apply the additive migration before starting the matching API and worker.
 Use the existing role bootstrap, native engagement and retention history
 checks to verify time fences, scope, audit immutability and cleanup counts.
+The bundled customer rehearsal configures a 24-hour window for the existing
+provider checks. Its exact backup and restore comparison covers their saved
+deadlines and the sign-in audit record without a deadline.
 For a forward fix, preserve the recorded deadlines and expiry-aware reads.
 Recover an unsuccessful upgrade through the existing quarantined restore.
 

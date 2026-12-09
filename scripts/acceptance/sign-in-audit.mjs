@@ -19,7 +19,9 @@ export function verifySignInAudit(before, after, response, customerId, subject) 
   assert.match(correlationId, uuid);
   const matches = after.AuditEvent.filter((row) => row.correlationId === correlationId);
   assert.equal(matches.length, 1);
-  const row = validateSignInAudit(matches[0]);
+  const { aiExpiresAt, ...receipt } = matches[0];
+  assert.equal(aiExpiresAt, null);
+  const row = validateSignInAudit(receipt);
   assert.equal(row.customerId, customerId);
   assert.equal(row.actor, subject);
   assert.deepEqual({
@@ -37,6 +39,6 @@ export function includeSignInAuditInBackup(beforeRemapping, verifiedRow) {
     item.id === row.id || item.correlationId === row.correlationId));
   return {
     ...beforeRemapping,
-    AuditEvent: [...beforeRemapping.AuditEvent, row].sort((a, b) => a.id.localeCompare(b.id)),
+    AuditEvent: [...beforeRemapping.AuditEvent, { ...row, aiExpiresAt: null }].sort((a, b) => a.id.localeCompare(b.id)),
   };
 }

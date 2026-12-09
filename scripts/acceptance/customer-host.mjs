@@ -58,6 +58,7 @@ export async function customerProfiles({
         PDAA_BACKUP_DIR: join(fixture, "backups").replaceAll("\\", "/"),
         PDAA_HTTPS_BIND: "127.0.0.1",
         PDAA_HTTPS_PORT: "0",
+        PDAA_AI_AUDIT_RETENTION_HOURS: profile === "bundled" ? "24" : "",
         OIDC_ISSUER: "https://identity-ingress:8443/identity/realms/pdaa",
         OIDC_JWKS_URI:
           "https://identity-ingress:8443/identity/realms/pdaa/protocol/openid-connect/certs",
