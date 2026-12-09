@@ -205,6 +205,7 @@ test("GOLDEN-010: PMO can finish reply review manually after provider failure", 
   const path = `/api/projects/${project.id}`;
   const status = "Integration is progressing.";
   const now = new Date();
+  await page.clock.install({ time: now });
   const confirmation = {
     responseId, receiptId: randomUUID(), confirmedBy: "pmo-portfolio",
     confirmedAt: now.toISOString(), factSatisfied: true,
@@ -222,8 +223,9 @@ test("GOLDEN-010: PMO can finish reply review manually after provider failure", 
     if (endpoint === `${path}/project-update-policy` || endpoint === `${path}/project-update-assessments/latest`) return json(null);
     if (endpoint === `${path}/project-update-capture-history`) return json({ projectId: project.id, engagement: null, nextCursor: null,
       entries: [{ requestId: locator, stageId: locator, stageKind: "REQUEST", recipientSubject: "synthetic-owner",
-        capturedAt: now.toISOString(), expiresAt: new Date(now.getTime() + 3600000).toISOString(), status: "ACTIVE",
-        contentState: "PRESENT", body: "Share an update.", recipientPath: null, interpretationAvailable: true,
+        capturedAt: now.toISOString(), expiresAt: new Date(now.getTime() + 60_000).toISOString(), status: "ACTIVE",
+        contentState: "PRESENT", contentExpiresAt: new Date(now.getTime() + 120_000).toISOString(),
+        body: "Share an update.", recipientPath: null, interpretationAvailable: true,
         responses: [{ id: responseId, submittedBy: "synthetic-owner", receivedAt: now.toISOString(), correctsResponseId: null,
           state: "UNCONFIRMED", contentState: "PRESENT", text: status }],
         statusReview: confirmations ? { state: "CONFIRMED", ...confirmation }
@@ -265,6 +267,18 @@ test("GOLDEN-010: PMO can finish reply review manually after provider failure", 
   await review.getByRole("button", { name: "Confirm project status" }).click();
   await expect(review).toContainText(`Receipt ${confirmation.receiptId}`);
   expect(confirmations).toBe(1);
+
+  const history = page.getByRole("region", { name: "Captured update requests" });
+  await page.clock.fastForward(60_000);
+  await expect(history.getByRole("heading", { name: /REQUEST · synthetic-owner · EXPIRED/ })).toBeVisible();
+  await expect(history).toContainText("Share an update.");
+  await expect(history).toContainText(status);
+  await expect(review).toContainText(`Receipt ${confirmation.receiptId}`);
+  await page.clock.fastForward(60_000);
+  await expect(history).toContainText("Request content has expired.");
+  await expect(history).not.toContainText("Share an update.");
+  await expect(history).not.toContainText(status);
+  await expect(review).toHaveCount(0);
 });
 
 test("historical body and cited schedule expire while the invitation remains open", async ({ page }) => {

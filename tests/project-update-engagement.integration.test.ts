@@ -326,6 +326,8 @@ it.each(["service-readable", "reviewer-private"] as const)("AC-EVD-006 / AC-UPD-
     return;
   }
   const request = ownerHistory.entries[0]!;
+  expect(request.contentExpiresAt).toBe(new Date(Date.parse(request.capturedAt) +
+    f.configuration.contentRetentionSeconds * 1000).toISOString());
   const locator = request.recipientPath!.split("/").at(-1)!;
   const original = "Unstructured synthetic update with a private detail.";
   const response = await f.capture.submitResponse(f.owner, locator, { text: original, idempotencyKey: randomUUID() }, randomUUID());
