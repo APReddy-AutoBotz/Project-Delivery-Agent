@@ -136,6 +136,23 @@ The existing API-only policy commands continue to accept the three windows.
 The browser requires a fresh load after a conflict or an uncertain save.
 Revert the web and application changes together to roll back the form.
 
+## Capture history in an open tab
+
+For Issue #14, FR-ADM-008 and NFR-PRV-004, capture history includes the
+stored content deadline when the viewer can read the captured request. The
+open history tab removes response links and pending review at invitation
+expiry. It removes the request, replies and review at content expiry, even
+when the page has not refetched. Replies inherit the request's retention
+duration and can only be recorded after the request was captured, so the
+request deadline is the earliest content deadline for this view.
+
+The API still checks current authorization, source access and retention.
+A reply interpretation that finishes after the review deadline is discarded
+by the browser. Extend the existing PMO review browser case to verify both
+deadlines while the tab stays open. Reverting the paired web and API change
+restores the prior view behavior. The stored retention policy, cleanup job
+and audit records require no migration.
+
 ## Configure retention and check cleanup
 
 Open **Platform & access** and choose **Load retention policy** in the panel

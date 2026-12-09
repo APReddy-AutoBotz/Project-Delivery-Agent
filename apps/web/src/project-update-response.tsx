@@ -26,22 +26,27 @@ type RecipientRequest = { requestId: string; project: { id: string; code: string
 const invitationReads = new ManagedReadRegistry(8);
 const invitationWrites = new CanonicalCreationWriteRegistry();
 
-function EscalationHistory({ context }: { context: ProjectUpdateEscalationContext }) {
+function useExpiryClock(deadlines: number[]) {
   const [expiryVersion, setExpiryVersion] = useState(0);
   const renderedAt = Date.now();
-  const impact = context.impact === "UNKNOWN" ? null : context.impact;
-  const impactDeadline = impact?.citation ? Date.parse(impact.citation.availableUntil) : null;
-  const visibleImpact = impact && (impactDeadline === null || impactDeadline > renderedAt) ? impact : null;
-  const deadlines = context.entries.filter((entry) => entry.contentState === "PRESENT")
-    .map((entry) => Date.parse(entry.contentExpiresAt)).filter((deadline) => deadline > renderedAt);
-  if (visibleImpact && impactDeadline !== null) deadlines.push(impactDeadline);
-  const nextExpiry = deadlines.length ? Math.min(...deadlines) : null;
+  const nextExpiry = Math.min(...deadlines.filter((deadline) => deadline > renderedAt));
   useEffect(() => {
-    if (nextExpiry === null) return;
+    if (!Number.isFinite(nextExpiry)) return;
     const timer = window.setTimeout(() => setExpiryVersion((version) => version + 1),
       Math.min(2147483647, Math.max(0, nextExpiry - Date.now())));
     return () => window.clearTimeout(timer);
   }, [nextExpiry, expiryVersion]);
+  return renderedAt;
+}
+
+function EscalationHistory({ context }: { context: ProjectUpdateEscalationContext }) {
+  const impact = context.impact === "UNKNOWN" ? null : context.impact;
+  const impactDeadline = impact?.citation ? Date.parse(impact.citation.availableUntil) : null;
+  const deadlines = context.entries.filter((entry) => entry.contentState === "PRESENT")
+    .map((entry) => Date.parse(entry.contentExpiresAt));
+  if (impactDeadline !== null) deadlines.push(impactDeadline);
+  const renderedAt = useExpiryClock(deadlines);
+  const visibleImpact = impact && (impactDeadline === null || impactDeadline > renderedAt) ? impact : null;
   return <section aria-label="Escalation request history">
     <h3>Current-cycle request history</h3>
     <p>Read as of {context.asOf}. Historical request text is not a current confirmed fact.
@@ -477,6 +482,8 @@ export function ProjectUpdateCaptureHistory({ projectId, request, pmoAdmin, admi
     // project view closes; unmount is not evidence of remote cancellation.
     queryFn: () => request<CaptureHistory>(`/projects/${projectId}/project-update-capture-history${cursor ? "?cursor=" + cursor : ""}`) });
   const data = query.isError ? undefined : query.data;
+  const renderedAt = useExpiryClock(data?.entries.flatMap(({ expiresAt, contentExpiresAt }) =>
+    [Date.parse(expiresAt), Date.parse(contentExpiresAt ?? expiresAt)]) ?? []);
   const current = () => {
     const state = queryClient.getQueryState<CaptureHistory>(["project-update-capture-history", projectId, admissionScope, cursor]);
     return isCurrentScope() && state?.status === "success" && state.fetchStatus === "idle" && state.data === data;
@@ -563,11 +570,11 @@ export function ProjectUpdateCaptureHistory({ projectId, request, pmoAdmin, admi
         await queryClient.invalidateQueries({ queryKey: ["project-update-capture-history", projectId, admissionScope] });
     }
   }
-  async function interpretReply(requestId: string, responseId: string) {
+  async function interpretReply(requestId: string, responseId: string, reviewCurrent: () => boolean) {
     const result = await request<CapturedReplyInterpretation>(`/projects/${projectId}/project-update-reply-interpretations`, {
       method: "POST", body: JSON.stringify({ requestId, responseId }),
-    }, 4096, undefined, undefined, current, 200);
-    if (!current() || result?.requestId !== requestId || result.responseId !== responseId ||
+    }, 4096, undefined, undefined, reviewCurrent, 200);
+    if (!reviewCurrent() || result?.requestId !== requestId || result.responseId !== responseId ||
         result.classification !== "AGENT_INFERENCE" || !Array.isArray(result.suggestions) || result.suggestions.length > 2 ||
         result.suggestions.some((item) => !item || typeof item.value !== "string" ||
           (item.factType !== "project.status" && item.factType !== "project.forecast")))
@@ -608,22 +615,30 @@ export function ProjectUpdateCaptureHistory({ projectId, request, pmoAdmin, admi
             <li key={receiptId}>{submittedBy} · {cadenceRequestText(change)}</li>)}</ul>
         </section>}
         {data.entries.length === 0 && <p>No captured requests on this page.</p>}
-        {data.entries.map(({ statusReview, forecastReview, ...entry }) => {
+        {data.entries.map((entry) => {
+          const invitationDeadline = Date.parse(entry.expiresAt);
+          const contentDeadline = Date.parse(entry.contentExpiresAt ?? entry.expiresAt);
+          const invitationOpen = invitationDeadline > renderedAt && entry.status === "ACTIVE";
+          const retained = entry.contentState === "PRESENT" && contentDeadline > renderedAt;
+          const expired = entry.contentState === "EXPIRED" || (entry.contentState === "PRESENT" && !retained);
+          const reviewCurrent = () => current() && Date.now() < Math.min(invitationDeadline, contentDeadline);
+          const statusReview = invitationOpen || entry.statusReview?.state === "CONFIRMED" ? entry.statusReview : undefined;
+          const forecastReview = invitationOpen || entry.forecastReview?.state === "CONFIRMED" ? entry.forecastReview : undefined;
           const responseId = (statusReview ?? forecastReview)?.responseId;
           const statusRevision = statusReview?.state === "PENDING" ? statusReview.expectedRevision : null;
           const forecastRevision = forecastReview?.state === "PENDING" ? forecastReview.expectedRevision : null;
           const reviewKey = JSON.stringify([responseId, statusRevision, forecastRevision]);
           return <article key={entry.requestId}>
-            <h4>{entry.stageKind} · {entry.recipientSubject} · {entry.status}</h4>
+            <h4>{entry.stageKind} · {entry.recipientSubject} · {entry.status === "ACTIVE" && !invitationOpen ? "EXPIRED" : entry.status}</h4>
             {entry.status === "QUARANTINED" && <p>This invitation has been invalidated. Retained content is available to authorized readers.</p>}
             <p>Captured {entry.capturedAt} · Invitation expires {entry.expiresAt}</p>
-            <p className="update-plain-text">{entry.body ?? (entry.contentState === "EXPIRED" ? "Request content has expired." : "Content is restricted for this account.")}</p>
-            {entry.recipientPath && <a href={entry.recipientPath}>Respond to this request</a>}
-            <Responses entries={entry.responses} />
-            {pmoAdmin && responseId && <ManualFactReview key={reviewKey} statusReview={statusReview} forecastReview={forecastReview}
-              current={current} clarify={(factType) => requestClarification(entry.requestId, responseId, factType)}
+            <p className="update-plain-text">{retained ? entry.body : expired ? "Request content has expired." : "Content is restricted for this account."}</p>
+            {retained && invitationOpen && entry.recipientPath && <a href={entry.recipientPath}>Respond to this request</a>}
+            {retained && <Responses entries={entry.responses} />}
+            {retained && pmoAdmin && responseId && <ManualFactReview key={reviewKey} statusReview={statusReview} forecastReview={forecastReview}
+              current={reviewCurrent} clarify={(factType) => requestClarification(entry.requestId, responseId, factType)}
               submit={(facts) => confirmFacts(entry.requestId, responseId, facts)}
-              {...(entry.interpretationAvailable && { interpret: () => interpretReply(entry.requestId, responseId) })} />}
+              {...(invitationOpen && entry.interpretationAvailable && { interpret: () => interpretReply(entry.requestId, responseId, reviewCurrent) })} />}
           </article>;
         })}
         <div className="actions">

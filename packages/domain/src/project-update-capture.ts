@@ -469,6 +469,7 @@ export const projectUpdateCaptureHistorySchema = z.strictObject({
     expiresAt: instant,
     status: z.enum(["ACTIVE", "ENDED", "EXPIRED", "QUARANTINED"]),
     contentState: z.enum(["PRESENT", "EXPIRED", "RESTRICTED"]),
+    contentExpiresAt: instant.optional(),
     body: z.string().nullable(),
     // Locators are returned only for the current exact named recipient.
     recipientPath: z.string().nullable(),

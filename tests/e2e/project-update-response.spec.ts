@@ -204,32 +204,58 @@ test("GOLDEN-010: PMO can finish reply review manually after provider failure", 
     description: "Synthetic fixture", reportedStatus: "GREEN" };
   const path = `/api/projects/${project.id}`;
   const status = "Integration is progressing.";
+  const pendingRequestId = randomUUID(), pendingResponseId = randomUUID();
+  const pendingStatus = "The test schedule is awaiting review.";
   const now = new Date();
+  await page.clock.install({ time: now });
+  const capturedAt = now.toISOString();
+  const expiresAt = new Date(now.getTime() + 60_000).toISOString();
+  const contentExpiresAt = new Date(now.getTime() + 120_000).toISOString();
   const confirmation = {
     responseId, receiptId: randomUUID(), confirmedBy: "pmo-portfolio",
     confirmedAt: now.toISOString(), factSatisfied: true,
   };
   let interpretationRequests = 0;
   let confirmations = 0;
+  let releaseInterpretation!: () => void;
+  const delayedInterpretation = new Promise<void>((resolve) => { releaseInterpretation = resolve; });
+  let delayedRequestReceived = false;
   await page.route("**/api/**", async (route) => {
     const endpoint = new URL(route.request().url()).pathname;
     const json = (body: unknown, code = 200) => route.fulfill({ status: code, json: body });
     if (endpoint === "/api/auth/config") return json({ mode: "development", dataMode: "synthetic", scope: "openid profile" });
     if (endpoint === "/api/auth/development") return json({ token: "synthetic-reviewer" });
-    if (endpoint === "/api/me") return json({ customerId, subject: "pmo-portfolio", roles: ["pmo_admin"] });
+    if (endpoint === "/api/me") return json({ customerId, subject: "pmo-portfolio", roles: ["pmo_admin", "contributor"] });
     if (endpoint === "/api/projects") return json([project]);
     if (endpoint === path) return json(project);
     if (endpoint === `${path}/project-update-policy` || endpoint === `${path}/project-update-assessments/latest`) return json(null);
     if (endpoint === `${path}/project-update-capture-history`) return json({ projectId: project.id, engagement: null, nextCursor: null,
-      entries: [{ requestId: locator, stageId: locator, stageKind: "REQUEST", recipientSubject: "synthetic-owner",
-        capturedAt: now.toISOString(), expiresAt: new Date(now.getTime() + 3600000).toISOString(), status: "ACTIVE",
-        contentState: "PRESENT", body: "Share an update.", recipientPath: null, interpretationAvailable: true,
-        responses: [{ id: responseId, submittedBy: "synthetic-owner", receivedAt: now.toISOString(), correctsResponseId: null,
+      entries: [{
+        requestId: locator, stageId: locator, stageKind: "REQUEST", recipientSubject: "synthetic-owner",
+        capturedAt, expiresAt, status: "ACTIVE", contentState: "PRESENT", contentExpiresAt,
+        body: "Share an update.", recipientPath: null, interpretationAvailable: true,
+        responses: [{ id: responseId, submittedBy: "synthetic-owner", receivedAt: capturedAt, correctsResponseId: null,
           state: "UNCONFIRMED", contentState: "PRESENT", text: status }],
         statusReview: confirmations ? { state: "CONFIRMED", ...confirmation }
-          : { state: "PENDING", responseId, expectedRevision: 0 } }] });
+          : { state: "PENDING", responseId, expectedRevision: 0 },
+      }, {
+        requestId: pendingRequestId, stageId: pendingRequestId, stageKind: "REQUEST", recipientSubject: "pmo-portfolio",
+        capturedAt, expiresAt, status: "ACTIVE", contentState: "PRESENT", contentExpiresAt,
+        body: "Review the test schedule.", recipientPath: `/update-requests/${pendingRequestId}`, interpretationAvailable: true,
+        responses: [{ id: pendingResponseId, submittedBy: "pmo-portfolio", receivedAt: capturedAt, correctsResponseId: null,
+          state: "UNCONFIRMED", contentState: "PRESENT", text: `Status: ${pendingStatus}` }],
+        statusReview: { state: "PENDING", responseId: pendingResponseId, expectedRevision: 0 },
+      }] });
     if (endpoint === `${path}/project-update-reply-interpretations`) {
-      expect(route.request().postDataJSON()).toEqual({ requestId: locator, responseId });
+      const body = route.request().postDataJSON();
+      if (body.requestId === pendingRequestId) {
+        expect(body).toEqual({ requestId: pendingRequestId, responseId: pendingResponseId });
+        delayedRequestReceived = true;
+        await delayedInterpretation;
+        return json({ requestId: pendingRequestId, responseId: pendingResponseId, classification: "AGENT_INFERENCE",
+          suggestions: [{ factType: "project.status", value: pendingStatus }] });
+      }
+      expect(body).toEqual({ requestId: locator, responseId });
       interpretationRequests += 1;
       return json({ requestId: locator, responseId, classification: "AGENT_INFERENCE",
         suggestions: interpretationRequests === 1 ? [{ factType: "project.status", value: status }] : [] });
@@ -245,7 +271,11 @@ test("GOLDEN-010: PMO can finish reply review manually after provider failure", 
   await page.goto("/");
   await page.getByRole("button", { name: /PMO administrator/ }).click();
   await page.getByRole("button", { name: /Synthetic reply interpretation/ }).click();
-  const review = page.getByRole("region", { name: "Manual project update review" });
+  const history = page.getByRole("region", { name: "Captured update requests" });
+  const ownerEntry = history.locator("article").filter({ has: page.getByRole("heading", { name: /REQUEST · synthetic-owner ·/ }) });
+  const pendingEntry = history.locator("article").filter({ has: page.getByRole("heading", { name: /REQUEST · pmo-portfolio ·/ }) });
+  const review = ownerEntry.getByRole("region", { name: "Manual project update review" });
+  const pendingReview = pendingEntry.getByRole("region", { name: "Manual project update review" });
   const value = review.getByRole("textbox", { name: "Confirmed project status" });
   await review.getByRole("button", { name: "Interpret reply" }).click();
   await expect(review).toContainText(`Agent inference for status. ${status}`);
@@ -265,6 +295,30 @@ test("GOLDEN-010: PMO can finish reply review manually after provider failure", 
   await review.getByRole("button", { name: "Confirm project status" }).click();
   await expect(review).toContainText(`Receipt ${confirmation.receiptId}`);
   expect(confirmations).toBe(1);
+
+  const responseLink = pendingEntry.getByRole("link", { name: "Respond to this request" });
+  await expect(responseLink).toBeVisible();
+  await pendingReview.getByRole("button", { name: "Interpret reply" }).click();
+  await expect.poll(() => delayedRequestReceived).toBe(true);
+  await page.clock.fastForward(60_000);
+  await expect(history.getByRole("heading", { name: /REQUEST · synthetic-owner · EXPIRED/ })).toBeVisible();
+  await expect(responseLink).toHaveCount(0);
+  await expect(pendingReview).toHaveCount(0);
+  const completedInterpretation = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === `${path}/project-update-reply-interpretations`);
+  releaseInterpretation();
+  expect(await (await completedInterpretation).json()).toMatchObject({ responseId: pendingResponseId });
+  await expect(history).not.toContainText("Agent inference for status.");
+  await expect(history).toContainText("Share an update.");
+  await expect(history).toContainText(status);
+  await expect(pendingEntry).toContainText(pendingStatus);
+  await expect(review).toContainText(`Receipt ${confirmation.receiptId}`);
+  await page.clock.fastForward(60_000);
+  await expect(history.getByText("Request content has expired.", { exact: true })).toHaveCount(2);
+  await expect(history).not.toContainText("Share an update.");
+  await expect(history).not.toContainText(status);
+  await expect(pendingEntry).not.toContainText(pendingStatus);
+  await expect(review).toHaveCount(0);
 });
 
 test("historical body and cited schedule expire while the invitation remains open", async ({ page }) => {

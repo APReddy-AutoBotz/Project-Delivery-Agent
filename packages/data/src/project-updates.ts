@@ -5111,6 +5111,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           requestId: row.requestId, stageId: row.stageId, stageKind: row.stageKind,
           recipientSubject: row.recipientSubject, capturedAt: iso(row.capturedAt), expiresAt: iso(row.expiresAt),
           status, contentState: !retained ? "EXPIRED" : disclose ? "PRESENT" : "RESTRICTED",
+          ...(disclose && { contentExpiresAt: iso(row.purgeAfter) }),
           body: disclose ? row.body : null,
           recipientPath: disclose && namedRecipient && status === "ACTIVE" ? "/update-requests/" + row.locator : null,
           responses, statusReview, forecastReview,
