@@ -31,6 +31,8 @@ export const projectUpdateTimeZoneSchema = z.string().min(1).max(64).refine((zon
     return false;
   }
 });
+export const projectUpdateNamedTimeZoneSchema = projectUpdateTimeZoneSchema
+  .refine((zone) => !/^[-+\u2212]/u.test(zone), "A named IANA time zone is required");
 
 export const projectUpdateCadenceFieldsSchema = z.strictObject({
   reminderBusinessDayOffsets: z.array(z.number().int().min(1).max(90)).max(8),
@@ -436,8 +438,7 @@ export function previewProjectUpdateSchedule(value: unknown): ProjectUpdateSched
 // recipient access, activate an obligation or authorize an adapter call.
 // Keep legacy preview input semantics intact. Persistable engagement snapshots
 // use canonical named zones; numeric offsets are not IANA calendar policies.
-const engagementNamedTimeZoneSchema = projectUpdateTimeZoneSchema
-  .refine((zone) => !/^[+-]/.test(zone), "A named IANA time zone is required")
+const engagementNamedTimeZoneSchema = projectUpdateNamedTimeZoneSchema
   .transform((zone) => new Intl.DateTimeFormat("en-US", { timeZone: zone })
     .resolvedOptions().timeZone);
 

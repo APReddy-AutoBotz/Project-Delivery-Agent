@@ -131,6 +131,14 @@ Forward-only migration; do not mutate prior migrations or immutable policy/asses
 - Issue #9 records AC-ADM-002 evidence and remains open; downstream acceptance criteria and accepted-story totals are unchanged.
 - Live Jira OAuth activation remains disabled under OD-013; the preview persists no schedule, sends no message, and spreadsheet rows remain reviewed proposals.
 
+## Named time zones for policy saves
+
+For Issue #9 and AC-UPD-010, new policy revisions require a named IANA time
+zone at save time. The form explains how to correct an invalid zone without
+discarding the draft. The API applies the same validation. Saved names retain
+their spelling, and historical revisions remain readable so an administrator
+can replace a numeric offset with a named zone in a new revision.
+
 ## Completion summary
 
 The bounded AC-ADM-002 configuration and transient schedule-preview slice is complete and validated. Issue #9 remains open; no downstream EPIC-05 acceptance or accepted-story total is inferred. FR-ESC-002 remains partial, OD-013 keeps public Jira OAuth onboarding/live activation disabled, and this increment creates no send or canonical-fact write path.

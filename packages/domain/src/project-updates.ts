@@ -7,6 +7,7 @@ import type { assessProjectCompleteness } from "./completeness-signals.js";
 import type { assessUpdateFreshness } from "./freshness-signals.js";
 import {
   projectUpdateCadenceFieldsSchema,
+  projectUpdateNamedTimeZoneSchema,
   projectUpdateTimeZoneSchema,
   type ProjectUpdateCadenceFields,
   type ProjectUpdateSchedulePreview,
@@ -46,7 +47,7 @@ const projectUpdateCadenceChangeShape = {
 export const projectUpdatePolicyChangeSchema = z.strictObject({
   expectedRevision: revision,
   freshnessWindowSeconds: z.number().int().min(1).max(315360000),
-  timeZone: projectUpdateTimeZoneSchema,
+  timeZone: projectUpdateNamedTimeZoneSchema,
   requiredFacts: z.array(projectUpdateRequiredFactSchema).min(1).max(100),
   responsibleSubject: canonicalSubjectSchema,
   scheduledScanEnabled: z.boolean(),
