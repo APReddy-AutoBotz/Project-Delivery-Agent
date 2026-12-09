@@ -189,6 +189,7 @@ it("rebuilds finite released and ingestion function boundaries before granting o
     "public.require_authority_published()",
     "public.require_canonical_state_binding_sealed()",
   ];
+  const jiraReviewWitness = "public.valid_jira_comment_review_page(uuid,uuid,uuid,uuid)";
   const reportRetentionFunction = "public.purge_expired_project_report_content(uuid,text)";
   const evidenceRetentionFunction = "public.purge_expired_fact_evidence_statements(uuid,text)";
   const ingestionRetentionFunction = "public.purge_expired_ingestion_proposal_content(uuid,text)";
@@ -201,7 +202,7 @@ it("rebuilds finite released and ingestion function boundaries before granting o
     "public.apply_health_retention_policy_deadlines()",
     "public.shorten_health_retention_deadlines(uuid,timestamptz,integer,integer,integer)",
   ];
-  expect(revoked).toHaveLength(28);
+  expect(revoked).toHaveLength(29);
   expect(
     revoked
       .flatMap((match) => splitFunctionSignatures(match[1]!))
@@ -247,12 +248,13 @@ it("rebuilds finite released and ingestion function boundaries before granting o
       "public.guard_ingestion_configuration()",
       ...sourceObservationApi,
       ...sourceObservationOwner,
+      jiraReviewWitness,
     ].sort(),
   );
   const granted = [
     ...sql.matchAll(/GRANT EXECUTE ON FUNCTION ([^;]+) TO pdaa_api;/g),
   ];
-  expect(granted).toHaveLength(15);
+  expect(granted).toHaveLength(16);
   expect(granted.flatMap((match) => splitFunctionSignatures(match[1]!)).sort()).toEqual(
     [
       "public.valid_canonical_state_binding(uuid)",
@@ -277,6 +279,7 @@ it("rebuilds finite released and ingestion function boundaries before granting o
       "public.lock_update_issuance_gate(uuid)",
       "public.purge_update_capture_content(uuid)",
       ...sourceObservationApi,
+      jiraReviewWitness,
     ].sort(),
   );
   const workerGrants = [...sql.matchAll(/GRANT EXECUTE ON FUNCTION ([^;]+) TO pdaa_worker;/g)];
@@ -296,7 +299,7 @@ it("rebuilds finite released and ingestion function boundaries before granting o
     }
   expect([
     ...sql.matchAll(/^\s*(?:GRANT|REVOKE) [^;]*ON FUNCTION [^;]+;/gm),
-  ]).toHaveLength(50);
+  ]).toHaveLength(52);
   expect(sql).toContain(
     "REVOKE ALL ON FUNCTION public.admit_source_observation(uuid,uuid,uuid,uuid,integer,text,uuid) FROM pdaa_source_acceptance;",
   );
