@@ -315,7 +315,7 @@ export const contracts: Record<string, RouteContract> = {
   },
   "get /api/projects/{id}/jira-comment-review": {
     status: 200, response: jiraCommentReviewSchema.nullable(),
-    parameters: { id: z.uuid() }, query: jiraCommentReviewTargetSchema.shape, errors: [400, 403, 404, 503],
+    parameters: { id: z.uuid() }, query: jiraCommentReviewTargetSchema.shape, errors: [400, 403, 404, 409, 503],
   },
   "post /api/projects/{id}/jira-comment-review": {
     status: 200, request: jiraCommentReviewCommandSchema, response: jiraCommentReviewSchema,

@@ -441,7 +441,8 @@ version, expiry and assigned PM. Reload these inputs in the decision
 transaction. A changed input requires a new review. Use the earliest expiry
 from the existing evidence and ingestion retention windows. Persist the
 decision and evidence references with the comparison digest in the existing
-audit log.
+audit log. Global shadow allows review of retained evidence while the
+current issuance epoch and restore gate still apply.
 
 Verify the exact path from signed sync and captured confirmation through
 review, decision, retry, scope denial and source change. OD-013 and OD-014

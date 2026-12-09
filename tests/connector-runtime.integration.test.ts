@@ -1286,7 +1286,11 @@ describe("durable Jira connector runtime", () => {
     currentObservedAt = recoveredObservedAt;
     currentStatus = "In Progress";
     await expect(service.runOne()).resolves.toEqual({ status: "cursor_reset" });
+    await expect(reviewBase(manager, projectId)).resolves.toBeNull();
     await expect(service.runOne()).resolves.toEqual({ status: "page_committed" });
+    await expect(reviewBase(manager, projectId)).resolves.toMatchObject({
+      sourceId, recordId: record.id, revision: recoveredObservedAt, currentStatus: "In Progress",
+    });
     expect(searchCalls).toHaveLength(2);
     expect(await db.connectorWebhookReceipt.count({ where: { customerId: isolatedCustomerId, sourceId } })).toBe(0);
 

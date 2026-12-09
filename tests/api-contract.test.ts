@@ -529,9 +529,18 @@ const projectReportDeliveredFixture = { ...projectReportApprovedFixture,
 const projectAnswerFixture = { projectId: project.id, asOf: "2026-10-21T11:00:00.000Z", updateFreshness: null,
   schedule: { revision: 1, baseline: "2026-10-15", forecast: "2026-10-29", movementDays: 14 } };
 const projectDelayFixture = { id: project.id, requestedAt: projectAnswerFixture.asOf, schedule: projectAnswerFixture.schedule };
+const jiraReviewFixture = {
+  issueKey: "SAFE-77", factType: "project.status" as const, origin: "https://tenant.atlassian.net",
+  sourceRevision: "2026-10-19T01:00:00.000Z", currentStatus: "In Progress",
+  proposedComment: "Confirmed project status: Integration testing is blocked.",
+  requestId: project.id, responseId: project.id, confirmationId: project.id, evidenceId: project.id,
+  confirmedBy: "pmo-portfolio", approver: "pm-atlas", expiresAt: "2026-10-22T11:00:00.000Z",
+  comparisonDigest: "a".repeat(64), decision: null,
+};
 const projectUpdateRepository: ProjectUpdateRepository = {
-  jiraCommentReview: vi.fn(async () => null),
-  decideJiraCommentReview: vi.fn(async () => { throw new ProjectUpdateError("CONFLICT"); }),
+  jiraCommentReview: vi.fn(async () => jiraReviewFixture),
+  decideJiraCommentReview: vi.fn(async () => ({ ...jiraReviewFixture,
+    decision: { id: project.id, choice: "APPROVED", decidedAt: projectAnswerFixture.asOf } })),
   projectLeadershipAnswer: vi.fn(async (_actor, _projectId, body) => {
     const priorSnapshotId = (body as { priorSnapshotId?: string }).priorSnapshotId;
     if (priorSnapshotId) {
@@ -1286,6 +1295,13 @@ it("CI-FND-001: every actual serialized success matches its published schema and
   await request(`/api/project-update-invitations/${project.id}`, 200, manager);
   await request(`/api/project-update-invitations/${project.id}/atlas-confirmation`, 200, manager, "POST",
     { responseId: project.id, accessStatus: "ACCESS_PENDING" });
+  const jiraPath = `/api/projects/${project.id}/jira-comment-review`;
+  await request(`${jiraPath}?issueKey=SAFE-77&factType=project.status`, 200, manager);
+  const jiraDecision = { issueKey: "SAFE-77", factType: "project.status",
+    comparisonDigest: jiraReviewFixture.comparisonDigest, decision: "APPROVED" };
+  await request(jiraPath, 200, manager, "POST", jiraDecision);
+  expect(projectUpdateRepository.decideJiraCommentReview).toHaveBeenLastCalledWith(
+    expect.objectContaining({ subject: "pm-atlas" }), project.id, jiraDecision, expect.any(String));
   expect(await request(`/api/projects/${project.id}/atlas-approval`, 200, manager))
     .toHaveProperty("approvalPolicy", atlasApprovalFixture.approvalPolicy);
   await request(`/api/projects/${project.id}/atlas-approval`, 200, manager, "POST",

@@ -103,7 +103,7 @@ import {
   blockDisabledPolicyCauses, mayReadReassessmentSource, sourceStillMatches,
   reassessmentAudit, reassessmentNow, type ReassessmentCause,
 } from "./ingestion-reassessments.js";
-import { ProjectUpdateScanCoordinator } from "./project-update-scan.js";
+import { isReassessmentContention as isSourceLockContention, ProjectUpdateScanCoordinator } from "./project-update-scan.js";
 import { projectEscalationHistoryBody } from "./project-update-history.js";
 import type { DatabaseIngestionRepository } from "./ingestion-persistence.js";
 import type { DatabaseOutboundShadow } from "./outbound-shadow.js";
@@ -1508,9 +1508,9 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
   }
 
   private async engagementAudit(tx: Tx, current: WorkflowAuditActor, projectId: string, correlationId: string, event: string, detail: unknown,
-    captureFence?: { expiresAt: Date; generation: string }, approval?: NotificationApproval) {
+    captureFence?: { expiresAt: Date; generation: string; retainedJiraReview?: true }, approval?: NotificationApproval) {
     const auditId = randomUUID();
-    const capture = this.captureConfiguration(current.customerId);
+    const capture = this.captureConfiguration(current.customerId, captureFence?.retainedJiraReview === true);
     const issuanceEpoch = approval ? approval.issuanceEpoch : capture?.issuanceEpoch;
     const recordedDetail = (issuanceEpoch || current.workerJobId) && typeof detail === "object" && detail !== null
       ? { ...detail, ...(issuanceEpoch ? { captureIssuanceEpoch: issuanceEpoch } : {}),
@@ -2332,9 +2332,10 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     return boundary?.globalShadowMode !== "false" || boundary.notificationShadowed === true;
   }
 
-  private captureConfiguration(customerId: string): ProjectUpdateCaptureConfiguration | null {
+  private captureConfiguration(customerId: string, retainedJiraReview = false): ProjectUpdateCaptureConfiguration | null {
     const boundary = this.captureReader?.();
-    if (!boundary || boundary.globalShadowMode !== "false") return null;
+    if (!boundary || (boundary.globalShadowMode !== "false" &&
+        !(retainedJiraReview && boundary.globalShadowMode === "true"))) return null;
     const parsed = projectUpdateCaptureConfigurationSchema.safeParse(boundary.configuration);
     return parsed.success && parsed.data.customerId === customerId ? parsed.data : null;
   }
@@ -2373,7 +2374,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
   private async authorizedInvitation(tx: Tx, current: Actor, locatorValue: string,
     review?: "pm" | "leadership" | "leadership-escalation" | "response-review" | "jira-review") {
     const locator = projectUpdateInvitationLocatorSchema.safeParse(locatorValue);
-    const configuration = this.captureConfiguration(current.customerId);
+    const configuration = this.captureConfiguration(current.customerId, review === "jira-review");
     if (!locator.success || !configuration) throw new ProjectUpdateError("DENIED");
     // Resolve only a scoped identifier; no project or message content is returned
     // before current project-first authorization and gate locking.
@@ -2954,7 +2955,10 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     if (!version || version.revision !== version.fact.revision ||
         version.effectiveAt.getTime() !== response.receivedAt.getTime() ||
         !await assessmentDependenciesReadable(tx, current, projectId, [version])) return null;
-    const base = await this.ingestionReads?.readJiraCommentBase?.(tx, current, projectId, target.issueKey);
+    const base = await this.ingestionReads?.readJiraCommentBase?.(tx, current, projectId, target.issueKey).catch((error: unknown) => {
+      if (isSourceLockContention(error)) throw new ProjectUpdateError("CONFLICT");
+      throw error;
+    });
     if (!base) return null;
     const value = projectFactValueSchema.parse(version.value);
     if (value.type !== (target.factType === "project.status" ? "text" : "date") || typeof value.value !== "string")
@@ -3014,7 +3018,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       }
       const id = await this.engagementAudit(tx, current, projectId, correlationId, jiraCommentDecisionEvent,
         { ...review.references, comparisonDigest, decision, expiresAt: iso(review.expiry) },
-        { expiresAt: review.expiry, generation: review.epoch });
+        { expiresAt: review.expiry, generation: review.epoch, retainedJiraReview: true });
       const saved = await tx.auditEvent.findUniqueOrThrow({ where: { id }, select: { occurredAt: true } });
       return jiraCommentReviewSchema.parse({ ...review.view,
         decision: { id, choice: decision, decidedAt: iso(saved.occurredAt) } });

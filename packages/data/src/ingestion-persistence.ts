@@ -2592,12 +2592,12 @@ export class DatabaseIngestionRepository implements IngestionRepository {
     return { sourceId, receiptId, availableUntil, reviewedAt: result.receipt.createdAt, proposals: accepted[0].proposals };
   }
 
-  // The caller holds the project gate. No connector configuration secrets,
-  // unrelated issue fields, or other projects' rows leave this read.
+  // The caller holds the project gate. Connector writers can lock the source
+  // first, so the review must yield when a source or related row is busy.
   async readJiraCommentBase(tx: Tx, actor: Actor, projectId: string, issueKey: string) {
     const [policy] = await tx.$queryRaw<{ retentionHours: number }[]>`
       SELECT "retentionHours" FROM public."IngestionRetentionPolicy"
-      WHERE "customerId"=${actor.customerId}::uuid FOR SHARE`;
+      WHERE "customerId"=${actor.customerId}::uuid FOR SHARE NOWAIT`;
     if (!policy) return null;
     const targets = await tx.$queryRaw<{ recordId: string; sourceId: string }[]>`
       SELECT e.id AS "recordId",s.id AS "sourceId"
@@ -2609,7 +2609,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
       WHERE e."customerId"=${actor.customerId}::uuid AND e."projectId"=${projectId}::uuid
         AND e."recordType"='jira.issue' AND e."recordKey"=${issueKey}
         AND s."sourceType"='jira' AND reader.subject=${actor.subject}
-      ORDER BY s.id LIMIT 2 FOR SHARE OF s`;
+      ORDER BY s.id LIMIT 2 FOR SHARE OF s NOWAIT`;
     if (targets.length !== 1) return null;
     const { sourceId, recordId } = targets[0]!;
     const source = await this.currentSource(tx, actor.customerId, sourceId, "SHARE");
@@ -2659,7 +2659,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
         AND r."generationAfter"=${source.syncGeneration} AND r.kind='CONNECTOR_PAGE'
         AND v."remoteEffectiveAt"<=v."remoteObservedAt" AND v."remoteObservedAt"<=clock_timestamp()
         AND v."availableUntil">clock_timestamp() AND c."redactedAt" IS NULL AND c.proposals IS NOT NULL
-      ORDER BY r."cursorRevisionAfter" DESC,r.id LIMIT 1 FOR SHARE OF c,grant_row`;
+      ORDER BY r."cursorRevisionAfter" DESC,r.id LIMIT 1 FOR SHARE OF c,grant_row NOWAIT`;
     if (!base?.projectionIntact || base.revision !== base.effectiveAt.toISOString()) return null;
     const [witness] = await tx.$queryRaw<{ valid: boolean }[]>`
       SELECT public.valid_jira_comment_review_page(${actor.customerId}::uuid,${sourceId}::uuid,

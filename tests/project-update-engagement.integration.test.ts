@@ -313,8 +313,9 @@ it("AC-APP-002 / AC-APP-006: only the assigned PM can record a decision on the e
     configRevision: 1, mappingRevision: 1,
   };
   const readJiraCommentBase = vi.fn(async () => base);
+  let globalShadowMode = "false";
   const updates = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
-    () => ({ globalShadowMode: "false", configuration: f.configuration }), false, undefined, { readJiraCommentBase });
+    () => ({ globalShadowMode, configuration: f.configuration }), false, undefined, { readJiraCommentBase });
   await updates.activateEngagement(admin, projectId, 1, randomUUID());
   expect(await processOnBusinessDay(updates)).toBe(1);
   const request = (await updates.captureHistory(owner, projectId)).entries[0]!;
@@ -324,6 +325,7 @@ it("AC-APP-002 / AC-APP-006: only the assigned PM can record a decision on the e
   const status = "Integration testing is blocked.";
   const confirmation = await updates.confirmCapturedStatus(admin, projectId,
     { requestId: request.requestId, responseId, expectedRevision: 0, status }, randomUUID());
+  globalShadowMode = "true";
   const target = { issueKey: "SAFE-77", factType: "project.status" };
   await expect(updates.jiraCommentReview(owner, projectId, target)).rejects.toMatchObject({ code: "DENIED" });
   await expect(updates.jiraCommentReview(pm, projectId, target)).resolves.toBeNull();
@@ -331,8 +333,11 @@ it("AC-APP-002 / AC-APP-006: only the assigned PM can record a decision on the e
   const fact = await db.projectFactVersion.findFirstOrThrow({
     where: { customerId: admin.customerId, projectId, fact: { factType: "project.status" } },
   });
-  await f.facts.setSourceAccess(admin, { projectId, sourceId: fact.sourceId, expectedRevision: 1, state: "AVAILABLE",
+  const access = await f.facts.getSourceAccess(admin, { projectId, sourceId: fact.sourceId });
+  await f.facts.setSourceAccess(admin, { projectId, sourceId: fact.sourceId, expectedRevision: access!.revision, state: "AVAILABLE",
     readers: [admin.subject, pm.subject] }, { correlationId: randomUUID() });
+  readJiraCommentBase.mockRejectedValueOnce({ code: "55P03" });
+  await expect(updates.jiraCommentReview(pm, projectId, target)).rejects.toMatchObject({ code: "CONFLICT" });
   const first = (await updates.jiraCommentReview(pm, projectId, target))!;
   expect(first).toMatchObject({ ...target, currentStatus: "To Do", proposedComment: `Confirmed project status: ${status}`,
     confirmationId: confirmation.receiptId, evidenceId: fact.evidenceId, approver: pm.subject, responseId, decision: null });
