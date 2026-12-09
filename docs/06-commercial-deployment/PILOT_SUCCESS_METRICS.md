@@ -84,7 +84,12 @@ The output gives the counts behind each ratio and the median risk lead time.
 A positive lead means detection preceded the report, and a negative lead
 means detection followed it. A zero denominator produces an unavailable
 value. The calculator retains the input's synthetic or observed label and
-leaves the commercial conclusion to the PMO owner. The
+includes `inputSha256`, the SHA-256 hash of the exact input file. Keep that
+file with the customer PMO's private measurement records so a reviewer can
+match the aggregate export to its plan and observations. The PMO owner and
+other plan details stay in the private input. The commercial conclusion
+belongs to the PMO owner. The
 [PILOT-001 fixture checks](../../tests/pilot-measurement.test.ts) exercise the
-calculation, missing observations and invalid input. Customer agreement and
-observed pilot results are still required for pilot outcome evidence.
+calculation, missing observations, invalid input and the export checksum.
+Customer agreement and observed pilot results are still required for pilot
+outcome evidence.

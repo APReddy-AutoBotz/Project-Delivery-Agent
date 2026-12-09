@@ -51,10 +51,13 @@ Validate measurable customer value and implementation repeatability before expan
 
 ### 4. Controlled write-back
 
-- Enable Jira comments or approved fields
+- Enable approved Jira comments after shadow validation and the Jira onboarding and comment privacy decisions
 - Review approval diff
 - Validate receipts
 - Monitor failure and correction
+
+Use the [Release 1 write-back scope](../04-delivery/RELEASE-1-VERTICAL-SLICE.md#approved-r1-scope-decisions-2026-09-06)
+and the [Jira onboarding and comment decisions](../00-governance/OPEN_DECISIONS.md#jira-cloud-onboarding-and-comment-data-gates-2026-09-26).
 
 ### 5. Leadership and reporting
 

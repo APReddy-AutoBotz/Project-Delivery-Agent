@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -88,7 +89,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     process.exitCode = 1;
   } else {
     try {
-      console.log(JSON.stringify(measurePilot(JSON.parse(readFileSync(process.argv[2], "utf8"))), null, 2));
+      const input = readFileSync(process.argv[2]);
+      const result = measurePilot(JSON.parse(input.toString("utf8")));
+      const inputSha256 = createHash("sha256").update(input).digest("hex");
+      console.log(JSON.stringify({ ...result, inputSha256 }, null, 2));
     } catch (error) {
       console.error(`Pilot measurement failed (${error instanceof SyntaxError || error.code
         ? "could not read a JSON file" : error.message})`);
