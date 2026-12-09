@@ -675,7 +675,7 @@ describe("Real database and HTTP foundation boundaries", () => {
     await repository.revokeGrant(operator, revocation, "portfolio-revoke");
     expect(await repository.listProjects(reader)).toEqual([]);
   });
-  it("SEC-AUTH-002: isolates two same-customer portfolios through HTTP grants, query scope and revocation", async () => {
+  it("SEC-AUTH-002 / AC-AUD-001: scopes and attributes HTTP grants and revocations", async () => {
     const portfolios = [randomUUID(), randomUUID()] as const;
     const makeProject = (portfolioId: string, index: number) => ({
       id: randomUUID(),
@@ -742,7 +742,7 @@ describe("Real database and HTTP foundation boundaries", () => {
       before: Awaited<ReturnType<typeof state>>,
       response: Response,
       event: string,
-      detail: unknown,
+      detail: Omit<Grant, "role">,
       actor = operator.subject,
     ) => {
       expect(response.status).toBe(204);
@@ -761,9 +761,8 @@ describe("Real database and HTTP foundation boundaries", () => {
         actor,
         event,
         correlationId,
-        detail,
       });
-      expect(appended[0].detail).toEqual(detail);
+      expect(appended[0].detail).toEqual({ ...detail, actorKind: "human" });
       return after;
     };
     try {
