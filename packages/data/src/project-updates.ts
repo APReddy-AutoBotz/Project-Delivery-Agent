@@ -1998,10 +1998,49 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const previousOrdinal = lead ? policy.escalationAfterBusinessDays : pm ? stage.ordinal : previousOffset;
     const previousSubject = lead ? policy.escalationRecipientSubject : ownerSubject;
     const previousRole = lead && previousSubject !== ownerSubject ? "PROJECT_MANAGER" : "OWNER";
-    const rows = await tx.$queryRawUnsafe<{ capturedAt: Date }[]>(
-      'SELECT r."capturedAt" FROM public."ProjectUpdateCapturedRequest" r JOIN public."ProjectUpdateStage" s ON s."customerId"=r."customerId" AND s."projectId"=r."projectId" AND s.id=r."stageId" JOIN public."ProjectUpdateOutbox" o ON o."customerId"=s."customerId" AND o."projectId"=s."projectId" AND o."stageId"=s.id JOIN public."ProjectUpdateIssuanceGate" g ON g."customerId"=r."customerId" AND g."issuanceEpoch"=r."issuanceEpoch" WHERE r."customerId"=$1::uuid AND r."projectId"=$2::uuid AND s."engagementId"=$3::uuid AND s.kind=$4 AND s.ordinal=$5 AND s."recipientRole"=$8 AND s."recipientSubject"=$6 AND o.state=\'CAPTURED\' AND s.generation<=$7 AND s.generation>=(SELECT max(initial.generation) FROM public."ProjectUpdateStage" initial WHERE initial."customerId"=$1::uuid AND initial."projectId"=$2::uuid AND initial."engagementId"=$3::uuid AND initial.kind=\'REQUEST\' AND initial.generation<=$7) ORDER BY s.generation DESC,r."capturedAt" DESC LIMIT 1',
-      current.customerId, projectId, stage.engagementId, previousKind, previousOrdinal, previousSubject, stage.generation, previousRole,
-    );
+    // Once the focused owner request is captured, a fact-only replacement
+    // can keep already captured predecessors that asked for the remaining facts.
+    // Reassignment, epoch rotation and other replans still need current captures.
+    const rows = await tx.$queryRaw<{ capturedAt: Date }[]>`
+      WITH RECURSIVE narrowed AS (
+        SELECT s.id,s."replacesStageId",s.generation,s."factTypes"
+        FROM public."ProjectUpdateStage" s
+        WHERE (s."customerId",s."projectId",s.id)=(${current.customerId}::uuid,${projectId}::uuid,${stage.id}::uuid)
+        UNION ALL
+        SELECT prior.id,prior."replacesStageId",prior.generation,prior."factTypes"
+        FROM narrowed n
+        JOIN public."ProjectUpdateStage" prior ON (prior."customerId",prior."projectId",prior.id)=
+          (${current.customerId}::uuid,${projectId}::uuid,n."replacesStageId")
+        JOIN public."ProjectUpdateOutbox" old ON (old."customerId",old."projectId",old."stageId")=
+          (prior."customerId",prior."projectId",prior.id)
+        WHERE old.state='SUPPRESSED' AND old.reason='REQUIRED_FACTS_SATISFIED'
+          AND prior."factTypes" @> n."factTypes" AND cardinality(prior."factTypes") > cardinality(n."factTypes")
+      ), captures AS (
+        SELECT s.generation,s.kind,s.ordinal,s."recipientRole",s."recipientSubject",s."factTypes",r."capturedAt"
+        FROM public."ProjectUpdateStage" s
+        JOIN public."ProjectUpdateCapturedRequest" r ON (r."customerId",r."projectId",r."stageId")=
+          (s."customerId",s."projectId",s.id)
+        JOIN public."ProjectUpdateOutbox" o ON (o."customerId",o."projectId",o."stageId")=
+          (s."customerId",s."projectId",s.id)
+        JOIN public."ProjectUpdateIssuanceGate" g ON (g."customerId",g."issuanceEpoch")=(r."customerId",r."issuanceEpoch")
+        WHERE (s."customerId",s."projectId",s."engagementId")=
+          (${current.customerId}::uuid,${projectId}::uuid,${stage.engagementId}::uuid)
+          AND o.state='CAPTURED' AND s.generation<=${stage.generation}
+      ), initial AS (
+        SELECT max(s.generation) AS generation FROM public."ProjectUpdateStage" s
+        WHERE (s."customerId",s."projectId",s."engagementId")=
+          (${current.customerId}::uuid,${projectId}::uuid,${stage.engagementId}::uuid)
+          AND s.kind='REQUEST' AND s.generation<=${stage.generation}
+      )
+      SELECT c."capturedAt" FROM captures c CROSS JOIN initial
+      WHERE c.kind=${previousKind} AND c.ordinal=${previousOrdinal}
+        AND c."recipientRole"=${previousRole} AND c."recipientSubject"=${previousSubject}
+        AND (c.generation>=initial.generation OR (
+          ${previousKind}<>'REQUEST' AND c."factTypes" @> ${stage.factTypes}::text[]
+          AND c.generation IN (SELECT generation FROM narrowed)
+          AND EXISTS (SELECT 1 FROM captures opened WHERE opened.kind='REQUEST' AND opened.generation=initial.generation)
+        ))
+      ORDER BY c.generation DESC,c."capturedAt" DESC LIMIT 1`;
     const asOf = await this.now(tx);
     if (!rows[0]) return iso(new Date(asOf.getTime() + 300000));
     const plan = planProjectUpdateRecipientStage({
@@ -2191,7 +2230,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const policy = await this.loadPolicy(tx, current.customerId, projectId, true);
     if (!policy) throw new ProjectUpdateError("DENIED");
     if (review === "response-review") {
-      if (row.recipientRole !== "OWNER" || !row.reviewerSubjects.includes(current.subject) ||
+      if (!row.reviewerSubjects.includes(current.subject) ||
           !configuration.responseReviewerSubjects.includes(current.subject)) throw new ProjectUpdateError("DENIED");
       try { await authorizeFactProject(tx, current, projectId, "access"); }
       catch { throw new ProjectUpdateError("DENIED"); }
@@ -2373,8 +2412,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       const latest = responses[0];
       const requiredFacts = policyFacts(row.requiredFacts);
       let clarification: ProjectUpdateRecipientRequestView["clarification"];
-      if (latest?.contentState === "PRESENT" && latest.text !== null && row.recipientRole === "OWNER" &&
-          latest.submittedBy === current.subject) {
+      if (latest?.contentState === "PRESENT" && latest.text !== null && latest.submittedBy === current.subject) {
         const questions = [];
         for (const factType of capturedFactTypes) {
           if (requiredFacts.some((fact) => fact.factType === factType) &&
@@ -2399,7 +2437,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         expiresAt: iso(row.expiresAt), body: row.body,
         requiredFacts,
         rawResponseReaders: [...new Set([row.recipientSubject, ...reviewers])],
-        ...(row.recipientRole === "OWNER" && configuration.responseChoices && { responseChoices: configuration.responseChoices }),
+        ...(configuration.responseChoices && { responseChoices: configuration.responseChoices }),
         responses, atlasInterpretation, clarification, cadenceRequest: savedCadence?.receipt,
         escalationContext: await this.escalationContext(tx, current, projectId, row, asOf, policy),
       });
@@ -2426,7 +2464,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         receivedAt: iso(previous.receivedAt), state: "UNCONFIRMED" as const,
         message: "Response recorded; required facts remain unconfirmed." as const };
       if (submission.responseType === "CONFIGURED_CHOICE" &&
-          (row.recipientRole !== "OWNER" || !configuration.responseChoices?.includes(submission.text)))
+          !configuration.responseChoices?.includes(submission.text))
         throw new ProjectUpdateError("INVALID_REQUEST");
       if (submission.correctsResponseId) {
         const correction = await tx.$queryRawUnsafe<{ id: string }[]>(
@@ -4868,7 +4906,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         const latest = responses[0];
         let statusReview: ProjectUpdateCaptureHistory["entries"][number]["statusReview"];
         let forecastReview: ProjectUpdateCaptureHistory["entries"][number]["forecastReview"];
-        if (frozenReviewer && row.recipientRole === "OWNER" && latest?.contentState === "PRESENT" && latest.text !== null &&
+        if (frozenReviewer && latest?.contentState === "PRESENT" && latest.text !== null &&
             latest.submittedBy === row.recipientSubject) {
           const required = new Set(policyFacts(row.capturedRequiredFacts).map(({ factType }) => factType));
           const suggestions = status === "ACTIVE" ? extractExplicitCapturedFacts(latest.text) : {};

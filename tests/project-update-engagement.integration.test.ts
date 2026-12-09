@@ -966,8 +966,10 @@ it.each([false, true])("FR-ESC-004 / FR-ESC-005: the lead can find their capture
   const f = await seedEscalationHistory(url, {
     isolatedCustomer: true, includeTeamLead: true, captureTeamLead: true, teamLeadSharesPm: shared,
   });
+  const choice = "The integration forecast needs a review.";
+  const configuration = { ...f.configuration, responseChoices: [choice] };
   const updates = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
-    () => ({ globalShadowMode: "false", configuration: f.configuration }));
+    () => ({ globalShadowMode: "false", configuration }));
   const lead = f.lead as Actor;
   if (shared) await db.accessGrant.deleteMany({
     where: { customerId: f.customerId, scopeId: f.projectId, subject: f.pm.subject, role: "project_manager" },
@@ -980,9 +982,14 @@ it.each([false, true])("FR-ESC-004 / FR-ESC-005: the lead can find their capture
   expect(view.escalationContext).toMatchObject({ state: "AVAILABLE", originalRequestId: f.request.requestId });
   expect(view.escalationContext?.entries.map(({ requestId }) => requestId)).toContain(f.escalation!.requestId);
   expect(JSON.stringify(view)).not.toContain(f.privateResponse);
+  expect(view.responseChoices).toEqual([choice]);
   await expect(updates.invitation(f.pm as Actor, locator)).rejects.toMatchObject({ code: "DENIED" });
+  const reply = { text: choice, responseType: "CONFIGURED_CHOICE", idempotencyKey: randomUUID() };
+  const receipt = await updates.submitResponse(lead, locator, reply, randomUUID());
+  expect(receipt).toMatchObject({ requestId: view.requestId, state: "UNCONFIRMED" });
   await db.accessGrant.deleteMany({ where: { customerId: f.customerId, subject: lead.subject, role: "team_lead" } });
   await expect(updates.invitation(lead, locator)).rejects.toMatchObject({ code: "DENIED" });
+  await expect(updates.submitResponse(lead, locator, reply, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
 });
 
 it("NFR-REL-002: disabling and rotating issuance denies old locators and replay after explicit re-enable", async () => {
@@ -1369,6 +1376,95 @@ it("AC-UPD-006: a worker skips due reminders when confirmation commits after pro
     where: { outboxId: { in: intents.map(({ id }) => id) }, event: "CLAIMED" },
   })).toBe(0);
   expect(await db.projectUpdateCapturedRequest.count({ where: scope })).toBe(1);
+});
+
+it("AC-UPD-009 / FAIL-011: a PM escalation reply can satisfy one fact and leave the lead follow-up for the other", async () => {
+  const f = await seedEscalationHistory(url, { isolatedCustomer: true, atlasApproval: true, atlasIntake: false,
+    includeTeamLead: true, reviewerOwnsForecast: true });
+  const { customerId, projectId, engagementId } = f;
+  const scope = { customerId, projectId };
+  const admin = f.admin as Actor, pm = f.pm as Actor, owner = f.owner as Actor;
+  const forecast = { factType: "project.forecast", expectedRevision: 1, value: "2026-12-08" };
+  const choice = "Forecast: " + forecast.value;
+  const configuration = { ...f.configuration, responseChoices: [choice] };
+  const updates = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
+    () => ({ globalShadowMode: "false", configuration }));
+  const { requestId, locator, capturedAt, stageId } = f.escalation!;
+  const original = await db.projectUpdateEngagement.findUniqueOrThrow({ where: { id: engagementId } });
+  const pendingIds = (await stages(engagementId)).filter(({ ordinal }) => ordinal === 5).map(({ id }) => id);
+  const attempts = () => db.projectUpdateOutbox.findMany({ where: { ...scope, stageId: { in: pendingIds } },
+    orderBy: { id: "asc" } });
+  const before = await attempts();
+  expect(before).toHaveLength(3);
+  for (const row of before) expect(row).toMatchObject({ state: "READY", claimGeneration: 0 });
+  expect((await outbox(engagementId)).find((row) => row.stageId === stageId)).toMatchObject({ state: "CAPTURED" });
+
+  const view = await updates.invitation(pm, locator);
+  expect(view.responseChoices).toEqual([choice]);
+  const correctsResponseId = view.responses[0]!.id;
+  const reply = { text: choice, correctsResponseId, responseType: "CONFIGURED_CHOICE", idempotencyKey: randomUUID() };
+  await expect(updates.submitResponse(owner, locator, reply, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
+  const saved = await updates.submitResponse(pm, locator, reply, randomUUID());
+  expect(saved).toMatchObject({ requestId, state: "UNCONFIRMED" });
+  expect(Date.parse(saved.receivedAt)).toBeGreaterThanOrEqual(Date.parse(capturedAt));
+  expect(await attempts()).toEqual(before);
+
+  const confirmation = { requestId, responseId: saved.responseId, facts: [forecast] };
+  await expect(updates.confirmCapturedFacts(pm, projectId, confirmation, randomUUID()))
+    .rejects.toMatchObject({ code: "DENIED" });
+  const review = (await updates.captureHistory(admin, projectId)).entries.find((entry) => entry.requestId === requestId);
+  expect(review?.forecastReview).toMatchObject({ state: "PENDING", responseId: saved.responseId, suggestedValue: forecast.value });
+  await updates.requestCapturedStatusClarification(admin, projectId,
+    { requestId, responseId: saved.responseId, factType: "project.status" }, randomUUID());
+  expect((await updates.invitation(pm, locator)).clarification).toMatchObject({ responseId: saved.responseId });
+  const [confirmed] = await updates.confirmCapturedFacts(admin, projectId, confirmation, randomUUID());
+  expect(confirmed).toMatchObject({ factType: forecast.factType, responseId: saved.responseId, factSatisfied: true });
+  expect(Date.parse(confirmed!.confirmedAt)).toBeGreaterThanOrEqual(Date.parse(saved.receivedAt));
+
+  for (const row of await attempts()) expect(row).toMatchObject({
+    state: "SUPPRESSED", reason: "REQUIRED_FACTS_SATISFIED", claimGeneration: 0, handoffAt: null,
+  });
+  const engagement = await db.projectUpdateEngagement.findUniqueOrThrow({ where: { id: engagementId } });
+  expect(engagement).toMatchObject({ state: "ACTIVE", obligationId: original.obligationId,
+    generation: original.generation + 1, sourceSatisfiedFactTypes: [forecast.factType] });
+  const remaining = (await stages(engagementId)).filter(({ generation }) => generation === engagement.generation);
+  expect(remaining).toHaveLength(4);
+  expect(remaining.map(({ factTypes }) => factTypes)).toEqual(Array.from({ length: 4 }, () => ["project.status"]));
+  expect(remaining.filter(({ ordinal }) => ordinal === 5).map(({ replacesStageId }) => replacesStageId).sort())
+    .toEqual(pendingIds.sort());
+  expect(remaining).toContainEqual(expect.objectContaining({ kind: "REQUEST", recipientSubject: owner.subject }));
+
+  // Use the worker's real scheduling query under the API role. The
+  // synthetic clock need not elapse two business days to verify the anchor.
+  const repository = updates as unknown as {
+    captureSequenceWait: ProjectUpdateRepositorySource["captureSequenceWait"];
+    loadPolicy: ProjectUpdateRepositorySource["loadPolicy"];
+    pendingStages: ProjectUpdateRepositorySource["pendingStages"];
+  };
+  const worker = { customerId, subject: f.service, roles: [] };
+  const leadSchedule = () => apiDatabase.$transaction(async (tx) => {
+    const policy = (await repository.loadPolicy(tx as never, customerId, projectId))!;
+    const stage = (await repository.pendingStages(tx as never, worker, projectId, engagementId))
+      .find(({ recipientRole }) => recipientRole === "TEAM_LEAD")!;
+    return { stage, eligibleAt: await repository.captureSequenceWait(tx as never, worker, projectId, stage, policy, owner.subject) };
+  }, undefined);
+  const [clock] = await db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+  const retryDelay = Date.parse((await leadSchedule()).eligibleAt!) - clock!.now.getTime();
+  expect(retryDelay).toBeGreaterThanOrEqual(300000);
+  expect(retryDelay).toBeLessThan(360000);
+  expect(await processOnBusinessDay(updates)).toBeGreaterThan(0);
+  const clarification = await db.projectUpdateCapturedRequest.findFirstOrThrow({
+    where: { ...scope, stageId: remaining.find(({ kind }) => kind === "REQUEST")!.id },
+  });
+  expect(clarification.requiredFacts).toMatchObject([{ factType: "project.status" }]);
+  const { stage, eligibleAt } = await leadSchedule();
+  const planned = planProjectUpdateRecipientStage({
+    kind: stage.kind, ordinal: stage.ordinal, businessDayOffset: 2, recipientRole: stage.recipientRole,
+    recipientSubject: stage.recipientSubject, logicalDueAt: stage.logicalDueAt, anchorAt: capturedAt,
+    recipientTimeZone: stage.timeZone, projectTimeZone: "UTC", customerTimeZone: "UTC",
+    quietHoursStartLocal: null, quietHoursEndLocal: null,
+  });
+  expect(eligibleAt).toBe(planned.scheduledAt);
 });
 
 it("FR-ESC-007: an authorized PMO pauses, resumes and closes the current update cycle", async () => {

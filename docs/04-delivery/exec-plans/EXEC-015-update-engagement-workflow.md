@@ -411,6 +411,30 @@ escalation is captured but the PM's is missing. After PM capture it calculates
 the next eligible time from that receipt. A saved team-lead invitation shows
 permitted request history and denies access after the lead grant is removed.
 
+### Responses to escalation
+
+For AC-UPD-009 and FAIL-011, PM and team-lead recipients can use the
+configured choices and correct their own replies through the captured
+invitation. The existing scoped PMO reviewer can request clarification or
+confirm facts from these replies. The recipient and reviewer checks still
+use current grants, frozen invitation scope, current source readership and
+retention. Confirmation uses the existing fact ledger and due-stage
+recalculation. After the earlier PM escalation, an authoritative partial
+reply suppresses the pending lead stages that included the confirmed fact
+and keeps the outstanding fact in the replacement stages.
+
+Once the focused owner request is captured, a replacement can reuse its
+earlier PM capture for timing if that capture also asked for the outstanding
+facts and belongs to the same issuance epoch. The worker follows only stage
+replacements caused by satisfied facts. This preserves the wait without
+repeating the earlier escalation.
+
+The existing native suite verifies lead choice submission and denial after
+grant revocation, a corrected PM reply, reviewer authorization, recorded
+timing and suppression. No schema, connector scope or notification transport
+changes are required. Reverting the application change restores the
+previous review and choice availability for escalation replies.
+
 ## Completion summary
 
 Pending staged implementation and criterion-specific evidence. Issue #9 remains open; accepted-story totals remain R0 3/5 and R1 2/33.

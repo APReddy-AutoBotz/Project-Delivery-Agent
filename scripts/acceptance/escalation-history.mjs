@@ -13,7 +13,8 @@ const { Pool } = createRequire(new URL("../../packages/data/package.json", impor
 
 export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = false, customerId: selectedCustomerId,
   includeOlderCycle = false, atlasApproval = false, atlasIntake = true, captureLaterStages = true, delegateSubject,
-  sharedRecipient = false, includeTeamLead = false, captureTeamLead = false, capturePm = true, teamLeadSharesPm = false } = {}) {
+  sharedRecipient = false, includeTeamLead = false, captureTeamLead = false, capturePm = true, teamLeadSharesPm = false,
+  reviewerOwnsForecast = false } = {}) {
   const target = new URL(databaseUrl);
   assert(process.env.NODE_ENV !== "production" && process.env.DATA_MODE === "synthetic");
   assert(["localhost", "127.0.0.1"].includes(target.hostname));
@@ -367,7 +368,7 @@ export async function seedEscalationHistory(databaseUrl, { isolatedCustomer = fa
       // captured stages are already due. Recovering the older forecast supplies
       // complete stale evidence without rescheduling the existing request.
       const { forecastEnd } = atlasSpreadsheetDates();
-      lastForecast = await append(updateAuthor, "project.forecast", { type: "date", value: forecastEnd },
+      lastForecast = await append(reviewerOwnsForecast ? admin : updateAuthor, "project.forecast", { type: "date", value: forecastEnd },
         `The PM last reported a forecast finish of ${forecastEnd}.`, lastPmUpdateAt);
       await authority.appendPolicy(admin, { projectId, factType: "project.forecast", expectedRevision: 0,
         idempotencyKey: randomUUID(), effectiveAt: lastPmUpdateAt.toISOString(),

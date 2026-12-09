@@ -120,9 +120,9 @@ function ManualFactReview({ statusReview, forecastReview, submit, clarify, inter
     {statusReview?.state === "CONFIRMED" && <FactConfirmation label="Project status" receipt={statusReview} />}
     {forecastReview?.state === "CONFIRMED" && <FactConfirmation label="Project forecast" receipt={forecastReview} />}
     {statusReview?.state === "CLARIFICATION_REQUESTED" &&
-      <p>Status clarification requested at {statusReview.requestedAt}. Awaiting an updated response from the owner.</p>}
+      <p>Status clarification requested at {statusReview.requestedAt}. Awaiting an updated response from the recipient.</p>}
     {forecastReview?.state === "CLARIFICATION_REQUESTED" &&
-      <p>Forecast clarification requested at {forecastReview.requestedAt}. Awaiting an updated response from the owner.</p>}
+      <p>Forecast clarification requested at {forecastReview.requestedAt}. Awaiting an updated response from the recipient.</p>}
     {(pendingStatus?.suggestedValue || pendingForecast?.suggestedValue) &&
       <p>Values from the reply are suggestions. Review or edit them before confirming.</p>}
     {interpret && (pendingStatus || pendingForecast) && <Button disabled={busy || !current()}
