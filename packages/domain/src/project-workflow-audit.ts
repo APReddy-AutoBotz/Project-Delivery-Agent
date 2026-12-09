@@ -12,6 +12,7 @@ export const projectDispatchAuditEvents = [
   "project_update.stage.handed_off",
   "project_update.stage.sent",
   "project_update.stage.handoff_unverified",
+  "project_update.stage.retry_scheduled",
 ] as const;
 
 export const scheduledReassessmentAuditEvents = [
@@ -90,7 +91,8 @@ export const projectWorkflowAuditPageSchema = z.strictObject({
     }).optional(),
     emailHandoff: z.strictObject({
       outboxId: z.uuid(),
-      outcome: z.enum(["ACCEPTED", "REJECTED", "UNKNOWN", "BLOCKED"]),
+      outcome: z.enum(["ACCEPTED", "REJECTED", "RETRYABLE", "UNKNOWN", "BLOCKED"]),
+      retryAt: z.iso.datetime({ precision: 3 }).optional(),
     }).optional(),
   })).max(projectReportAuditPageSize),
 });

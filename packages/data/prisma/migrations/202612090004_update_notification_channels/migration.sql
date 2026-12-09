@@ -75,3 +75,86 @@ BEGIN
   THEN RAISE EXCEPTION 'Capture requires committed invitation, content and receipt' USING ERRCODE='55000'; END IF;
   RETURN NULL;
 END $$;
+
+-- Explicitly refused SMTP transfers can release the claim. The handoff receipt remains immutable.
+ALTER TABLE public."ProjectUpdateOutbox" DROP CONSTRAINT "ProjectUpdateOutbox_reason_check";
+ALTER TABLE public."ProjectUpdateOutbox" ADD CONSTRAINT "ProjectUpdateOutbox_reason_check"
+  CHECK (reason IN ('LEASE_EXPIRED','QUIET_HOURS','WEEKEND','DST_GAP',
+    'OBLIGATION_ENDED','REQUIRED_FACTS_SATISFIED','SHADOW_MODE','POLICY_CHANGED','OWNER_CHANGED',
+    'RECIPIENT_ZONE_CHANGED','RECIPIENT_REVOKED','SOURCE_REASSESSMENT_REQUIRED',
+    'SOURCE_UNKNOWN','CALENDAR_RECHECK_REQUIRED','ENGAGEMENT_PAUSED','EMAIL_GATE_CLOSED',
+    'HANDOFF_UNCERTAIN','CAPTURE_GATE_CLOSED','UNANSWERED_STAGE_WAIT','EMAIL_RETRY'));
+
+CREATE OR REPLACE FUNCTION public.guard_update_outbox()
+RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,public AS $$
+DECLARE stage public."ProjectUpdateStage"%ROWTYPE; valid boolean := false; current_time_at timestamptz := clock_timestamp();
+BEGIN
+  IF TG_OP='DELETE' THEN
+    RAISE EXCEPTION 'Engagement outbox history cannot be deleted' USING ERRCODE='55000';
+  END IF;
+  SELECT * INTO stage FROM public."ProjectUpdateStage"
+    WHERE "customerId"=NEW."customerId" AND "projectId"=NEW."projectId" AND id=NEW."stageId";
+  IF stage.id IS NULL OR NEW."availableAt"<stage."scheduledAt" THEN
+    RAISE EXCEPTION 'Invalid engagement outbox identity' USING ERRCODE='55000';
+  END IF;
+  IF TG_OP='INSERT' THEN
+    IF NEW.state<>'READY' OR NEW."claimGeneration"<>0 OR NEW.reason IS NOT NULL THEN
+      RAISE EXCEPTION 'Engagement outbox must begin ready' USING ERRCODE='55000';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF (to_jsonb(NEW)-'state'-'claimGeneration'-'availableAt'-'leaseUntil'-'handoffAt'-'completedAt'-'reason'-'auditEventId')
+      IS DISTINCT FROM (to_jsonb(OLD)-'state'-'claimGeneration'-'availableAt'-'leaseUntil'-'handoffAt'-'completedAt'-'reason'-'auditEventId')
+    OR NEW."auditEventId"=OLD."auditEventId"
+    OR (OLD."handoffAt" IS NOT NULL AND NEW."handoffAt" IS DISTINCT FROM OLD."handoffAt"
+      AND NOT (OLD.state='HANDED_OFF' AND NEW.state='READY' AND NEW.reason='EMAIL_RETRY')) THEN
+    RAISE EXCEPTION 'Invalid engagement outbox rewrite' USING ERRCODE='55000';
+  END IF;
+  IF OLD.state='READY' AND NEW.state='CLAIMED' THEN
+    valid := NEW."claimGeneration"=OLD."claimGeneration"+1 AND NEW."availableAt"=OLD."availableAt"
+      AND NEW."availableAt"<=current_time_at AND NEW."leaseUntil">current_time_at
+      AND NEW."leaseUntil"<=current_time_at+interval '5 minutes' AND NEW.reason IS NULL;
+  ELSIF OLD.state='READY' AND NEW.state='SUPPRESSED' THEN
+    valid := NEW."claimGeneration"=OLD."claimGeneration" AND NEW."availableAt"=OLD."availableAt"
+      AND NEW."leaseUntil" IS NULL AND NEW."handoffAt" IS NULL AND NEW."completedAt" IS NOT NULL
+      AND NEW.reason IN ('OBLIGATION_ENDED','REQUIRED_FACTS_SATISFIED','POLICY_CHANGED',
+        'OWNER_CHANGED','RECIPIENT_ZONE_CHANGED','RECIPIENT_REVOKED','SOURCE_REASSESSMENT_REQUIRED');
+  ELSIF OLD.state='CLAIMED' AND NEW.state='READY' THEN
+    valid := NEW."claimGeneration"=OLD."claimGeneration" AND (
+      (NEW.reason='LEASE_EXPIRED' AND OLD."leaseUntil"<=current_time_at AND NEW."availableAt"=OLD."availableAt")
+      OR (NEW.reason IN ('QUIET_HOURS','WEEKEND','DST_GAP','SOURCE_REASSESSMENT_REQUIRED',
+        'SOURCE_UNKNOWN','RECIPIENT_REVOKED','ENGAGEMENT_PAUSED','EMAIL_GATE_CLOSED','CAPTURE_GATE_CLOSED','UNANSWERED_STAGE_WAIT','CALENDAR_RECHECK_REQUIRED')
+        AND NEW."availableAt">OLD."availableAt" AND NEW."availableAt">current_time_at)
+    );
+  ELSIF OLD.state='CLAIMED' AND NEW.state='HANDED_OFF' THEN
+    valid := stage.mode='EMAIL' AND NEW."claimGeneration"=OLD."claimGeneration"
+      AND NEW."availableAt"=OLD."availableAt" AND NEW."leaseUntil"=OLD."leaseUntil"
+      AND OLD."leaseUntil">current_time_at AND NEW."handoffAt" IS NOT NULL
+      AND NEW."handoffAt"<=current_time_at AND NEW."handoffAt">=NEW."createdAt" AND NEW.reason IS NULL;
+  ELSIF OLD.state='CLAIMED' AND NEW.state IN ('CAPTURED','SUPPRESSED') THEN
+    valid := NEW."claimGeneration"=OLD."claimGeneration" AND NEW."availableAt"=OLD."availableAt"
+      AND OLD."leaseUntil">current_time_at AND (
+        (NEW.state='CAPTURED' AND stage.mode='CAPTURE' AND NEW.reason IS NULL)
+        OR (NEW.state='SUPPRESSED' AND NEW.reason IS NOT NULL)
+      );
+  ELSIF OLD.state='HANDED_OFF' AND NEW.state='READY' THEN
+    valid := stage.mode='EMAIL' AND NEW."claimGeneration"=OLD."claimGeneration"
+      AND NEW."availableAt">current_time_at AND NEW.reason='EMAIL_RETRY'
+      AND EXISTS (SELECT 1 FROM public."AuditEvent" a WHERE (a."customerId",a.id)=(NEW."customerId",NEW."auditEventId")
+        AND a.event='project_update.stage.retry_scheduled' AND a.detail->>'outboxId'=NEW.id::text
+        AND a.detail->>'outcome' IN ('RETRYABLE','BLOCKED'))
+      AND (SELECT count(*) FROM public."ProjectUpdateDispatchAttempt" a
+        WHERE (a."customerId",a."projectId",a."outboxId")=(OLD."customerId",OLD."projectId",OLD.id)
+          AND a.event='HANDED_OFF')<3;
+  ELSIF OLD.state='HANDED_OFF' AND NEW.state IN ('SENT','UNKNOWN') THEN
+    valid := NEW."claimGeneration"=OLD."claimGeneration" AND NEW."availableAt"=OLD."availableAt"
+      AND ((NEW.state='UNKNOWN' AND NEW.reason='HANDOFF_UNCERTAIN') OR (NEW.state='SENT' AND NEW.reason IS NULL));
+  END IF;
+  IF valid IS NOT TRUE OR (NEW."completedAt" IS NOT NULL AND (
+    NEW."completedAt">current_time_at OR NEW."completedAt"<NEW."createdAt"
+    OR (NEW."handoffAt" IS NOT NULL AND NEW."completedAt"<NEW."handoffAt")
+  )) THEN
+    RAISE EXCEPTION 'Invalid engagement outbox transition' USING ERRCODE='55000';
+  END IF;
+  RETURN NEW;
+END $$;

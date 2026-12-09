@@ -144,9 +144,11 @@ The workflow audit records relay acceptance or an unresolved handoff. To
 investigate uncertainty, search the approved relay logs with the audit
 outbox ID using the Message-ID format
 `<update-{outboxId}@{application-origin-host}>`. The worker quarantines an
-expired handoff and never resends that attempt. The authenticated recipient
-can still use an active invitation. Use installation or project shadow to
-stop further mail while investigating.
+expired handoff and never resends that attempt. A temporary relay rejection
+or a confirmed stop before handoff can retry after five minutes while the
+invitation remains valid, with at most three handoff attempts. The
+authenticated recipient can still use an active invitation. Use installation
+or project shadow to stop further mail while investigating.
 
 ## Scheduled management drafts
 

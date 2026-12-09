@@ -52,10 +52,16 @@ notification and SMTP.
   request, invitation and fenced outbox handoff before contacting SMTP.
   Recheck current recipient, evidence, issuance, policy, quiet hours and
   shadow at dispatch. Reuse the current-scope logging and audit paths.
+- Keep the epoch of the approved stages when the worker replans. After a
+  rotation, PMO approval is required before the next email handoff. Set
+  an absolute SMTP deadline inside the worker transaction's remaining
+  time and cancel the socket on expiry.
 - Use a stable opaque message ID for reconciliation. SMTP acceptance
   records a receipt for handoff to the relay. Lost or ambiguous outcomes
   stay UNKNOWN until authorized reconciliation. Do not resend an ambiguous
-  handoff automatically. Treat a valid reply through the associated
+  handoff automatically. After a temporary relay rejection or a confirmed
+  preflight stop, schedule a bounded retry of the same invitation and
+  message ID while the invitation is still valid. Treat a valid reply through the associated
   invitation as independent of delivery receipt. Existing retention and
   current grant checks continue to apply to the invitation.
 
@@ -170,9 +176,12 @@ stable Message-ID and an unknown outcome when the relay disconnected
 without acknowledging the message. The existing native engagement storage
 rehearsal passed on a fresh schema. It rejected handoff without an invitation
 and kept the secure route available to the named recipient after ambiguity.
-The focused worker run passed relay acceptance, lost acknowledgement, shadow
-and reminder suppression. Customer deployment and complete recovery validation
-remain pending.
+The focused worker run passed relay acceptance, ambiguity, known failure
+retry scheduling, shadow, reminder suppression and issuance rotation.
+The loopback relay also verified an explicit temporary rejection and an
+absolute deadline that cancels the connection. The release-scale SMTP
+configuration test accepted 200 named mappings. Customer deployment and
+complete recovery validation remain pending.
 
 ## Completion summary
 

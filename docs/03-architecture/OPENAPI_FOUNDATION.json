@@ -52940,6 +52940,7 @@
                 "project_update.stage.handed_off",
                 "project_update.stage.sent",
                 "project_update.stage.handoff_unverified",
+                "project_update.stage.retry_scheduled",
                 "project_report.scheduled_draft.frozen",
                 "project_report.scheduled_draft.rendered"
               ]
@@ -53045,6 +53046,7 @@
                               "project_update.stage.handed_off",
                               "project_update.stage.sent",
                               "project_update.stage.handoff_unverified",
+                              "project_update.stage.retry_scheduled",
                               "project_report.scheduled_draft.frozen",
                               "project_report.scheduled_draft.rendered"
                             ]
@@ -53178,9 +53180,15 @@
                                 "enum": [
                                   "ACCEPTED",
                                   "REJECTED",
+                                  "RETRYABLE",
                                   "UNKNOWN",
                                   "BLOCKED"
                                 ]
+                              },
+                              "retryAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
                               }
                             },
                             "required": [

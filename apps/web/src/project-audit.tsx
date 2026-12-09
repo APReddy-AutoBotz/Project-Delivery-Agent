@@ -54,6 +54,7 @@ const workflowEvents = {
   "project_update.stage.handed_off": "Update email handoff prepared",
   "project_update.stage.sent": "Update email accepted by relay",
   "project_update.stage.handoff_unverified": "Update email handoff unresolved",
+  "project_update.stage.retry_scheduled": "Update email retry scheduled",
   "project_report.scheduled_draft.frozen": "Scheduled report draft frozen",
   "project_report.scheduled_draft.rendered": "Scheduled report rendered",
 } satisfies Record<ProjectWorkflowAuditPage["entries"][number]["event"], string>;
@@ -87,7 +88,8 @@ const workerJobIdPattern = /^[1-9][0-9]{0,18}$/;
 const actorKinds = { human: "Human", service: "Service", worker: "Scheduled worker" } as const;
 const connectorOutcomes = { PAGE_COMMITTED: "Page saved", CURSOR_RESET: "Sync cursor reset" } as const;
 const emailOutcomes = { ACCEPTED: "Relay accepted the message", REJECTED: "Relay rejected the message",
-  UNKNOWN: "Relay outcome unknown", BLOCKED: "Stopped before contacting the relay" } as const;
+  RETRYABLE: "Relay temporarily rejected the message", UNKNOWN: "Relay outcome unknown",
+  BLOCKED: "Stopped before contacting the relay" } as const;
 const engagementActions = { PAUSE: "Paused", RESUME: "Resumed", CLOSE: "Closed", REASSIGN: "Reassigned" } as const;
 const revision = (value: unknown) => value === null || Number.isSafeInteger(value);
 
@@ -114,9 +116,12 @@ function validAuditPage(page: AuditPage, projectId: string, kind: AuditKind) {
         !Object.hasOwn(connectorOutcomes, entry.connectorJob.outcome) ||
         (entry.actorKind !== "service" && entry.actorKind !== "worker")) return false;
     } else if (entry.connectorJob !== undefined) return false;
-    if (entry.event === "project_update.stage.sent" || entry.event === "project_update.stage.handoff_unverified") {
+    if (entry.event === "project_update.stage.sent" || entry.event === "project_update.stage.handoff_unverified" ||
+        entry.event === "project_update.stage.retry_scheduled") {
       if (!entry.emailHandoff || !identifier(entry.emailHandoff.outboxId) ||
           !Object.hasOwn(emailOutcomes, entry.emailHandoff.outcome)) return false;
+      if (entry.event === "project_update.stage.retry_scheduled" &&
+          (typeof entry.emailHandoff.retryAt !== "string" || !Number.isFinite(Date.parse(entry.emailHandoff.retryAt)))) return false;
     } else if (entry.emailHandoff !== undefined) return false;
     if (entry.event === "project_update.engagement.controlled") {
       if (!entry.engagementChange || !Object.hasOwn(engagementActions, entry.engagementChange.action) ||
@@ -244,7 +249,8 @@ function ProjectAuditSearch({ kind, projectId, request, isCurrent }: AuditScope 
             </> : <>
               <p>Request {entry.correlationId}{entry.workerJobId && <> · Worker job {entry.workerJobId}</>}</p>
               {entry.connectorJob && <p>{connectorOutcomes[entry.connectorJob.outcome]} · Connector job {entry.connectorJob.id}</p>}
-              {entry.emailHandoff && <p>{emailOutcomes[entry.emailHandoff.outcome]} · Outbox {entry.emailHandoff.outboxId}</p>}
+              {entry.emailHandoff && <p>{emailOutcomes[entry.emailHandoff.outcome]} · Outbox {entry.emailHandoff.outboxId}
+                {entry.emailHandoff.retryAt && <> · Retry after {new Date(entry.emailHandoff.retryAt).toLocaleString()}</>}</p>}
               {entry.engagementChange && <p>{engagementActions[entry.engagementChange.action]}
                 {entry.engagementChange.action === "REASSIGN" && ` to ${entry.engagementChange.delegateSubject}`} · {entry.engagementChange.reason}</p>}
             </>}

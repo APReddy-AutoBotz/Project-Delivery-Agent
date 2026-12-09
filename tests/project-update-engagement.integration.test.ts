@@ -15,7 +15,8 @@ import {
 } from "../packages/data/dist/index.js";
 import type { DatabaseProjectUpdateRepository as ProjectUpdateRepositorySource } from "../packages/data/src/project-updates.js";
 import { CredentialKeyRingVault, loadConfig, loadReplyProviderCatalog } from "../packages/platform/dist/index.js";
-import { atlasApprovalProjectCode, atlasCommentAuditEvents, atlasCommentTemplate, planProjectUpdateRecipientStage, type Actor, type CapturedReplyInterpreter } from "../packages/domain/src/index.js";
+import { atlasApprovalProjectCode, atlasCommentAuditEvents, atlasCommentTemplate, planProjectUpdateRecipientStage,
+  type Actor, type CapturedReplyInterpreter, type ProjectUpdateZoneConfiguration } from "../packages/domain/src/index.js";
 import { replyInterpretationAuditEvents } from "../packages/domain/src/project-workflow-audit.js";
 import { createApp } from "../apps/api/dist/app.js";
 import { installConnectorRoutes } from "../apps/api/dist/connector-routes.js";
@@ -193,7 +194,7 @@ it("AC-UPD-003 / FR-UPD-006: capture commits a complete request, raw retry/corre
   await expect(f.capture.submitResponse(f.owner, locator, command, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
 });
 
-it.each(["ACCEPTED", "UNKNOWN"] as const)("TR-MSG-001: the engagement worker settles a single email handoff (%s)", async (outcome) => {
+it.each(["ACCEPTED", "UNKNOWN", "RETRYABLE"] as const)("TR-MSG-001: the engagement worker settles a single email handoff (%s)", async (outcome) => {
   const f = await captureFixture();
   const { admin, owner, projectId } = f;
   const scope = { customerId: admin.customerId, projectId };
@@ -218,22 +219,73 @@ it.each(["ACCEPTED", "UNKNOWN"] as const)("TR-MSG-001: the engagement worker set
   expect(await processOnBusinessDay(updates)).toBe(1);
   expect(send).toHaveBeenCalledOnce();
   const [{ locator, outboxId }] = send.mock.calls[0]!;
-  const state = outcome === "ACCEPTED" ? "SENT" : "UNKNOWN";
+  const state = outcome === "ACCEPTED" ? "SENT" : outcome === "RETRYABLE" ? "READY" : "UNKNOWN";
+  const reason = state === "SENT" ? null : state === "READY" ? "EMAIL_RETRY" : "HANDOFF_UNCERTAIN";
   expect(await db.projectUpdateOutbox.findUniqueOrThrow({ where: { id: outboxId } })).toMatchObject({
-    state, claimGeneration: 1, reason: state === "UNKNOWN" ? "HANDOFF_UNCERTAIN" : null,
+    state, claimGeneration: 1, reason,
   });
   const history = await db.projectUpdateDispatchAttempt.findMany({ where: { ...scope, outboxId } });
-  expect(history.map(({ event }) => event).sort()).toEqual(["ENQUEUED", "CLAIMED", "HANDED_OFF", state].sort());
+  expect(history.map(({ event }) => event).sort()).toEqual(
+    ["ENQUEUED", "CLAIMED", "HANDED_OFF", state === "READY" ? "RELEASED" : state].sort());
   const audit = await updates.projectWorkflowAudit(admin, projectId, {
-    event: state === "SENT" ? "project_update.stage.sent" : "project_update.stage.handoff_unverified",
+    event: state === "SENT" ? "project_update.stage.sent"
+      : state === "READY" ? "project_update.stage.retry_scheduled" : "project_update.stage.handoff_unverified",
   });
-  expect(audit.entries).toContainEqual(expect.objectContaining({ emailHandoff: { outboxId, outcome } }));
+  expect(audit.entries).toContainEqual(expect.objectContaining({ emailHandoff: {
+    outboxId, outcome, ...(state === "READY" && { retryAt: expect.any(String) }),
+  } }));
   const view = await updates.invitation(owner, locator);
   const response = await updates.submitResponse(owner, locator,
     { text: "Synthetic reply after the email handoff.", idempotencyKey: randomUUID() }, randomUUID());
   expect(response).toMatchObject({ requestId: view.requestId, state: "UNCONFIRMED" });
   await f.retryEligible();
   expect(await processOnBusinessDay(updates)).toBe(0);
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it("TR-MSG-001: automatic replanning preserves the email approval epoch until PMO approval", async () => {
+  const f = await captureFixture();
+  const { admin, owner, projectId, configuration } = f;
+  const { customerId } = admin;
+  const send = vi.fn(async () => "ACCEPTED" as const);
+  const mail = { hasRecipient: (subject: string) => subject === owner.subject, send };
+  const repository = (zones: ProjectUpdateZoneConfiguration = f.zones) => new DatabaseProjectUpdateRepository(
+    apiDatabase as never, f.service, zones, () => ({ globalShadowMode: "false", configuration }), false,
+    undefined, undefined, null, undefined, mail);
+  const updates = repository();
+  await updates.setPolicy(admin, projectId, { ...f.change, expectedRevision: 1, emailStages: ["REQUEST"] }, randomUUID());
+  const active = (await updates.activateEngagement(admin, projectId, 2, randomUUID()))!;
+  const initial = await db.projectUpdateEngagement.findUniqueOrThrow({ where: { id: active.engagementId } });
+  const previous = configuration.issuanceEpoch;
+  const next = randomUUID();
+  for (const enabled of [false, true]) {
+    const audit = await db.auditEvent.create({ data: { customerId, actor: "synthetic-operator",
+      event: "project_update.issuance.changed", correlationId: randomUUID(), detail: { enabled } } });
+    const expectedEpoch = enabled ? next : previous;
+    expect(await db.$executeRaw`
+      UPDATE public."ProjectUpdateIssuanceGate" SET "issuanceEnabled"=${enabled},"issuanceEpoch"=${next}::uuid,
+        revision=revision+1,"changedAt"=date_trunc('milliseconds',clock_timestamp()),"auditEventId"=${audit.id}::uuid
+      WHERE "customerId"=${customerId}::uuid AND "issuanceEpoch"=${expectedEpoch}::uuid`).toBe(1);
+  }
+  configuration.issuanceEpoch = next;
+  const replanned = repository({ ...f.zones, recipientTimeZones: [{ subject: owner.subject, timeZone: "Asia/Kolkata" }] });
+  await replanned.assess(admin, projectId, randomUUID());
+  const current = await db.projectUpdateEngagement.findUniqueOrThrow({ where: { id: active.engagementId } });
+  expect(current.generation).toBe(initial.generation + 1);
+  const request = await db.projectUpdateStage.findFirstOrThrow({ where: {
+    engagementId: current.id, generation: current.generation, kind: "REQUEST",
+  } });
+  const birth = await db.auditEvent.findUniqueOrThrow({ where: { id: request.auditEventId } });
+  expect(birth.detail).toMatchObject({ captureIssuanceEpoch: previous });
+  expect(await processOnBusinessDay(replanned)).toBe(1);
+  expect(send).not.toHaveBeenCalled();
+  expect(await db.projectUpdateOutbox.findFirstOrThrow({ where: { stageId: request.id } }))
+    .toMatchObject({ state: "READY", reason: "EMAIL_GATE_CLOSED" });
+  await replanned.beginCaptureGeneration(admin, projectId, {
+    expectedEngagementGeneration: current.generation, expectedPolicyRevision: current.policyRevision,
+  }, randomUUID());
+  await f.retryEligible();
+  expect(await processOnBusinessDay(replanned)).toBe(1);
   expect(send).toHaveBeenCalledOnce();
 });
 

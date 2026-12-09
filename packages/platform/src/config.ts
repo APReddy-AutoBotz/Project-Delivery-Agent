@@ -157,10 +157,10 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   if (Buffer.from(c.ENCRYPTION_KEY, "base64").length !== 32)
     throw new Error("Invalid encryption key");
 
-  const secretJson = (path: string, name: string) => {
+  const secretJson = (path: string, name: string, maxBytes = 16384) => {
     try {
       const text = readFileSync(path, "utf8").replace(/\r?\n$/, "");
-      if (!text || Buffer.byteLength(text, "utf8") > 16384 || text.includes("\0"))
+      if (!text || Buffer.byteLength(text, "utf8") > maxBytes || text.includes("\0"))
         throw new Error();
       return JSON.parse(text) as unknown;
     } catch {
@@ -269,7 +269,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   if (projectUpdateCapture && (!projectUpdateZones || !projectUpdateTaskKeys || !c.PROJECT_UPDATE_SERVICE_SUBJECT))
     throw new Error("Capture requires customer zones and signed project update processing");
   const smtpFile = c.PROJECT_UPDATE_SMTP_FILE
-    ? projectUpdateMailConfigurationSchema.safeParse(secretJson(c.PROJECT_UPDATE_SMTP_FILE, "PROJECT_UPDATE_SMTP"))
+    ? projectUpdateMailConfigurationSchema.safeParse(secretJson(c.PROJECT_UPDATE_SMTP_FILE, "PROJECT_UPDATE_SMTP", 131072))
     : null;
   if (smtpFile && (!smtpFile.success || smtpFile.data.customerId !== c.CUSTOMER_ID || !projectUpdateCapture))
     throw new Error("SMTP requires approved customer routing and the update invitation configuration");

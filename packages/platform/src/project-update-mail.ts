@@ -13,7 +13,7 @@ export const projectUpdateMailConfigurationSchema = z.strictObject({
     username: z.string().min(1).max(256),
     password: z.string().min(1).max(1024),
   }).optional(),
-  recipients: z.array(z.strictObject({ subject: canonicalSubjectSchema, address: mailbox })).min(1).max(100),
+  recipients: z.array(z.strictObject({ subject: canonicalSubjectSchema, address: mailbox })).min(1).max(200),
 }).refine(({ recipients }) => new Set(recipients.map(({ subject }) => subject)).size === recipients.length &&
   new Set(recipients.map(({ address }) => address.toLowerCase())).size === recipients.length, {
   path: ["recipients"], message: "Each approved subject and mailbox must be unique",
@@ -22,8 +22,8 @@ export type ProjectUpdateMailConfiguration = z.infer<typeof projectUpdateMailCon
 
 export type ProjectUpdateMailSender = {
   hasRecipient(subject: string): boolean;
-  send(input: { outboxId: string; recipientSubject: string; locator: string }):
-    Promise<"ACCEPTED" | "REJECTED" | "UNKNOWN">;
+  send(input: { outboxId: string; recipientSubject: string; locator: string; signal?: AbortSignal }):
+    Promise<"ACCEPTED" | "REJECTED" | "RETRYABLE" | "UNKNOWN">;
 };
 
 export function createProjectUpdateMailSender(configuration: ProjectUpdateMailConfiguration,
@@ -48,7 +48,7 @@ export function createProjectUpdateMailSender(configuration: ProjectUpdateMailCo
   });
   return {
     hasRecipient: (subject) => recipients.has(subject),
-    async send({ outboxId, recipientSubject, locator }) {
+    async send({ outboxId, recipientSubject, locator, signal }) {
       const to = recipients.get(recipientSubject);
       if (!to || !z.uuid().safeParse(outboxId).success ||
           !projectUpdateInvitationLocatorSchema.safeParse(locator).success) return "REJECTED";
@@ -61,12 +61,16 @@ export function createProjectUpdateMailSender(configuration: ProjectUpdateMailCo
           messageId: "<update-" + outboxId + "@" + origin.hostname + ">",
           subject: "Project update requested",
           text: "Sign in to view and respond to your project update request.\r\n\r\n" + link.href,
+          signal,
         });
         return result.accepted.length === 1 && result.rejected.length === 0 && /^250(?:[ -]|$)/.test(result.response)
           ? "ACCEPTED" : "UNKNOWN";
       } catch (error) {
+        if (signal?.aborted) return "UNKNOWN";
         const responseCode = (error as { responseCode?: unknown } | null)?.responseCode;
-        return typeof responseCode === "number" && responseCode >= 400 && responseCode <= 599 ? "REJECTED" : "UNKNOWN";
+        if (typeof responseCode !== "number") return "UNKNOWN";
+        if (responseCode >= 400 && responseCode < 500) return "RETRYABLE";
+        return responseCode >= 500 && responseCode < 600 ? "REJECTED" : "UNKNOWN";
       }
     },
   };
