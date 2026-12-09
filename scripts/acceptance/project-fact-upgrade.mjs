@@ -452,12 +452,14 @@ export async function verifyFoundationUpgrade(
             (SELECT count(*)::int FROM "FactSource"
               WHERE "sourceType" IS DISTINCT FROM 'human_statement') AS invalid_source_types,
             (SELECT count(*)::int FROM "ProjectFactVersion"
-              WHERE "effectiveAtValidated" IS DISTINCT FROM false) AS invalid_validation_markers
+              WHERE "effectiveAtValidated" IS DISTINCT FROM false) AS invalid_validation_markers,
+            (SELECT count(*)::int FROM "FactEvidence" WHERE "statementExpiresAt" IS NOT NULL) AS legacy_deadlines
         `)
       ).rows[0];
       assert.deepEqual(defaults, {
         invalid_source_types: 0,
         invalid_validation_markers: 0,
+        legacy_deadlines: 0,
       });
     }
     assert.deepEqual(await oldProjection(), before);

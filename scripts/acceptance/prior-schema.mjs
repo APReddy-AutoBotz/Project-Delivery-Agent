@@ -25,6 +25,19 @@ const priorColumns = {
       providedBy: "varchar(256)",
     },
   },
+  factEvidence: {
+    table: "FactEvidence",
+    columns: {
+      id: "uuid",
+      customerId: "uuid",
+      projectId: "uuid",
+      factId: "uuid",
+      sourceId: "uuid",
+      providedBy: "varchar(256)",
+      observedAt: "timestamptz",
+      originalStatement: "varchar(8192)",
+    },
+  },
   projectFactVersion: {
     table: "ProjectFactVersion",
     columns: {
@@ -157,6 +170,7 @@ export function createPriorReleaseDatabase(connection, prefixCount) {
     // These current-client fields were added after every populated prefix used
     // by this fixture and must be absent from its pre-upgrade operations.
     "factSource",
+    "factEvidence",
     "projectFactVersion",
     ...(preMilestone ? [] : ["canonicalStateBinding"]),
   ];
@@ -224,9 +238,17 @@ export function createPriorReleaseDatabase(connection, prefixCount) {
                   omitAbsent(args, "sourceType");
                   omitAbsent(args, "ingestionStreamId");
                 }
+                if (property === "factEvidence") omitAbsent(args, "statementExpiresAt");
                 let supplyLegacySourceType = false;
+                let supplyLegacyStatementDeadline = false;
                 if (property === "projectFactVersion") {
                   omitAbsent(args, "effectiveAtValidated");
+                  for (const projection of [args.include, args.select]) {
+                    if (!projection?.evidence) continue;
+                    if (projection.evidence === true) projection.evidence = {};
+                    omitAbsent(projection.evidence, "statementExpiresAt");
+                    supplyLegacyStatementDeadline = !projection.evidence.select;
+                  }
                   const sourceSelect =
                     args.include?.evidence?.select?.source?.select;
                   if (sourceSelect?.sourceType === true) {
@@ -306,11 +328,13 @@ export function createPriorReleaseDatabase(connection, prefixCount) {
                   return insertPriorRow(target, property, args, prefixCount);
                 }
                 const result = delegate[operation](args);
-                if (!supplyLegacySourceType) return result;
+                if (!supplyLegacySourceType && !supplyLegacyStatementDeadline) return result;
                 return result.then((rows) => {
                   const records = Array.isArray(rows) ? rows : [rows];
                   for (const row of records) {
-                    if (row?.evidence?.source)
+                    if (supplyLegacyStatementDeadline && row?.evidence)
+                      row.evidence.statementExpiresAt = null;
+                    if (supplyLegacySourceType && row?.evidence?.source)
                       row.evidence.source.sourceType = "human_statement";
                   }
                   return rows;
