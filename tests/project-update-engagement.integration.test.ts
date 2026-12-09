@@ -913,6 +913,24 @@ it.each(["missing", "captured", "shared PM after grant revocation"] as const)("F
   if (shared) await db.accessGrant.deleteMany({
     where: { customerId: f.customerId, scopeId: f.projectId, subject: f.pm.subject, role: "project_manager" },
   });
+  if (predecessor === "missing") {
+    const firstPm = await db.projectUpdateStage.findFirstOrThrow({
+      where: { engagementId: f.engagementId, kind: "ESCALATION", ordinal: 3, recipientRole: "PROJECT_MANAGER" },
+    });
+    // A live claim keeps the PM stage pending regardless of the worker's row order.
+    await apiDatabase.$transaction(async (txValue) => {
+      const tx = txValue as typeof db;
+      const audit = await tx.auditEvent.create({ data: {
+        customerId: f.customerId, actor: f.service, correlationId: randomUUID(),
+        event: "project_update.stage.claimed", detail: { stageId: firstPm.id, mode: "CAPTURE" },
+      } });
+      expect(await tx.$executeRaw`UPDATE public."ProjectUpdateOutbox"
+        SET state='CLAIMED',"claimGeneration"="claimGeneration"+1,"leaseUntil"=clock_timestamp()+interval '2 minutes',
+          "auditEventId"=${audit.id}::uuid
+        WHERE "customerId"=${f.customerId}::uuid AND "projectId"=${f.projectId}::uuid
+          AND "stageId"=${firstPm.id}::uuid AND state='READY'`).toBe(1);
+    }, undefined);
+  }
   const stageIds = stages.map(({ id }) => id);
   const [before] = await db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
   expect(await processOnBusinessDay(updates)).toBeGreaterThanOrEqual(stages.length);
