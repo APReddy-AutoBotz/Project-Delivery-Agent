@@ -1308,6 +1308,19 @@ describe("durable Jira connector runtime", () => {
     expect(recoveredRevisions.map((item) => item.revision).sort()).toEqual(
       [initialObservedAt, recoveredObservedAt].sort(),
     );
+    const targets = await db.$queryRaw<{ revision: string; externalRecordId: string }[]>`
+      SELECT v.revision,o."externalRecordId"
+      FROM public."IngestionRowOutcome" o
+      JOIN public."IngestionSourceRevision" v
+        ON (v."customerId",v."sourceId",v."recordId",v.id)
+          =(o."customerId",o."sourceId",o."recordId",o."sourceRevisionId")
+      WHERE o."customerId"=${isolatedCustomerId}::uuid AND o."sourceId"=${sourceId}::uuid
+        AND o."recordId"=${record.id}::uuid
+      ORDER BY v."remoteEffectiveAt"`;
+    expect(targets).toEqual([
+      { revision: initialObservedAt, externalRecordId: "95001" },
+      { revision: recoveredObservedAt, externalRecordId: "95001" },
+    ]);
     const recoveredProjections = await db.ingestionProposalProjection.findMany({
       where: { customerId: isolatedCustomerId, sourceId },
     });

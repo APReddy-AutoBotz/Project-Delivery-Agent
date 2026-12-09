@@ -96,6 +96,7 @@ type OutcomeInput = {
   projectId: string | null;
   recordKey: string | null;
   recordId: string | null;
+  externalRecordId?: string;
   sourceRevisionId: string | null;
   projectionId: string | null;
 };
@@ -1112,13 +1113,14 @@ export class DatabaseIngestionRepository implements IngestionRepository {
         projectId: outcome.projectId,
         recordKey: outcome.recordKey,
         recordId: outcome.recordId,
+        externalRecordId: outcome.externalRecordId ?? null,
         sourceRevisionId: outcome.sourceRevisionId,
         projectionId: outcome.projectionId,
       }));
       await tx.$executeRaw`
-        INSERT INTO public."IngestionRowOutcome" ("customerId","sourceId","receiptId",ordinal,state,operation,"errorCodes","projectId","recordKey","recordId","sourceRevisionId","projectionId")
-        SELECT x."customerId",x."sourceId",x."receiptId",x.ordinal+1,x.state,x.operation,x."errorCodes",x."projectId",x."recordKey",x."recordId",x."sourceRevisionId",x."projectionId"
-        FROM jsonb_to_recordset(${canonical(rows)}::jsonb) AS x("customerId" uuid,"sourceId" uuid,"receiptId" uuid,ordinal integer,state text,operation text,"errorCodes" text[],"projectId" uuid,"recordKey" text,"recordId" uuid,"sourceRevisionId" uuid,"projectionId" uuid)
+        INSERT INTO public."IngestionRowOutcome" ("customerId","sourceId","receiptId",ordinal,state,operation,"errorCodes","projectId","recordKey","recordId","externalRecordId","sourceRevisionId","projectionId")
+        SELECT x."customerId",x."sourceId",x."receiptId",x.ordinal+1,x.state,x.operation,x."errorCodes",x."projectId",x."recordKey",x."recordId",x."externalRecordId",x."sourceRevisionId",x."projectionId"
+        FROM jsonb_to_recordset(${canonical(rows)}::jsonb) AS x("customerId" uuid,"sourceId" uuid,"receiptId" uuid,ordinal integer,state text,operation text,"errorCodes" text[],"projectId" uuid,"recordKey" text,"recordId" uuid,"externalRecordId" text,"sourceRevisionId" uuid,"projectionId" uuid)
         ORDER BY x."receiptId",x.ordinal`;
     }
     return id;
@@ -1305,6 +1307,8 @@ export class DatabaseIngestionRepository implements IngestionRepository {
           projectId: saved.projectId,
           recordKey: saved.recordKey,
           recordId: saved.recordId,
+          externalRecordId: source.sourceType === "jira" && record.ref.recordType === "jira.issue"
+            ? record.externalRecordId : undefined,
           sourceRevisionId: saved.sourceRevisionId,
           projectionId: saved.projectionId,
         };

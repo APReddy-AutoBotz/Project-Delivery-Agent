@@ -449,3 +449,19 @@ review, decision, retry, scope denial and source change. OD-013 and OD-014
 still gate live onboarding, remote comment comparisons and dispatch. Editing
 and retention of customer comment drafts require a subsequent increment
 before AC-APP-003 can be accepted. Revert the review route and UI to roll back.
+
+## Stable Jira issue identity
+
+Issue #10, STORY-023 and STORY-024. FR-APP-007 and FR-WRB-003 require
+preflight to recheck the exact approved target. Retain the remote issue ID
+from the existing read-only Jira issue payload on the matching sync
+receipt outcome. Preserve the issue key and every historic source revision.
+The review uses the saved ID only when the existing signed page witness and
+scope checks pass. A retained comparison that predates the ID stays
+available for shadow review. A future live preflight must have a verified
+issue ID and recompute the comparison if its key or revision changes.
+
+Verify that two revisions of the same issue carry the same remote ID while
+their revisions change. The additive migration leaves older outcomes
+readable. Roll back by reverting the adapter and receipt writer. OD-013
+and OD-014 continue to gate customer onboarding and Jira comment endpoints.

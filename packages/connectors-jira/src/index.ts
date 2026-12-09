@@ -551,7 +551,7 @@ export function createJiraReadOnlyConnector(
     const mapped = key ? issueProject(scope, key) : null;
     if (
       !key ||
-      !jiraId ||
+      !jiraId || !/^[1-9][0-9]*$/u.test(jiraId) ||
       !updated ||
       !mapped ||
       (issue.fields.project as { key?: unknown } | undefined)?.key !== mapped.projectKey
@@ -587,6 +587,7 @@ export function createJiraReadOnlyConnector(
     const sourceContentHash = sha256(canonical);
     const result: ConnectorRecord = {
       ref,
+      externalRecordId: jiraId,
       revision: updated,
       sourceContentHash,
       observedAt: now().toISOString(),

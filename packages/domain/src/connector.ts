@@ -77,6 +77,7 @@ export const connectorReadRequestSchema = z
 export const connectorRecordSchema = z
   .object({
     ref: connectorRecordRefSchema,
+    externalRecordId: ingestionText(128).optional(),
     revision: ingestionText(128),
     // SHA-256 of the connector's stable, bounded source fields before field
     // mapping. It is an idempotency input, not source authenticity evidence.
