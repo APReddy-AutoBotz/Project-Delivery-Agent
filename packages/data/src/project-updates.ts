@@ -3849,13 +3849,6 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
             WHERE a."customerId"=p."customerId" AND a.actor=${schedule.serviceSubject}
               AND a.event=${scheduledReportRenderedEvent} AND a.detail->>'projectId'=p.id::text
               AND a.detail->>'reportingPeriod'=${reportingPeriod})
-          AND NOT EXISTS (SELECT 1 FROM public."AuditEvent" a
-            WHERE a."customerId"=p."customerId" AND a.actor=${schedule.serviceSubject}
-              AND a.event=${scheduledReportDraftEvent} AND a.detail->>'projectId'=p.id::text
-              AND a.detail->>'reportingPeriod'=${reportingPeriod} AND a.detail ? 'contentDigest'
-              AND NOT EXISTS (SELECT 1 FROM public."ProjectReportContent" c
-                WHERE c."customerId"=p."customerId" AND c."projectId"=p.id AND c."snapshotId"=a.id
-                  AND (c."expiresAt" IS NULL OR c."expiresAt">clock_timestamp())))
         ORDER BY p.id LIMIT 200`;
       return projectReportJobPlanSchema.parse(projects.map(({ projectId }) => ({ projectId, reportingPeriod })));
     }, "ReadCommitted");

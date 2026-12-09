@@ -197,8 +197,10 @@ notes](../04-delivery/exec-plans/EXEC-074-scheduled-ingestion-retention.md#proje
 
 Graphile attempts each project render up to three times. After resolving an
 exhausted job's access or service error, a worker-schema operator can reset that
-job for the current reporting month. Replace the key with the exact project ID
-and reporting month. The query targets only that exhausted, unlocked render.
+job for the current reporting month while its frozen content is still
+available. An expired draft cannot be recreated by resetting the job.
+Replace the key with the exact project ID and reporting month. The query
+targets only that exhausted, unlocked render.
 
 ```sql
 SELECT id FROM graphile_worker.reschedule_jobs(

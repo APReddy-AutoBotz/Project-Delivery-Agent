@@ -1564,4 +1564,37 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
       });
     } finally { await changeAccess(revoked.revision, readers); }
   } finally { await digestDb.$disconnect(); }
+
+  const reportClock = new Date();
+  await page.clock.install({ time: reportClock });
+  const firstDeadline = new Date(reportClock.getTime() + 15_000).toISOString();
+  const lateDeadline = new Date(reportClock.getTime() + 30_000).toISOString();
+  const lateResponse = Promise.withResolvers<void>();
+  let opens = 0;
+  await page.route((url) => url.pathname === draftPath && url.searchParams.get("snapshotId") === "latest", async (route) => {
+    const late = ++opens === 2;
+    if (late) await lateResponse.promise;
+    await route.fulfill({ json: { ...savedReport, contentExpiresAt: late ? lateDeadline : firstDeadline } });
+  });
+  const openSaved = draftPanel.getByRole("button", { name: "Open latest saved draft" });
+  const downloadSaved = draftPanel.getByRole("button", { name: "Download editable PowerPoint" });
+  const requestApproval = draftPanel.getByRole("button", { name: "Request PM approval" });
+  await openSaved.click();
+  await expect(draftPanel).toContainText(savedReport.snapshotId);
+  await expect(downloadSaved).toBeVisible();
+  await expect(requestApproval).toBeVisible();
+  await page.clock.fastForward(16_000);
+  await expect(draftPanel).toContainText("The saved report content has expired.");
+  await expect(draftPanel).not.toContainText(savedReport.snapshotId);
+  await expect(downloadSaved).toHaveCount(0);
+  await expect(requestApproval).toHaveCount(0);
+
+  try {
+    await openSaved.click();
+    await expect.poll(() => opens).toBe(2);
+    await page.clock.fastForward(16_000);
+  } finally { lateResponse.resolve(); }
+  await expect(draftPanel).toContainText("The management draft is unavailable.");
+  await expect(draftPanel).not.toContainText(savedReport.snapshotId);
+  await expect(downloadSaved).toHaveCount(0);
 });
