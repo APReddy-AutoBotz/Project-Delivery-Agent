@@ -114,3 +114,23 @@ Verify the installed versions, shell and health probe, customer TLS
 behavior and both post-build scan scopes. The existing scratch stage
 copies the patched filesystem into the shipped web image. Reverting to
 the prior reviewed web image restores the older OpenSSL and BusyBox copies.
+
+### Bookworm util-linux follow-up
+
+The December 9 distribution evidence records `util-linux` source packages at
+`2.38.1-5+deb12u3` in the API, worker, operations and bundled database images.
+Two Debian advisories account for 68 high-severity matches across the runtime
+scans of those images. Debian's signed Bookworm security index supplies the
+fixed version `2.38.1-5+deb12u4`.
+[Baseline distribution evidence](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/48243578021/artifacts/16256948631) ·
+[CVE-2026-53613](https://security-tracker.debian.org/tracker/CVE-2026-53613) ·
+[CVE-2026-53615](https://security-tracker.debian.org/tracker/CVE-2026-53615)
+
+Install the eight already present packages from checksum-pinned Debian
+downloads in the Node-based API, worker and optional XLSX decoder. Patch
+`libfdisk1` in the PostgreSQL base alongside those eight packages for the
+operations and bundled database images. Verify the signed package hashes,
+installed versions, database and decoder acceptance, and both distribution
+scan scopes on the rebuilt core images. Rollback selects the prior reviewed
+image references and preserves the database volume. See Issue #5 and
+requirements NFR-SEC-010, AC-MNT-004 and TR-DEP-001.
