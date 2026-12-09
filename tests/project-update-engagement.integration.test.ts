@@ -591,7 +591,12 @@ it(
     metadata: { provider: "FIXTURE", model: "fixture-model", promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1" },
     interpret,
   });
-  const provider = new DatabaseReplyProviderSelection(apiDatabase as never, customerId, approved);
+  const nonUtcApi = { ...apiDatabase, $transaction: (operation: (tx: unknown) => Promise<unknown>, options: unknown) =>
+    apiDatabase.$transaction(async (tx) => {
+      await (tx as typeof db).$executeRawUnsafe("SET LOCAL TIME ZONE 'Asia/Kolkata'");
+      return operation(tx);
+    }, options) };
+  const provider = new DatabaseReplyProviderSelection(nonUtcApi as never, customerId, approved);
   const operator: Actor = { ...f.admin, roles: ["system_admin"] };
   const legacySelection = await provider.read();
   await db.auditEvent.create({ data: {
@@ -621,18 +626,21 @@ it(
   await provider.recordCheck(operator, checkedProfile, "STARTED", checkId);
   await provider.recordCheck(operator, checkedProfile, "AVAILABLE", checkId);
   const providerChecks = await db.auditEvent.findMany({ where: { customerId, correlationId: checkId },
-    select: { actor: true, event: true, detail: true } });
+    select: { actor: true, event: true, detail: true, occurredAt: true } });
   const probeMetadata = { ...checkedProfile, actorKind: "human", actionKind: "ai_assisted", purpose: "REPLY_PROVIDER_CHECK",
     provider: "FIXTURE", model: "fixture-model", promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1",
     sourceIds: [] };
   expect(providerChecks).toHaveLength(2);
   expect(providerChecks).toContainEqual({
     actor: operator.subject, event: "ai.reply_provider.check_started", detail: { ...probeMetadata, outcome: "STARTED" },
+    occurredAt: expect.any(Date),
   });
   expect(providerChecks).toContainEqual({
     actor: operator.subject, event: "ai.reply_provider.checked",
     detail: { ...probeMetadata, outcome: "AVAILABLE" },
+    occurredAt: expect.any(Date),
   });
+  for (const check of providerChecks) expect(Math.abs(check.occurredAt.getTime() - Date.now())).toBeLessThan(120_000);
   const reader = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
     () => ({ globalShadowMode: "false", configuration: f.configuration }), false,
     reloadedProvider);

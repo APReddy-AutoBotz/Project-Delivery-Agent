@@ -221,7 +221,8 @@ to 87600 in the customer Compose environment. It applies to new audit
 records for reply interpretation, leadership drafting and provider checks.
 An unset window leaves new audit records on the existing policy. Changes
 apply to future records. The database captures each deadline and continues
-to protect the record from normal mutation.
+to protect the record from normal mutation. Provider checks record PostgreSQL
+time in UTC before the deadline is calculated.
 
 Scoped workflow audit searches hide expired AI records before cleanup. An
 hourly worker removes up to 500 expired AI audit records for its installation
