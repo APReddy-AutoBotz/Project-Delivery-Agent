@@ -193,6 +193,46 @@ it("AC-UPD-003 / FR-UPD-006: capture commits a complete request, raw retry/corre
   await expect(f.capture.submitResponse(f.owner, locator, command, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
 });
 
+it.each(["ACCEPTED", "UNKNOWN"] as const)("TR-MSG-001: the engagement worker settles a single email handoff (%s)", async (outcome) => {
+  const f = await captureFixture();
+  const { admin, owner, projectId } = f;
+  const scope = { customerId: admin.customerId, projectId };
+  const send = vi.fn(async ({ outboxId, recipientSubject, locator }: {
+    outboxId: string; recipientSubject: string; locator: string;
+  }) => {
+    expect(recipientSubject).toBe(owner.subject);
+    expect(await db.projectUpdateOutbox.findUniqueOrThrow({ where: { id: outboxId } })).toMatchObject({
+      ...scope, state: "HANDED_OFF", claimGeneration: 1, handoffAt: expect.any(Date),
+    });
+    expect(await db.projectUpdateInvitation.findFirstOrThrow({ where: { ...scope, locator } }))
+      .toMatchObject({ recipientSubject });
+    return outcome;
+  });
+  const updates = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
+    () => ({ globalShadowMode: "false", configuration: f.configuration }), false, undefined, undefined, null, undefined,
+    { hasRecipient: (subject) => subject === owner.subject, send });
+  await updates.setPolicy(admin, projectId, { ...f.change, expectedRevision: 1, emailStages: ["REQUEST"] }, randomUUID());
+  const active = (await updates.activateEngagement(admin, projectId, 2, randomUUID()))!;
+  const request = await db.projectUpdateStage.findFirstOrThrow({ where: { engagementId: active.engagementId, kind: "REQUEST" } });
+  expect(request.mode).toBe("EMAIL");
+  expect(await processOnBusinessDay(updates)).toBe(1);
+  expect(send).toHaveBeenCalledOnce();
+  const [{ locator, outboxId }] = send.mock.calls[0]!;
+  const state = outcome === "ACCEPTED" ? "SENT" : "UNKNOWN";
+  expect(await db.projectUpdateOutbox.findUniqueOrThrow({ where: { id: outboxId } })).toMatchObject({
+    state, claimGeneration: 1, reason: state === "UNKNOWN" ? "HANDOFF_UNCERTAIN" : null,
+  });
+  const history = await db.projectUpdateDispatchAttempt.findMany({ where: { ...scope, outboxId } });
+  expect(history.map(({ event }) => event).sort()).toEqual(["ENQUEUED", "CLAIMED", "HANDED_OFF", state].sort());
+  const view = await updates.invitation(owner, locator);
+  const response = await updates.submitResponse(owner, locator,
+    { text: "Synthetic reply after the email handoff.", idempotencyKey: randomUUID() }, randomUUID());
+  expect(response).toMatchObject({ requestId: view.requestId, state: "UNCONFIRMED" });
+  await f.retryEligible();
+  expect(await processOnBusinessDay(updates)).toBe(0);
+  expect(send).toHaveBeenCalledOnce();
+});
+
 it.each(["service-readable", "reviewer-private"] as const)("AC-EVD-006 / AC-UPD-006: records a %s status", async (visibility) => {
   const f = await captureFixture();
   const projectId = f.projectId, customerId = f.admin.customerId;

@@ -51,6 +51,9 @@ const workflowEvents = {
   "project_update.stage.deferred": "Update stage deferred",
   "project_update.stage.suppressed": "Update stage suppressed",
   "project_update.stage.captured": "Update stage captured",
+  "project_update.stage.handed_off": "Update email handoff prepared",
+  "project_update.stage.sent": "Update email accepted by relay",
+  "project_update.stage.handoff_unverified": "Update email handoff unresolved",
   "project_report.scheduled_draft.frozen": "Scheduled report draft frozen",
   "project_report.scheduled_draft.rendered": "Scheduled report rendered",
 } satisfies Record<ProjectWorkflowAuditPage["entries"][number]["event"], string>;

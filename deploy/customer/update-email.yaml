@@ -1,0 +1,9 @@
+# EXEC-075 / TR-MSG-001. Combine with update-capture.yaml after customer approval.
+services:
+  api:
+    environment:
+      PROJECT_UPDATE_SMTP_FILE: /run/secrets/project-update-smtp
+    secrets: [project-update-smtp]
+secrets:
+  project-update-smtp:
+    file: ${PDAA_UPDATE_SMTP_FILE:?}

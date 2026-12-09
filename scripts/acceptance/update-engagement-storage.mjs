@@ -123,6 +123,9 @@ export async function verifyUpdateEngagementStorage(databaseConnection) {
     await db.accessGrant.create({ data: {
       customerId, subject: "synthetic-owner-1", scopeType: "project", scopeId: projectId, role: "project_manager",
     } });
+    await db.accessGrant.create({ data: {
+      customerId, subject: "synthetic-owner-4", scopeType: "project", scopeId: projectId, role: "contributor",
+    } });
     const updates = new DatabaseProjectUpdateRepository(db);
     await updates.setPolicy(actor, projectId, {
       expectedRevision: 0, freshnessWindowSeconds: 3600, timeZone: "UTC",
@@ -227,10 +230,18 @@ export async function verifyUpdateEngagementStorage(databaseConnection) {
     await claim(unknown);
     await rejected(pool,`UPDATE "ProjectUpdateOutbox" SET state='HANDED_OFF',"handoffAt"=date_trunc('milliseconds',clock_timestamp()),
       "auditEventId"=$2 WHERE id=$1`, [unknown,await audit()],"55000","Capture requires committed invitation, content and receipt");
-    await completeCapturedFixture(pool, { customerId, projectId, outboxId: unknown, audit });
+    const email = await completeCapturedFixture(pool, { customerId, projectId, outboxId: unknown, audit });
     await pool.query(`UPDATE "ProjectUpdateOutbox" SET state='UNKNOWN',"leaseUntil"=NULL,
       "completedAt"=date_trunc('milliseconds',clock_timestamp()),reason='HANDOFF_UNCERTAIN',"auditEventId"=$2 WHERE id=$1`,
       [unknown,await audit()]);
+    const emailUpdates = new DatabaseProjectUpdateRepository(db, undefined, undefined, () => ({
+      globalShadowMode: "false", configuration: { customerId, mode: "CAPTURE", issuanceEpoch: email.issuanceEpoch,
+        invitationLifetimeSeconds: 3600, contentRetentionSeconds: 86400, responseReviewerSubjects: [] },
+    }));
+    const recipient = { customerId, subject: "synthetic-owner-4", roles: ["contributor"] };
+    const emailView = await emailUpdates.invitation(recipient, email.locator);
+    assert.equal(emailView.requestId, email.requestId);
+    await assert.rejects(() => emailUpdates.invitation(actor, email.locator), { code: "DENIED" });
     await rejected(pool,`UPDATE "ProjectUpdateOutbox" SET state='READY',"handoffAt"=NULL,
       "completedAt"=NULL,reason='LEASE_EXPIRED',"auditEventId"=$2 WHERE id=$1`,
       [unknown,await audit()],"55000","Invalid engagement outbox rewrite");

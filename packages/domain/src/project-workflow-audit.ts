@@ -9,6 +9,9 @@ export const projectDispatchAuditEvents = [
   "project_update.stage.deferred",
   "project_update.stage.suppressed",
   "project_update.stage.captured",
+  "project_update.stage.handed_off",
+  "project_update.stage.sent",
+  "project_update.stage.handoff_unverified",
 ] as const;
 
 export const scheduledReassessmentAuditEvents = [

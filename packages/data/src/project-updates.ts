@@ -68,6 +68,7 @@ import {
   projectUpdateFactReferenceSchema,
   projectUpdateCadenceFieldsSchema,
   projectUpdateEmailStageOptions,
+  projectUpdateStageChannel,
   previewProjectUpdateSchedule,
   type ProjectUpdateSchedulePreview,
   projectUpdateKnownPositionSchema,
@@ -104,6 +105,7 @@ import { projectEscalationHistoryBody } from "./project-update-history.js";
 import type { DatabaseIngestionRepository } from "./ingestion-persistence.js";
 import type { DatabaseOutboundShadow } from "./outbound-shadow.js";
 import type { DatabaseReplyProviderSelection } from "./reply-provider-selection.js";
+import type { ProjectUpdateMailSender } from "@pdaa/platform";
 
 type Tx = Prisma.TransactionClient;
 type WorkflowAuditActor = Actor & { workerJobId?: string };
@@ -280,11 +282,14 @@ type EngagementRow = {
   sourceSatisfiedFactTypes: string[];
 };
 type EngagementControlRow = EngagementRow & { auditEventId: string };
+type UpdateStageMode = "SHADOW" | "CAPTURE" | "EMAIL";
 type PendingStage = ProjectUpdateRecipientStageSnapshot & {
   id: string; engagementId: string; generation: number; factTypes: string[];
   outboxId: string; outboxState: "READY" | "CLAIMED"; claimGeneration: number;
-  availableAt: Date; leaseUntil: Date | null; mode: string;
+  availableAt: Date; leaseUntil: Date | null; mode: UpdateStageMode;
 };
+type EmailHandoff = { stage: PendingStage; requestId: string; locator: string };
+type EmailOutcome = "ACCEPTED" | "REJECTED" | "UNKNOWN" | "BLOCKED";
 type PreparedUpdate = {
   view: ProjectUpdateAssessmentView; assessmentId: string; asOf: Date; policy: PolicyRow;
   source: ReturnType<typeof deriveProjectUpdateSourceSatisfaction>;
@@ -551,6 +556,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     private readonly reviewedCsv?: Pick<DatabaseIngestionRepository, "readReviewedCsvRow">,
     private readonly reportSchedule: ProjectReportSchedule | null = null,
     private readonly outboundShadow?: Pick<DatabaseOutboundShadow, "blocks">,
+    private readonly mail?: ProjectUpdateMailSender,
   ) {
     this.authority = new DatabaseAuthorityRepository(db);
     this.zones = zones ? projectUpdateZoneConfigurationSchema.parse(zones) : null;
@@ -1636,7 +1642,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     if (changed !== 1) throw new ProjectUpdateError("CONFLICT");
   }
 
-  private async insertStage(tx: Tx, current: Actor, projectId: string, engagement: EngagementRow, plan: ProjectUpdateRecipientStageSnapshot, remaining: string[], auditId: string, replacesStageId: string | null = null, mode: "SHADOW" | "CAPTURE" = "SHADOW") {
+  private async insertStage(tx: Tx, current: Actor, projectId: string, engagement: EngagementRow, plan: ProjectUpdateRecipientStageSnapshot, remaining: string[], auditId: string, replacesStageId: string | null = null, mode: UpdateStageMode = "SHADOW") {
     const stageId = randomUUID();
     await tx.$executeRawUnsafe(
       "INSERT INTO public.\"ProjectUpdateStage\" (id,\"customerId\",\"projectId\",\"engagementId\",\"obligationId\",\"policyRevisionId\",\"policyRevision\",\"assessmentId\",generation,kind,ordinal,\"recipientSubject\",\"recipientRole\",\"factTypes\",\"timeZone\",\"zoneSource\",\"logicalDueAt\",\"candidateAt\",\"scheduledAt\",\"localAt\",\"utcOffset\",\"deferralReasons\",\"ruleRevision\",mode,\"replacesStageId\",\"auditEventId\") VALUES ($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7,$8::uuid,$9,$10,$11,$12,$13,$14::text[],$15,$16,$17::timestamptz,$18::timestamptz,$19::timestamptz,$20,$21,$22::text[],$23,$26,$24::uuid,$25::uuid)",
@@ -1695,10 +1701,11 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         prepared.source.satisfiedFactTypes, prepared.assessmentId, prepared.asOf, auditId,
       );
       for (const plan of schedule.plans)
-        await this.insertStage(tx, current, projectId, engagement, plan, prepared.source.remainingFactTypes, auditId, null, mode);
+        await this.insertStage(tx, current, projectId, engagement, plan, prepared.source.remainingFactTypes, auditId, null,
+          this.notificationStageMode(prepared.policy, plan, mode));
     }
     const counts = await tx.$queryRawUnsafe<{ count: number; mode: "SHADOW" | "CAPTURE" }[]>(
-      "SELECT count(*)::int AS count,min(mode) AS mode FROM public.\"ProjectUpdateStage\" WHERE \"customerId\"=$1::uuid AND \"projectId\"=$2::uuid AND \"engagementId\"=$3::uuid AND generation=$4",
+      "SELECT count(*)::int AS count,CASE WHEN bool_or(mode<>'SHADOW') THEN 'CAPTURE' ELSE 'SHADOW' END AS mode FROM public.\"ProjectUpdateStage\" WHERE \"customerId\"=$1::uuid AND \"projectId\"=$2::uuid AND \"engagementId\"=$3::uuid AND generation=$4",
       current.customerId, projectId, engagement.id, engagement.generation,
     );
     return { projectId, engagementId: engagement.id, obligationId: obligation.id,
@@ -1783,16 +1790,16 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         );
         engagement.generation += 1;
         for (const { stage, plan } of replacements)
-          await this.insertStage(tx, current, projectId, engagement, plan, prepared.source.remainingFactTypes, revisionAudit, stage.id, stage.mode === "CAPTURE" ? "CAPTURE" : "SHADOW");
+          await this.insertStage(tx, current, projectId, engagement, plan, prepared.source.remainingFactTypes, revisionAudit, stage.id, stage.mode);
         // A new generation invalidates captured locators. Prepare a fresh
         // owner request too, so unresolved facts retain a response path after
         // a partial source or recipient-zone replan. It must pass capture's
         // current source/recipient checks before any new invitation exists.
-        if (replacements.some(({ stage }) => stage.mode === "CAPTURE") &&
+        if (replacements.some(({ stage }) => stage.mode !== "SHADOW") &&
             !replacements.some(({ stage }) => stage.kind === "REQUEST")) {
           const requestPlan = schedule.plans.find((plan) => plan.kind === "REQUEST");
           if (requestPlan) await this.insertStage(tx, current, projectId, engagement, requestPlan,
-            prepared.source.remainingFactTypes, revisionAudit, null, "CAPTURE");
+            prepared.source.remainingFactTypes, revisionAudit, null, this.notificationStageMode(prepared.policy, requestPlan, "CAPTURE"));
         }
       }
     }
@@ -1891,9 +1898,10 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       JOIN public."ProjectUpdateOutbox" o ON (o."customerId",o."projectId",o."stageId")=(s."customerId",s."projectId",s.id)
       WHERE s."customerId"=${customerId}::uuid AND s."projectId"=${projectId}::uuid
         AND s."engagementId"=${engagement.id}::uuid AND s.generation=${engagement.generation}`;
-    const mode = predecessorStages[0]?.mode;
-    if ((mode !== "SHADOW" && mode !== "CAPTURE") || predecessorStages.some((stage) =>
-      stage.mode !== mode || ["HANDED_OFF", "SENT", "UNKNOWN"].includes(stage.state))) throw new ProjectUpdateError("CONFLICT");
+    const mode = predecessorStages.every((stage) => stage.mode === "SHADOW") ? "SHADOW" : "CAPTURE";
+    if (!predecessorStages.length || predecessorStages.some((stage) =>
+      (stage.mode === "SHADOW") !== (mode === "SHADOW") ||
+      ["HANDED_OFF", "UNKNOWN"].includes(stage.state))) throw new ProjectUpdateError("CONFLICT");
     if (mode === "CAPTURE") {
       const configuration = this.captureConfiguration(customerId);
       if (!configuration || !await this.captureGate(tx, customerId, configuration)) throw new ProjectUpdateError("UNAVAILABLE");
@@ -1915,7 +1923,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     for (const plan of schedule.plans) {
       const replaces = predecessorStages.find((stage) => stage.kind === plan.kind && stage.ordinal === plan.ordinal && stage.recipientRole === plan.recipientRole);
       await this.insertStage(tx, actor, projectId, { ...engagement, generation, ownerSubject: delegateSubject }, plan,
-        prepared.source.remainingFactTypes, auditEventId, replaces?.id ?? null, mode);
+        prepared.source.remainingFactTypes, auditEventId, replaces?.id ?? null, this.notificationStageMode(prepared.policy, plan, mode));
     }
     return { engagementId: engagement.id, state: "ACTIVE", auditEventId, ownerSubject: delegateSubject };
   }
@@ -1930,11 +1938,26 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     if (changed !== 1) throw new ProjectUpdateError("CONFLICT");
   }
 
+  private notificationStageMode(policy: PolicyRow, stage: ProjectUpdateRecipientStageSnapshot,
+    mode: "SHADOW" | "CAPTURE"): UpdateStageMode {
+    if (mode === "SHADOW") return mode;
+    return projectUpdateStageChannel(policy, stage.kind, stage.ordinal) === "EMAIL" ? "EMAIL" : "CAPTURE";
+  }
 
   private async captureStage(tx: Tx, current: Actor, projectId: string, stage: PendingStage, prepared: PreparedUpdate, correlationId: string) {
+    const email = stage.mode === "EMAIL";
+    if (email && !this.mail?.hasRecipient(stage.recipientSubject)) return "EMAIL_GATE_CLOSED" as const;
     const configuration = this.captureConfiguration(current.customerId);
     if (!configuration || !await this.captureGate(tx, current.customerId, configuration))
       return "CAPTURE_GATE_CLOSED" as const;
+    if (email) {
+      const [approved] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT s.id FROM public."ProjectUpdateStage" s
+        JOIN public."AuditEvent" a ON (a."customerId",a.id)=(s."customerId",s."auditEventId")
+        WHERE (s."customerId",s."projectId",s.id)=(${current.customerId}::uuid,${projectId}::uuid,${stage.id}::uuid)
+          AND a.detail->>'captureIssuanceEpoch'=${configuration.issuanceEpoch}`;
+      if (!approved) return "EMAIL_GATE_CLOSED" as const;
+    }
     const rows = await tx.$queryRawUnsafe<{ dependencies: unknown }[]>(
       'SELECT dependencies FROM public."ProjectUpdateAssessment" WHERE "customerId"=$1::uuid AND "projectId"=$2::uuid AND id=$3::uuid',
       current.customerId, projectId, prepared.assessmentId,
@@ -1971,7 +1994,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const expiresAt = new Date(capturedAt.getTime() + configuration.invitationLifetimeSeconds * 1000);
     const purgeAfter = new Date(capturedAt.getTime() + configuration.contentRetentionSeconds * 1000);
     const auditId = await this.engagementAudit(tx, current, projectId, correlationId,
-      "project_update.stage.captured", { stageId: stage.id, requestId, mode: "CAPTURE" });
+      email ? "project_update.stage.handed_off" : "project_update.stage.captured",
+      { stageId: stage.id, requestId, mode: stage.mode });
     const contentDigest = createHash("sha256").update(rendered.text, "utf8").digest("hex");
     await tx.$executeRawUnsafe(
       'INSERT INTO public."ProjectUpdateCapturedRequest" (id,"customerId","projectId","stageId","sourceAssessmentId","issuanceEpoch","recipientSubject","reviewerSubjects","requiredFacts",dependencies,"rendererRevision","contentDigest","capturedAt","invitationLifetimeSeconds","contentRetentionSeconds","purgeAfter","auditEventId") VALUES ($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7,$8::text[],$9::jsonb,$10::jsonb,$11,$12,$13,$14,$15,$16,$17::uuid)',
@@ -1989,12 +2013,92 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       invitationId, locator, current.customerId, projectId, requestId, stage.recipientSubject,
       configuration.issuanceEpoch, capturedAt, expiresAt,
     );
+    if (email) {
+      const changed = await tx.$executeRaw`
+        UPDATE public."ProjectUpdateOutbox" SET state='HANDED_OFF',
+          "handoffAt"=date_trunc('milliseconds',clock_timestamp()),"auditEventId"=${auditId}::uuid
+        WHERE ("customerId","projectId",id)=(${current.customerId}::uuid,${projectId}::uuid,${stage.outboxId}::uuid)
+          AND state='CLAIMED' AND "claimGeneration"=${stage.claimGeneration} AND "leaseUntil">clock_timestamp()`;
+      if (changed !== 1) throw new ProjectUpdateError("CONFLICT");
+      return { stage, requestId, locator } satisfies EmailHandoff;
+    }
     const changed = await tx.$executeRawUnsafe(
       'UPDATE public."ProjectUpdateOutbox" SET state=\'CAPTURED\',"leaseUntil"=NULL,"completedAt"=date_trunc(\'milliseconds\',clock_timestamp()),reason=NULL,"auditEventId"=$4::uuid WHERE "customerId"=$1::uuid AND "projectId"=$2::uuid AND id=$3::uuid AND state=\'CLAIMED\' AND "claimGeneration"=$5 AND "leaseUntil">clock_timestamp() AND "handoffAt" IS NULL',
       current.customerId, projectId, stage.outboxId, auditId, stage.claimGeneration,
     );
     if (changed !== 1) throw new ProjectUpdateError("CONFLICT");
     return "CAPTURED" as const;
+  }
+
+  private async settleEmail(tx: Tx, current: WorkflowAuditActor, projectId: string, outboxId: string,
+    stageId: string, claimGeneration: number, correlationId: string, outcome: EmailOutcome) {
+    const accepted = outcome === "ACCEPTED";
+    const auditId = await this.engagementAudit(tx, current, projectId, correlationId,
+      accepted ? "project_update.stage.sent" : "project_update.stage.handoff_unverified",
+      { stageId, outboxId, mode: "EMAIL", outcome });
+    const changed = await tx.$executeRaw`
+      UPDATE public."ProjectUpdateOutbox" SET state=${accepted ? "SENT" : "UNKNOWN"},"leaseUntil"=NULL,
+        "completedAt"=date_trunc('milliseconds',clock_timestamp()),reason=${accepted ? null : "HANDOFF_UNCERTAIN"},
+        "auditEventId"=${auditId}::uuid
+      WHERE ("customerId","projectId",id)=(${current.customerId}::uuid,${projectId}::uuid,${outboxId}::uuid)
+        AND state='HANDED_OFF' AND "claimGeneration"=${claimGeneration}`;
+    if (changed !== 1) throw new ProjectUpdateError("CONFLICT");
+  }
+
+  private async dispatchEmail(current: WorkflowAuditActor, projectId: string, correlationId: string, handoff: EmailHandoff) {
+    const { stage, requestId, locator } = handoff;
+    await this.transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM public."Project"
+        WHERE ("customerId",id)=(${current.customerId}::uuid,${projectId}::uuid) FOR UPDATE`;
+      const [pending] = await tx.$queryRaw<{ leaseUntil: Date }[]>`SELECT "leaseUntil"
+        FROM public."ProjectUpdateOutbox"
+        WHERE ("customerId","projectId",id)=(${current.customerId}::uuid,${projectId}::uuid,${stage.outboxId}::uuid)
+          AND state='HANDED_OFF' AND "claimGeneration"=${stage.claimGeneration} FOR UPDATE`;
+      if (!pending) return;
+      let outcome: EmailOutcome = "BLOCKED";
+      const configuration = this.captureConfiguration(current.customerId);
+      const policy = await this.loadPolicy(tx, current.customerId, projectId, true);
+      if (this.mail?.hasRecipient(stage.recipientSubject) && configuration && policy?.scheduledScanEnabled &&
+          policy.scheduledServiceSubject === current.subject &&
+          projectUpdateStageChannel(policy, stage.kind, stage.ordinal) === "EMAIL" &&
+          pending.leaseUntil > await this.now(tx) && await this.captureGate(tx, current.customerId, configuration) &&
+          !this.notificationShadowed() && !await this.outboundShadow?.blocks(tx, current.customerId, projectId, "update-notification")) {
+        const prepared = await this.assessInTransaction(tx, current, projectId, correlationId, true);
+        const [fence] = await tx.$queryRaw<{ dependencies: unknown; ownerSubject: string }[]>`
+          SELECT r.dependencies,e."ownerSubject" FROM public."ProjectUpdateCapturedRequest" r
+          JOIN public."ProjectUpdateStage" s ON (s."customerId",s."projectId",s.id)=(r."customerId",r."projectId",r."stageId")
+          JOIN public."ProjectUpdateEngagement" e ON (e."customerId",e."projectId",e.id)=(s."customerId",s."projectId",s."engagementId")
+          WHERE (r."customerId",r."projectId",r.id)=(${current.customerId}::uuid,${projectId}::uuid,${requestId}::uuid)
+            AND r."issuanceEpoch"=${configuration.issuanceEpoch}::uuid AND r."purgeAfter">clock_timestamp()
+            AND r."capturedAt"+make_interval(secs=>r."invitationLifetimeSeconds")>clock_timestamp()
+            AND e.state='ACTIVE' AND e.generation=s.generation AND s."policyRevision"=${policy.revision}`;
+        const [remaining, planned] = [prepared.source.remainingFactTypes, stage.factTypes].map((facts) => stringify([...facts].sort()));
+        if (fence && !prepared.source.sourceUnknown && remaining === planned &&
+            await this.stageRecipientAuthorized(tx, current.customerId, projectId, stage, policy) &&
+            await this.recipientAuthorized(tx, current.customerId, projectId, fence.ownerSubject, "OWNER")) {
+          const dependencies = z.array(projectUpdateFactReferenceSchema).max(1000).parse(jsonValue(fence.dependencies));
+          const recipient: Actor = { customerId: current.customerId, subject: stage.recipientSubject, roles: [] };
+          const readable = await this.resolveKnownPosition(tx, recipient, projectId, dependencies, policy.requiredFacts);
+          const calendar = this.notificationCalendar(stage, policy, iso(await this.now(tx)));
+          if (readable.length === dependencies.length && calendar.scheduledAt === calendar.candidateAt &&
+              !this.notificationShadowed()) {
+            outcome = await this.mail.send({ outboxId: stage.outboxId, recipientSubject: stage.recipientSubject, locator });
+          }
+        }
+      }
+      await this.settleEmail(tx, current, projectId, stage.outboxId, stage.id, stage.claimGeneration, correlationId, outcome);
+    }, "ReadCommitted");
+  }
+
+  private async quarantineExpiredEmail(tx: Tx, current: WorkflowAuditActor, correlationId: string) {
+    const [expired] = await tx.$queryRaw<Array<{ id: string; projectId: string; stageId: string; claimGeneration: number }>>`
+      SELECT id,"projectId","stageId","claimGeneration" FROM public."ProjectUpdateOutbox"
+      WHERE "customerId"=${current.customerId}::uuid AND state='HANDED_OFF' AND "leaseUntil"<=clock_timestamp()
+      ORDER BY "leaseUntil",id LIMIT 1 FOR UPDATE SKIP LOCKED`;
+    if (!expired) return false;
+    await this.settleEmail(tx, current, expired.projectId, expired.id, expired.stageId, expired.claimGeneration,
+      correlationId, "UNKNOWN");
+    return true;
   }
 
   private async captureSequenceWait(tx: Tx, current: Actor, projectId: string, stage: PendingStage, policy: PolicyRow, ownerSubject: string) {
@@ -2025,7 +2129,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         WHERE old.state='SUPPRESSED' AND old.reason='REQUIRED_FACTS_SATISFIED'
           AND prior."factTypes" @> n."factTypes" AND cardinality(prior."factTypes") > cardinality(n."factTypes")
       ), captures AS (
-        SELECT s.generation,s.kind,s.ordinal,s."recipientRole",s."recipientSubject",s."factTypes",r."capturedAt"
+        SELECT s.generation,s.kind,s.ordinal,s."recipientRole",s."recipientSubject",s."factTypes",
+          CASE WHEN o.state='SENT' THEN o."completedAt" ELSE r."capturedAt" END AS "capturedAt"
         FROM public."ProjectUpdateStage" s
         JOIN public."ProjectUpdateCapturedRequest" r ON (r."customerId",r."projectId",r."stageId")=
           (s."customerId",s."projectId",s.id)
@@ -2034,7 +2139,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         JOIN public."ProjectUpdateIssuanceGate" g ON (g."customerId",g."issuanceEpoch")=(r."customerId",r."issuanceEpoch")
         WHERE (s."customerId",s."projectId",s."engagementId")=
           (${current.customerId}::uuid,${projectId}::uuid,${stage.engagementId}::uuid)
-          AND o.state='CAPTURED' AND s.generation<=${stage.generation}
+          AND o.state IN ('CAPTURED','SENT') AND s.generation<=${stage.generation}
       ), initial AS (
         SELECT max(s.generation) AS generation FROM public."ProjectUpdateStage" s
         WHERE (s."customerId",s."projectId",s."engagementId")=
@@ -2084,12 +2189,14 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     if (!this.zones || !this.serviceSubject) return 0;
     const customerId = this.zones.customerId;
     const current: WorkflowAuditActor = { customerId, subject: this.serviceSubject, roles: [], workerJobId };
+    const modes: UpdateStageMode[] = allowCapture ? ["SHADOW", "CAPTURE", "EMAIL"] : ["SHADOW"];
     const projectId = await this.transaction(async (tx) => {
+      if (allowCapture && await this.quarantineExpiredEmail(tx, current, correlationId)) return false;
       // Pick and lock the project first. Other workers skip this project and
       // source/configuration writers use the same project-first lock order.
       const projects = await tx.$queryRawUnsafe<{ projectId: string }[]>(
         "SELECT p.id AS \"projectId\" FROM public.\"Project\" p JOIN public.\"ProjectUpdatePolicy\" h ON h.\"customerId\"=p.\"customerId\" AND h.\"projectId\"=p.id JOIN public.\"ProjectUpdatePolicyRevision\" r ON r.\"customerId\"=h.\"customerId\" AND r.\"projectId\"=h.\"projectId\" AND r.revision=h.revision WHERE p.\"customerId\"=$1::uuid AND (h.\"engagementProcessNextEligibleAt\" IS NULL OR h.\"engagementProcessNextEligibleAt\"<=clock_timestamp()) AND r.\"scheduledScanEnabled\" AND r.\"scheduledServiceSubject\"=$2 AND EXISTS (SELECT 1 FROM public.\"ProjectUpdateEngagement\" e JOIN public.\"ProjectUpdateStage\" s ON s.\"customerId\"=e.\"customerId\" AND s.\"projectId\"=e.\"projectId\" AND s.\"engagementId\"=e.id JOIN public.\"ProjectUpdateOutbox\" o ON o.\"customerId\"=s.\"customerId\" AND o.\"projectId\"=s.\"projectId\" AND o.\"stageId\"=s.id WHERE e.\"customerId\"=p.\"customerId\" AND e.\"projectId\"=p.id AND e.state IN ('ACTIVE','PAUSED') AND s.mode=ANY($3::text[]) AND ((o.state='READY' AND o.\"availableAt\"<=clock_timestamp()) OR (o.state='CLAIMED' AND o.\"leaseUntil\"<=clock_timestamp()))) ORDER BY h.\"engagementProcessLastAttemptAt\" ASC NULLS FIRST,p.id LIMIT 1 FOR UPDATE OF p SKIP LOCKED",
-        customerId, this.serviceSubject, allowCapture ? ["SHADOW", "CAPTURE"] : ["SHADOW"],
+        customerId, this.serviceSubject, modes,
       );
       if (!projects[0]) return null;
       const selected = projects[0].projectId;
@@ -2098,9 +2205,10 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       );
       return selected;
     });
+    if (projectId === false) return 1;
     if (!projectId) return 0;
     try {
-      return await this.transaction(async (tx) => {
+      const result = await this.transaction(async (tx) => {
       const prepared = await this.assessInTransaction(tx, current, projectId, correlationId, true);
       const engagements = await tx.$queryRawUnsafe<EngagementRow[]>(
         "SELECT * FROM public.\"ProjectUpdateEngagement\" WHERE \"customerId\"=$1::uuid AND \"projectId\"=$2::uuid AND state IN ('ACTIVE','PAUSED') ORDER BY id FOR UPDATE", customerId, projectId,
@@ -2109,7 +2217,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       for (const engagement of engagements) {
         for (const stage of await this.pendingStages(tx, current, projectId, engagement.id)) {
           if (processed >= 100) return processed;
-          if ((stage.mode !== "SHADOW" && (!allowCapture || stage.mode !== "CAPTURE")) || stage.availableAt > await this.now(tx)) continue;
+          if (!modes.includes(stage.mode) || stage.availableAt > await this.now(tx)) continue;
           await this.releaseExpired(tx, current, projectId, stage, correlationId);
           if (stage.outboxState !== "READY") continue;
           const claimAudit = await this.engagementAudit(tx, current, projectId, correlationId,
@@ -2141,6 +2249,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
               const sequenceWait = await this.captureSequenceWait(tx, current, projectId, stage, prepared.policy, engagement.ownerSubject);
               const outcome = sequenceWait ? "UNANSWERED_STAGE_WAIT" :
                 await this.captureStage(tx, current, projectId, stage, prepared, correlationId);
+              if (typeof outcome === "object") return { processed: processed + 1, handoff: outcome };
               if (outcome !== "CAPTURED")
                 await this.deferStage(tx, current, projectId, stage,
                   sequenceWait ?? iso(new Date((await this.now(tx)).getTime() + 300000)), outcome, correlationId);
@@ -2151,6 +2260,9 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       }
       return processed;
       }, this.outboundShadow ? "ReadCommitted" : "RepeatableRead");
+      if (typeof result === "number") return result;
+      await this.dispatchEmail(current, projectId, correlationId, result.handoff);
+      return result.processed;
     } catch (error) {
       // This timer survives rollback of source/stage work. A poisoned project
       // cannot monopolize later invocations or discard any pending intent.
@@ -2275,7 +2387,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       obligationOpen: row.obligationState === "OPEN", engagementActive: row.engagementState === "ACTIVE",
       policyCurrent: row.policyRevision === row.currentPolicyRevision,
       generationCurrent: row.stageGeneration === row.engagementGeneration,
-      captureCommitted: row.outboxState === "CAPTURED", globalShadowOff: true,
+      captureCommitted: ["CAPTURED", "HANDED_OFF", "SENT", "UNKNOWN"].includes(row.outboxState),
+      globalShadowOff: true,
       captureConfigured: true, issuanceEpochCurrent: row.issuanceEpoch === configuration.issuanceEpoch,
       restoreGateOpen: true, recipientReadsEveryDependency: recipientReadable.length === dependencies.length,
       viewerReadsEveryDependency: readable.length === dependencies.length,
@@ -2336,7 +2449,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           AND r."projectId"=s."projectId" AND r."stageId"=s.id
           AND (NOT $4::boolean OR r."issuanceEpoch"=$5::uuid)
         JOIN public."ProjectUpdateOutbox" o ON o."customerId"=s."customerId"
-          AND o."projectId"=s."projectId" AND o."stageId"=s.id AND o.state='CAPTURED'
+          AND o."projectId"=s."projectId" AND o."stageId"=s.id AND o.state IN ('CAPTURED','SENT')
         ORDER BY s.generation DESC,r."capturedAt" DESC,r.id DESC LIMIT 1
       )
       SELECT r.id AS "requestId",s.id AS "stageId",s.kind AS "stageKind",s.generation,s.ordinal,
@@ -2352,7 +2465,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         AND r."projectId"=s."projectId" AND r."stageId"=s.id
         AND (NOT $4::boolean OR r."issuanceEpoch"=$5::uuid)
       JOIN public."ProjectUpdateOutbox" o ON o."customerId"=s."customerId"
-        AND o."projectId"=s."projectId" AND o."stageId"=s.id AND o.state='CAPTURED'
+        AND o."projectId"=s."projectId" AND o."stageId"=s.id AND o.state IN ('CAPTURED','SENT')
       JOIN public."ProjectUpdateRequestContent" c ON c."customerId"=r."customerId"
         AND c."projectId"=r."projectId" AND c."requestId"=r.id
       JOIN public."ProjectUpdatePolicyRevision" p ON p."customerId"=s."customerId"
@@ -4960,7 +5073,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         });
       }
       const engagements = await tx.$queryRawUnsafe<{ id: string; generation: number; policyRevision: number; mode: "SHADOW" | "CAPTURE" }[]>(
-        'SELECT e.id,e.generation,e."policyRevision",min(s.mode) AS mode FROM public."ProjectUpdateEngagement" e JOIN public."ProjectUpdateStage" s ON s."customerId"=e."customerId" AND s."projectId"=e."projectId" AND s."engagementId"=e.id AND s.generation=e.generation WHERE e."customerId"=$1::uuid AND e."projectId"=$2::uuid AND e.state=\'ACTIVE\' GROUP BY e.id,e.generation,e."policyRevision" ORDER BY e.id LIMIT 1',
+        'SELECT e.id,e.generation,e."policyRevision",CASE WHEN bool_or(s.mode<>\'SHADOW\') THEN \'CAPTURE\' ELSE \'SHADOW\' END AS mode FROM public."ProjectUpdateEngagement" e JOIN public."ProjectUpdateStage" s ON s."customerId"=e."customerId" AND s."projectId"=e."projectId" AND s."engagementId"=e.id AND s.generation=e.generation WHERE e."customerId"=$1::uuid AND e."projectId"=$2::uuid AND e.state=\'ACTIVE\' GROUP BY e.id,e.generation,e."policyRevision" ORDER BY e.id LIMIT 1',
         current.customerId, projectId,
       );
       const status = administrator ? await this.currentEngagementStatus(tx, current, projectId) : undefined;

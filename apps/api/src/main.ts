@@ -29,6 +29,7 @@ import {
   loadReplyProviderCatalog,
   loadLeadershipDraft,
   outboundShadowed,
+  createProjectUpdateMailSender,
 } from "@pdaa/platform";
 import { createApp } from "./app.js";
 import { AccessOperationSearch } from "./access-operation-search.js";
@@ -77,6 +78,7 @@ try {
     ingestion,
     config.projectReportSchedule,
     outboundShadow,
+    config.projectUpdateMail ? createProjectUpdateMailSender(config.projectUpdateMail, config.APP_ORIGIN) : undefined,
   );
   const connectorRuntime = new DatabaseConnectorRuntimeRepository(db, new CredentialKeyRingVault(config.credentialKeys));
   const { app } = await createApp(

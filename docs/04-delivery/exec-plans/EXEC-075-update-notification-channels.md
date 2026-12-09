@@ -128,7 +128,8 @@ during recovery.
   immutable policy revision. The existing editor and preview show the
   selected channels. Materializing and sending email stages is pending.
 - Added installation configuration and the bounded SMTP transport on the
-  local branch. The signed worker is pending.
+  local branch. The signed worker prepares the existing outbox handoff,
+  rechecks current scope and settles relay acceptance or ambiguity.
 - Added a database guard that requires the handoff, invitation, content
   and dispatch receipt to commit together. It reuses the original capture
   storage and its existing trigger.
@@ -168,8 +169,10 @@ loopback TLS relay. It verified the exact named envelope, secure link,
 stable Message-ID and an unknown outcome when the relay disconnected
 without acknowledging the message. The existing native engagement storage
 rehearsal passed on a fresh schema. It rejected handoff without an invitation
-and recorded a completed handoff that could be quarantined on ambiguity.
-Worker delivery validation is pending.
+and kept the secure route available to the named recipient after ambiguity.
+The focused worker run passed relay acceptance, lost acknowledgement, shadow
+and reminder suppression. Customer deployment and complete recovery validation
+remain pending.
 
 ## Completion summary
 
