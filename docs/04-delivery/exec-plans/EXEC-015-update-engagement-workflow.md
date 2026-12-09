@@ -418,7 +418,8 @@ configured choices and correct their own replies through the captured
 invitation. The existing scoped PMO reviewer can request clarification or
 confirm facts from these replies. The recipient and reviewer checks still
 use current grants, frozen invitation scope, current source readership and
-retention. Confirmation uses the existing fact ledger and due-stage
+retention. Provider interpretation remains limited to owner replies.
+Confirmation uses the existing fact ledger and due-stage
 recalculation. After the earlier PM escalation, an authoritative partial
 reply suppresses the pending lead stages that included the confirmed fact
 and keeps the outstanding fact in the replacement stages.

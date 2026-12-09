@@ -1387,8 +1387,12 @@ it("AC-UPD-009 / FAIL-011: a PM escalation reply can satisfy one fact and leave 
   const forecast = { factType: "project.forecast", expectedRevision: 1, value: "2026-12-08" };
   const choice = "Forecast: " + forecast.value;
   const configuration = { ...f.configuration, responseChoices: [choice] };
+  const interpret = vi.fn(async () => ({ suggestions: [] }));
   const updates = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
-    () => ({ globalShadowMode: "false", configuration }));
+    () => ({ globalShadowMode: "false", configuration }), false, {
+      metadata: { provider: "FIXTURE", model: "fixture-model", promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1" },
+      interpret,
+    });
   const { requestId, locator, capturedAt, stageId } = f.escalation!;
   const original = await db.projectUpdateEngagement.findUniqueOrThrow({ where: { id: engagementId } });
   const pendingIds = (await stages(engagementId)).filter(({ ordinal }) => ordinal === 5).map(({ id }) => id);
@@ -1414,6 +1418,10 @@ it("AC-UPD-009 / FAIL-011: a PM escalation reply can satisfy one fact and leave 
     .rejects.toMatchObject({ code: "DENIED" });
   const review = (await updates.captureHistory(admin, projectId)).entries.find((entry) => entry.requestId === requestId);
   expect(review?.forecastReview).toMatchObject({ state: "PENDING", responseId: saved.responseId, suggestedValue: forecast.value });
+  expect(review?.interpretationAvailable).toBeUndefined();
+  await expect(updates.interpretCapturedReply(admin, projectId, { requestId, responseId: saved.responseId }, randomUUID()))
+    .rejects.toMatchObject({ code: "DENIED" });
+  expect(interpret).not.toHaveBeenCalled();
   await updates.requestCapturedStatusClarification(admin, projectId,
     { requestId, responseId: saved.responseId, factType: "project.status" }, randomUUID());
   expect((await updates.invitation(pm, locator)).clarification).toMatchObject({ responseId: saved.responseId });

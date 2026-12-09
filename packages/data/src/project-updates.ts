@@ -2614,6 +2614,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     try { await authorizeFactProject(tx, current, projectId, "access"); }
     catch { throw new ProjectUpdateError("DENIED"); }
     const { row, latest, required } = await this.reviewCapturedReply(tx, current, projectId, requestId, responseId, []);
+    if (row.recipientRole !== "OWNER") throw new ProjectUpdateError("DENIED");
     const allowed: CapturedUpdateFactType[] = [];
     for (const factType of capturedFactTypes) {
       if (required.has(factType) &&
@@ -4944,7 +4945,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           body: disclose ? row.body : null,
           recipientPath: disclose && namedRecipient && status === "ACTIVE" ? "/update-requests/" + row.locator : null,
           responses, statusReview, forecastReview,
-          ...(interpretationAvailable && (statusReview?.state === "PENDING" || forecastReview?.state === "PENDING") &&
+          ...(row.recipientRole === "OWNER" && interpretationAvailable &&
+            (statusReview?.state === "PENDING" || forecastReview?.state === "PENDING") &&
             { interpretationAvailable: true as const }),
         });
       }
