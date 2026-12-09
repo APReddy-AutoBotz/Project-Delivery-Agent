@@ -123,6 +123,7 @@ const storedLeadershipDraftInput = leadershipDraftAuditInputSchema.safeExtend({
   projectId: z.uuid(),
   actorKind: z.literal(aiAssistedAudit.actorKind).optional(),
   actionKind: z.literal(aiAssistedAudit.actionKind).optional(),
+  aiRetentionDeadlineMs: z.int().positive().optional(),
 });
 const { decision: atlasDecidedEvent, receipt: atlasCommentEvent, attempt: atlasCommentAttemptEvent,
   conflicted: atlasCommentConflictEvent, blocked: atlasCommentBlockedEvent,
@@ -3733,7 +3734,10 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         actor: current.subject, event: leadershipDraftStartedEvent, correlationId,
         detail: { path: ["projectId"], equals: projectId } }, select: { detail: true } });
       if (!started) throw new ProjectUpdateError("DENIED");
-      const { inputs } = storedLeadershipDraftInput.parse(started.detail);
+      const { inputs, aiRetentionDeadlineMs } = storedLeadershipDraftInput.parse(started.detail);
+      const occurredAt = await this.now(tx);
+      if (aiRetentionDeadlineMs !== undefined && aiRetentionDeadlineMs <= occurredAt.getTime())
+        throw new ProjectUpdateError("DENIED");
       if (parsed.data.outcome === "ORDERED") {
         const slots = new Set(inputs.map(({ slot }) => slot));
         const order = parsed.data.order;
@@ -3741,7 +3745,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           throw new ProjectUpdateError("INVALID_REQUEST");
       }
       await this.recordProjectAuditEvent(tx, current, leadershipDraftFinishedEvent, correlationId,
-        { projectId, runId, ...aiAssistedAudit, ...parsed.data }, await this.now(tx));
+        { projectId, runId, ...aiAssistedAudit, ...parsed.data }, occurredAt);
     }, "ReadCommitted");
   }
 

@@ -1,4 +1,7 @@
 -- FR-ADM-008, FR-AUD-007, NFR-PRV-004. Configure expiry for new AI run audit records.
+SELECT pg_catalog.set_config('lock_timeout', '2s', true),
+       pg_catalog.set_config('statement_timeout', '20s', true);
+
 ALTER TABLE public."AuditEvent"
   ADD CONSTRAINT "AuditEvent_ai_deadline"
     CHECK (NOT (detail ? 'aiRetentionDeadlineMs') OR (
@@ -9,6 +12,8 @@ ALTER TABLE public."AuditEvent"
         'ai.reply_provider.check_started', 'ai.reply_provider.checked'
       )
       AND jsonb_typeof(detail->'aiRetentionDeadlineMs') IS NOT DISTINCT FROM 'number'
+      AND (detail->>'aiRetentionDeadlineMs') ~ '^[1-9][0-9]{0,15}$'
+      AND (detail->'aiRetentionDeadlineMs') <= to_jsonb(9007199254740991::bigint)
       AND (detail->'aiRetentionDeadlineMs') > to_jsonb(extract(epoch FROM ("occurredAt" AT TIME ZONE 'UTC')) * 1000)
     ));
 CREATE INDEX "AuditEvent_ai_expiry_idx" ON public."AuditEvent" ("customerId",(detail->'aiRetentionDeadlineMs'),id)

@@ -188,7 +188,11 @@ it("FR-AUD-004: leadership draft audit completion is bound to the authorized run
   const evidence = await db.canonicalCreationReceipt.findFirstOrThrow({ where: { customerId, projectId: project.id } });
   const membership = await grant(viewer, project.id, "project_manager", "project");
   const apiDatabase = { $transaction: (operation: (tx: Prisma.TransactionClient) => Promise<unknown>, options: unknown) =>
-    db.$transaction(async (tx) => { await tx.$executeRawUnsafe("SET LOCAL ROLE pdaa_api"); return operation(tx); }, options as never) };
+    db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe("SET LOCAL ROLE pdaa_api");
+      await tx.$executeRawUnsafe("SET LOCAL pdaa.ai_audit_retention_hours='1'");
+      return operation(tx);
+    }, options as never) };
   const updates = new DatabaseProjectUpdateRepository(apiDatabase as never);
   const correlationId = randomUUID();
   const draft = { view: "project" as const, metadata: { provider: "FIXTURE" as const, model: "draft-fixture",
@@ -196,17 +200,27 @@ it("FR-AUD-004: leadership draft audit completion is bound to the authorized run
     inputs: ["schedule", "delay-clarification"].map((slot) => ({ slot, evidenceIds: [evidence.id] })) };
   const runId = await updates.startLeadershipDraft(viewer, project.id, draft, correlationId);
   const good = { outcome: "ORDERED" as const, order: ["delay-clarification", "schedule"] };
+  const auditKind = { actorKind: "human", actionKind: "ai_assisted" };
   await expect(updates.finishLeadershipDraft(viewer, project.id, runId, good, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
   await expect(updates.finishLeadershipDraft(viewer, project.id, runId, { ...good, order: ["schedule", "unsupported"] }, correlationId))
     .rejects.toMatchObject({ code: "INVALID_REQUEST" });
+  const expirationCorrelation = randomUUID();
+  const expiredRun = await db.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe("SET LOCAL pdaa.ai_audit_retention_hours='1'");
+    return tx.auditEvent.create({ data: { customerId, actor: viewer.subject, event: "leadership.draft.started",
+      detail: { projectId: project.id, ...auditKind, ...draft }, correlationId: expirationCorrelation,
+      occurredAt: new Date(Date.now() - 2 * 3_600_000) } });
+  });
+  await expect(updates.finishLeadershipDraft(viewer, project.id, expiredRun.id, good, expirationCorrelation))
+    .rejects.toMatchObject({ code: "DENIED" });
   await db.accessGrant.delete({ where: { id: membership.id } });
   await expect(updates.startLeadershipDraft(viewer, project.id, draft, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
   await updates.finishLeadershipDraft(viewer, project.id, runId, good, correlationId);
   const events = await db.auditEvent.findMany({ where: { customerId, actor: viewer.subject, correlationId }, orderBy: { event: "desc" } });
-  const auditKind = { actorKind: "human", actionKind: "ai_assisted" };
+  const retainedUntil = (index: number) => events[index]!.occurredAt.getTime() + 3_600_000;
   expect(events.map(({ event, detail }) => ({ event, detail }))).toEqual([
-    { event: "leadership.draft.started", detail: { projectId: project.id, ...auditKind, ...draft } },
-    { event: "leadership.draft.finished", detail: { projectId: project.id, runId, ...auditKind, ...good } },
+    { event: "leadership.draft.started", detail: { projectId: project.id, ...auditKind, ...draft, aiRetentionDeadlineMs: retainedUntil(0) } },
+    { event: "leadership.draft.finished", detail: { projectId: project.id, runId, ...auditKind, ...good, aiRetentionDeadlineMs: retainedUntil(1) } },
   ]);
   expect(events[0]?.id).toBe(runId);
 });
