@@ -13,10 +13,12 @@ export async function lockRetainedSpreadsheetContent(tx: Pick<Prisma.Transaction
   const projectionIds = [...new Set(ids)].sort();
   if (projectionIds.length > maxProjectionIds)
     return unavailable();
+  // The legacy CSV upgrade rehearsal runs before the source revision has a
+  // saved window. Migrated revisions always use their own positive window.
   const content = await tx.$queryRaw<{ projectionId: string; bytes: number | null; live: boolean }[]>`
     SELECT c."projectionId",octet_length(c.proposals::text) AS bytes,
       (c.proposals IS NOT NULL AND c."redactedAt" IS NULL
-        AND v."receivedAt"+make_interval(hours=>policy."retentionHours")>clock_timestamp()
+        AND v."receivedAt"+make_interval(hours=>COALESCE((to_jsonb(v)->>'proposalRetentionHours')::integer,policy."retentionHours"))>clock_timestamp()
         AND public.valid_ingestion_projection_content(c."projectionId",c.proposals) IS TRUE) AS live
     FROM public."IngestionProposalContent" c
     JOIN public."IngestionProposalProjection" p ON p.id=c."projectionId" AND p."customerId"=c."customerId"

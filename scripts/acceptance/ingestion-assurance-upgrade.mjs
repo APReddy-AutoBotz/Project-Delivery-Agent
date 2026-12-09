@@ -24,7 +24,7 @@ export async function verifyIngestionAssuranceUpgrade(sourceUrl) {
   const config = { host: locator.hostname, port: Number(locator.port), database: name,
     user: decodeURIComponent(locator.username), password: decodeURIComponent(locator.password), ssl: false };
   const migrations = readMigrations("packages/data/prisma/migrations");
-  assert.equal(migrations.length, 48);
+  assert.equal(migrations.length, 49);
   assert.equal(migrations[28].name, "202611180001_csv_comparison_validation_cost");
   assert.equal(migrations[29].name, "202611190001_xlsx_receipt_codec");
   assert.equal(migrations[30].name, "202611190002_xlsx_source_genesis");
@@ -207,8 +207,15 @@ export async function verifyIngestionAssuranceUpgrade(sourceUrl) {
         (id,"customerId","projectId",revision,"timeZone","defaultMinimumOverdueDays","targetOverrides","changedBy","changedAt")
       VALUES (${legacyScheduleId}::uuid,${customerId}::uuid,${projectId}::uuid,1,'Asia/Kolkata',3,'[]'::jsonb,${admin.subject},clock_timestamp())
     `;
+    await legacyIngestion.setRetention(retentionAdministrator, { retentionHours: 12 }, randomUUID());
+    await legacyIngestion.setRetention(retentionAdministrator, { retentionHours: 48 }, randomUUID());
     await migrateDatabase(config,migrations);
     await migrateDatabase(config,migrations);
+    const legacyProposalCaps = await db.$queryRaw`
+      SELECT DISTINCT "proposalRetentionHours" AS hours FROM public."IngestionSourceRevision"
+      WHERE "customerId"=${customerId}::uuid
+        AND "sourceId"=ANY(${released27.cases.map(({ sourceId }) => sourceId)}::uuid[])`;
+    assert.deepEqual(legacyProposalCaps, [{ hours: 12 }]);
     const upgradedPolicy = await updates.policy(admin, projectId);
     assert.equal(upgradedPolicy.revision, 1);
     assert.equal(Object.hasOwn(upgradedPolicy, "leadEscalation"), false);

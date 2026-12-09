@@ -116,7 +116,7 @@ export async function verifyIngestionPrefixNineUpgrade(sourceUrl) {
       ssl: false,
     };
     const migrations = readMigrations("packages/data/prisma/migrations");
-    assert.equal(migrations.length, 48);
+    assert.equal(migrations.length, 49);
     assert.equal(migrations[39].name, "202611230001_delivery_concern");
     assert.equal(migrations[40].name, "202611280001_scrum_master_role");
     assert.equal(migrations[41].name, "202611280002_canonical_work_item_capacity");

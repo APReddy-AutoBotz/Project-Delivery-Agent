@@ -54,6 +54,36 @@ Shortening the window can make existing proposal content eligible for
 permanent cleanup. The web and API changes can be reverted together.
 Previously saved settings continue to drive the established cleanup worker.
 
+## Preserve ingestion proposal deadlines
+
+For Issue #14, FR-ADM-008, FR-AUD-007 and NFR-PRV-004, each source revision
+keeps the retention window that determines proposal availability from its
+recorded receipt time. The same deadline governs every mapping projection of
+that revision. A shorter policy reduces the windows on existing revisions in
+the policy transaction. A longer policy applies when new revisions are
+received. The worker can redact expired content after the read deadline.
+
+Use the existing source revision guard and the health retention approach.
+Set the window under the current policy lock at insertion and permit only the
+migration owner to reduce it. Keep the policy, source and content lock order
+for ingestion, review and cleanup. Backfill the current bounds and recover
+earlier bounds from retained, validated ingestion policy audit records.
+
+Use the source revision deadline throughout Jira and spreadsheet proposal
+reads, CSV and XLSX review, receipt display, the Atlas schedule citation and
+source admission. The scheduled worker, administrator and quarantined restore
+use the same deadline and write the existing one-way redaction with its
+existing audit record. Receipt and projection identifiers remain available
+through their authorized metadata paths.
+
+Extend the existing synthetic ingestion and spreadsheet rehearsals to verify
+shortening with cleanup delayed, a longer window for a new revision, and
+withholding on the original revision across receipt, citation and review
+paths. Check restricted database roles, forward migration and quarantine
+restore with the same receipt metadata and redaction audit. Roll back through
+a forward fix that retains deadline-aware readers and cleanup, or use the
+quarantined recovery procedure for a failed upgrade.
+
 ## Preserve shortened health assessment deadlines
 
 For Issue #14, FR-ADM-008, FR-AUD-007 and NFR-PRV-004, a health policy
