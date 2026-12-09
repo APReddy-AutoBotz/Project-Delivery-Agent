@@ -276,7 +276,7 @@ it("commits and replays one reviewed selection without receipt UPDATE privileges
     event: "ingestion.retention.changed",
     correlationId: retentionChange,
     occurredAt: policyAfter.changedAt,
-    detail: { retentionHours: 48, revision: 2 },
+    detail: { retentionHours: 48, revision: 2, actorKind: "human" },
   });
   await expect(api.readRetention(administrator, randomUUID())).resolves.toEqual({ retentionHours: 48, revision: 2 });
   expect(
@@ -295,6 +295,7 @@ it("commits and replays one reviewed selection without receipt UPDATE privileges
   for (const failure of [
     "unaudited",
     "wrong-audit",
+    "wrong-actor-kind",
     "revision-gap",
     "not-administrator",
   ] as const) {
@@ -319,6 +320,7 @@ it("commits and replays one reviewed selection without receipt UPDATE privileges
               detail: {
                 retentionHours: failure === "wrong-audit" ? 73 : 72,
                 revision,
+                actorKind: failure === "wrong-actor-kind" ? "worker" : "human",
               },
             },
           });

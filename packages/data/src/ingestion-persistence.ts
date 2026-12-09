@@ -1455,7 +1455,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
           actor,
           correlationId,
           "ingestion.configuration.changed",
-          { sourceId: configuration.binding.sourceId, configRevision, mappingRevision },
+          { sourceId: configuration.binding.sourceId, configRevision, mappingRevision, actorKind: "human" },
           createdAt,
         );
         await tx.$executeRaw`
@@ -1513,6 +1513,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
             configRevision,
             revision,
             active: true,
+            actorKind: "human",
           }, changedAt);
           if (previousGrant) {
             await tx.$executeRaw`
@@ -1537,6 +1538,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
             configRevision: previousGrant.configRevision,
             revision,
             active: false,
+            actorKind: "human",
           }, changedAt);
           await tx.$executeRaw`
             UPDATE public."ConnectorSyncGrant"
@@ -2677,7 +2679,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
           actor,
           correlationId,
           "ingestion.retention.changed",
-          { retentionHours: policy.retentionHours, revision },
+          { retentionHours: policy.retentionHours, revision, actorKind: "human" },
           changedAt,
         );
         if (previous[0])

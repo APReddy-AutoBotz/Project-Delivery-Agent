@@ -706,8 +706,9 @@ try {
     const migrations = readMigrations(
       "/workspace/packages/data/prisma/migrations",
     );
-    assert.equal(migrations.length, 49);
+    assert.equal(migrations.length, 50);
     assert.equal(migrations[48].name, "202612090002_ingestion_retention_windows");
+    assert.equal(migrations[49].name, "202612090003_configuration_audit_actors");
     assert.equal(migrations[47].name, "202612090001_team_lead_escalation");
     assert.equal(migrations[46].name, "202612080002_health_retention_deadlines");
     assert.equal(migrations[45].name, "202612080001_access_operation_search_indexes");

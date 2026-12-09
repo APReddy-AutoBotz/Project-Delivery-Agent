@@ -1,4 +1,5 @@
 import type { PrismaClient, Prisma } from "./generated/prisma/client.js";
+import { z } from "zod";
 import {
   capturedReplyInterpreterMetadataSchema,
   replyProviderSelectionSchema,
@@ -9,6 +10,7 @@ import {
 } from "@pdaa/domain";
 
 const event = "ai.reply_provider.selected";
+const selectionAuditSchema = replyProviderSelectionSchema.extend({ actorKind: z.literal("human").optional() });
 const lockKey = (customerId: string) => "reply-provider-selection:" + customerId;
 
 export class DatabaseReplyProviderSelection {
@@ -28,7 +30,7 @@ export class DatabaseReplyProviderSelection {
       ORDER BY (detail->>'revision')::bigint DESC
       LIMIT 1
     `;
-    return latest ? replyProviderSelectionSchema.parse(latest.detail) : { providerId: null, revision: 0 };
+    return latest ? selectionAuditSchema.parse(latest.detail) : { providerId: null, revision: 0 };
   }
 
   private view({ providerId, revision }: Omit<ReplyProviderSelectionView, "approvedProviderIds">): ReplyProviderSelectionView {
@@ -79,7 +81,7 @@ export class DatabaseReplyProviderSelection {
       if (current.revision !== command.expectedRevision) return { state: "STALE" } as const;
       if (current.providerId === command.providerId)
         return { state: "SELECTED", selection: this.view(current) } as const;
-      const detail = { providerId: command.providerId, revision: current.revision + 1 };
+      const detail = { providerId: command.providerId, revision: current.revision + 1, actorKind: "human" };
       await tx.auditEvent.create({ data: {
         customerId: this.customerId, actor: actor.subject, event, correlationId, detail,
       } });

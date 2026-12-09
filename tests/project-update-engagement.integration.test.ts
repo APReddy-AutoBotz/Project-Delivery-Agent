@@ -336,8 +336,14 @@ it(
   });
   const provider = new DatabaseReplyProviderSelection(apiDatabase as never, customerId, approved);
   const operator: Actor = { ...f.admin, roles: ["system_admin"] };
+  const legacySelection = await provider.read();
+  await db.auditEvent.create({ data: {
+    customerId, actor: operator.subject, event: "ai.reply_provider.selected",
+    correlationId: randomUUID(), detail: { providerId: null, revision: legacySelection.revision + 1 },
+  } });
   const initial = await provider.read();
   expect(initial.providerId).toBeNull();
+  expect(initial.revision).toBe(legacySelection.revision + 1);
   const selection = { providerId: "fixture-a", expectedRevision: initial.revision };
   expect(await provider.choose(f.admin, selection, randomUUID())).toEqual({ state: "DENIED" });
   const selectionId = randomUUID();
@@ -349,7 +355,7 @@ it(
   });
   expect(await db.auditEvent.findFirst({ where: { customerId, correlationId: selectionId } })).toMatchObject({
     actor: operator.subject, event: "ai.reply_provider.selected",
-    detail: { providerId: "fixture-a", revision: initial.revision + 1 },
+    detail: { providerId: "fixture-a", revision: initial.revision + 1, actorKind: "human" },
   });
   const checkId = randomUUID();
   const checkedProfile = { providerId: "fixture-a", revision: initial.revision + 1 };
