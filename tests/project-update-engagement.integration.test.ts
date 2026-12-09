@@ -1689,6 +1689,38 @@ it("INT-AUD-008: stops a claimed Atlas attempt when the PM loses access", async 
     detail: { path: ["projectId"], equals: projectId } } })).toBe(0);
 });
 
+it("AC-APP-003 / FR-APP-004: retains an Atlas comment rejection without creating a dispatch attempt", async () => {
+  const f = await seedEscalationHistory(url, { isolatedCustomer: true, atlasApproval: true, atlasIntake: false });
+  const { customerId, projectId } = f;
+  const pm = f.pm as Actor, admin = f.admin as Actor;
+  const updates = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
+    () => ({ globalShadowMode: "false", configuration: f.configuration }), true);
+  const { id: responseId } = await db.projectUpdateResponse.findFirstOrThrow({ where: { requestId: f.request.requestId } });
+  const { approvalId } = await updates.confirmAtlasReply(f.owner as Actor, f.request.locator,
+    { responseId, accessStatus: "ACCESS_PENDING" }, randomUUID());
+  expect(await updates.atlasApproval(pm, projectId)).toMatchObject({ approvalId, responseId, decision: "PENDING" });
+
+  const command = { approvalId, decision: "REJECTED", reason: "Confirm the next access window before proposing a comment." };
+  const requestId = randomUUID();
+  const rejected = await updates.decideAtlasApproval(pm, projectId, command, requestId);
+  expect(rejected).toMatchObject({ ...command, responseId, receipt: null });
+  expect(await updates.atlasApproval(pm, projectId)).toMatchObject(rejected);
+  await expect(updates.decideAtlasApproval(pm, projectId, command, randomUUID())).resolves.toEqual(rejected);
+  await expect(updates.decideAtlasApproval(pm, projectId, { approvalId, decision: "APPROVED" }, randomUUID()))
+    .rejects.toMatchObject({ code: "CONFLICT" });
+  await expect(updates.recordAtlasComment(pm, projectId, { approvalId }, randomUUID()))
+    .rejects.toMatchObject({ code: "CONFLICT" });
+
+  const audit = await updates.atlasCommentAudit(admin, projectId, { approvalId, correlationId: requestId });
+  expect(audit.entries).toEqual([expect.objectContaining({
+    event: atlasCommentAuditEvents.decision, approvalId, outcome: "REJECTED", attemptId: null,
+    actor: pm.subject, correlationId: requestId,
+  })]);
+  expect(JSON.stringify(audit)).not.toContain(command.reason);
+  expect((await updates.atlasCommentAudit(admin, projectId, { approvalId })).entries).toEqual(audit.entries);
+  expect(await db.auditEvent.count({ where: { customerId, event: "atlas_demo.fixture.comment_posted" } })).toBe(0);
+});
+
 it("AC-APP-001 / AC-APP-004: refreshes a stale Atlas diff before approval and blocks expired dispatch", async () => {
   const f = await seedEscalationHistory(url, { isolatedCustomer: true, atlasApproval: true, atlasIntake: false });
   const owner = f.owner as Actor, pm = f.pm as Actor;

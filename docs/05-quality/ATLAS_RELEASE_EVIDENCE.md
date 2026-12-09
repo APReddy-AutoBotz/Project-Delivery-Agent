@@ -32,21 +32,22 @@ report metadata in the generated deck. The [project and portfolio views
 acceptance](#project-and-portfolio-views-acceptance) records the reference
 dashboard workload.
 
-## Atlas approval authority, editing and expiry
+## Atlas approval diff, authority, decisions and expiry
 
-The existing hosted browser and native suites verify these behaviors on the
-synthetic Atlas comment proposal. All three cases use the assigned project
-and retained reply through the normal approval path.
+The browser and native suites use the assigned project and retained reply
+through the synthetic Atlas comment approval path.
 
 | Criterion | Test | Verified behavior |
 | --- | --- | --- |
+| AC-APP-001 | E2E-APP-001 | The review shows ATLAS-248, the current comparison revision and comment, the proposed text, the source reply and confirmation IDs, the reason, the requesting workflow, the material approval class, the assigned PM and the simulated effect. |
 | AC-APP-002 | SEC-APP-002 | Leadership can read the Atlas project. A direct request to approve its valid pending proposal is denied. The assigned PM approves that same proposal. |
 | AC-APP-003 | E2E-APP-003 | The assigned PM edits the comment before approval. The saved proposal retains the exact edit after the simulated receipt is recorded. Replaying with different text returns a conflict. |
 | AC-APP-004 | UNIT-APP-004 | The native case advances the clock to the expiry deadline after the dispatch attempt is claimed. It preserves the decision and attempt, records no effect or receipt, and denies a retry. |
 
-[Main database and browser evidence](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/47206080945/job/144610532612)
-passed on `98636cc8358fc767eb7ff0c9ce5a63db8083dcc3`.
-The full approval diff under AC-APP-001 and the customer Jira path remain open in
+The [main database and browser job](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/48218171292/job/148011275371)
+passed the existing approval cases and Atlas journey on `6571c7a80bd76a427d233883ed8bdc2285f9717d`.
+The source reply is referenced by its ID within the PM's view. The customer
+Jira approval and execution paths remain open in
 [Issue #10](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/10).
 
 ## Reply provider data routing
