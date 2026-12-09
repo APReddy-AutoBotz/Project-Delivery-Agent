@@ -1,6 +1,6 @@
 # EXEC-075: Update notification channels
 
-Status: In Progress  
+Status: Software implemented, customer activation pending\
 Owner: Implementation controller  
 Requirement IDs: FR-UPD-003/004/010/012, FR-ESC-001/002/003/005/006, FR-ADM-009, TR-MSG-001/002, TR-DATA-001, NFR-REL-002, NFR-SEC-001, AC-UPD-002/008/009/010  
 GitHub issue: [#9](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/9)  
@@ -192,6 +192,14 @@ configuration test accepted 200 named mappings. Customer deployment and
 complete recovery validation remain pending.
 
 ## Engagement acceptance evidence
+
+The [manual checks on the merged implementation](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/396)
+record separate passing runs for FAIL-022 and E2E-ESC-008 on
+`fbf450d4a5ba18f0baeac3a2d937fd7ce07606e9`. Both used a fresh synthetic database
+with the full migration set and a signed local task. FAIL-022 verifies an
+unmapped owner opens zero relay connections. E2E-ESC-008 verifies one PM
+invitation with the original request, prerequisite reminders, missing
+forecast and schedule impact.
 
 | Criterion | Executed coverage |
 | --- | --- |

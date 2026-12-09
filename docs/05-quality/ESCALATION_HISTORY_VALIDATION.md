@@ -234,11 +234,12 @@ All failed logs, traces and fixtures are retained privately without full-suite
 credit. Default local `pdaa`, unrelated resources and the unfinished
 interpretation checkout are untouched.
 
-## Acceptance and recovery
+## October 22 acceptance and recovery
 
-INT-ESC-001 covers only this bounded request-history projection. Full E2E-ESC-008,
-AC-UPD-008 and Issue #9 remain open: delivery and supported project impact are
-still required. No story is accepted by these checks.
+The October 22 validation covered the bounded request-history projection in
+INT-ESC-001. The later [engagement acceptance record](../04-delivery/exec-plans/EXEC-075-update-notification-channels.md#engagement-acceptance-evidence)
+adds delivery and project-impact evidence for E2E-ESC-008 and AC-UPD-008.
+Issue #9 continues to track customer activation and inbox delivery.
 
 Revert the additive projection/API/browser increment through normal review.
 Retained rows and schema remain compatible; no data rollback is needed.

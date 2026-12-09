@@ -438,4 +438,6 @@ previous review and choice availability for escalation replies.
 
 ## Completion summary
 
-Pending staged implementation and criterion-specific evidence. Issue #9 remains open; accepted-story totals remain R0 3/5 and R1 2/33.
+The [engagement acceptance record](EXEC-075-update-notification-channels.md#engagement-acceptance-evidence)
+collects the executed software evidence for Issue #9. Customer activation
+and inbox delivery remain open.

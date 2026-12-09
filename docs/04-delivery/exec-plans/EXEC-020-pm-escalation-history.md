@@ -7,6 +7,9 @@ Issue: https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/9
 Requirements: FR-ESC-005, FR-ESC-006, FR-UPD-004, NFR-SEC-001, NFR-SEC-005
 Criterion: AC-UPD-008 (request-history portion only); supporting AC-UPD-003
 
+This plan records the original history increment. The [later engagement record](EXEC-075-update-notification-channels.md#engagement-acceptance-evidence)
+adds the signed PM delivery and schedule-impact evidence for AC-UPD-008.
+
 ## Verified merge and validation
 
 The bounded history increment merged in [PR #114](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/114).
