@@ -189,6 +189,7 @@ it("rebuilds finite released and ingestion function boundaries before granting o
     "public.require_authority_published()",
     "public.require_canonical_state_binding_sealed()",
   ];
+  const reportRetentionFunction = "public.purge_expired_project_report_content(uuid,text)";
   const ingestionRetentionFunction = "public.purge_expired_ingestion_proposal_content(uuid,text)";
   const healthRetentionFunctions = [
     "public.purge_expired_health_retention(uuid,text)",
@@ -199,7 +200,7 @@ it("rebuilds finite released and ingestion function boundaries before granting o
     "public.apply_health_retention_policy_deadlines()",
     "public.shorten_health_retention_deadlines(uuid,timestamptz,integer,integer,integer)",
   ];
-  expect(revoked).toHaveLength(26);
+  expect(revoked).toHaveLength(27);
   expect(
     revoked
       .flatMap((match) => splitFunctionSignatures(match[1]!))
@@ -213,6 +214,7 @@ it("rebuilds finite released and ingestion function boundaries before granting o
       ...ingestionSignatures,
       "public.guard_ingestion_reconfiguration_scope()",
       "public.guard_ingestion_retention()",
+      reportRetentionFunction,
       ingestionRetentionFunction,
       "public.shorten_ingestion_proposal_retention()",
       ...healthRetentionFunctions,
@@ -275,6 +277,7 @@ it("rebuilds finite released and ingestion function boundaries before granting o
   );
   const workerGrants = [...sql.matchAll(/GRANT EXECUTE ON FUNCTION ([^;]+) TO pdaa_worker;/g)];
   expect(workerGrants.map((match) => match[1])).toEqual([
+    reportRetentionFunction,
     ingestionRetentionFunction,
     ...healthRetentionFunctions,
   ]);
@@ -288,7 +291,7 @@ it("rebuilds finite released and ingestion function boundaries before granting o
     }
   expect([
     ...sql.matchAll(/^\s*(?:GRANT|REVOKE) [^;]*ON FUNCTION [^;]+;/gm),
-  ]).toHaveLength(46);
+  ]).toHaveLength(48);
   expect(sql).toContain(
     "REVOKE ALL ON FUNCTION public.admit_source_observation(uuid,uuid,uuid,uuid,integer,text,uuid) FROM pdaa_source_acceptance;",
   );
