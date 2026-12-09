@@ -414,20 +414,22 @@ it("INT-PRV-002: expires opted-in AI audit events and preserves material audit",
   const otherCustomer = randomUUID();
   await db.customer.create({ data: { id: otherCustomer, name: "AI audit retention isolation" } });
   const base = { customerId: admin.customerId, actor, event, detail: { projectId } };
-  const legacy = await db.auditEvent.create({ data: { ...base, correlationId: randomUUID(), occurredAt: oldTime } });
+  const suppliedDeadline = oldTime.getTime() + 3_600_000;
+  const legacy = await db.auditEvent.create({ data: { ...base, correlationId: randomUUID(), occurredAt: oldTime,
+    detail: { projectId, aiRetentionDeadlineMs: suppliedDeadline } } });
+  expect(legacy.detail).toEqual({ projectId });
   const [expired, current, material, outside] = await db.$transaction(async (tx) => {
     await tx.$executeRawUnsafe("SET LOCAL pdaa.ai_audit_retention_hours='1'");
     return [
       await tx.auditEvent.create({ data: { ...base, correlationId: randomUUID(), occurredAt: oldTime } }),
       await tx.auditEvent.create({ data: { ...base, correlationId: randomUUID(), occurredAt: now } }),
       await tx.auditEvent.create({ data: { ...base, event: jiraCommentDecisionEvent, correlationId: randomUUID(),
-        detail: { projectId, decision: "REJECTED" }, occurredAt: oldTime } }),
+        detail: { projectId, decision: "REJECTED", aiRetentionDeadlineMs: suppliedDeadline }, occurredAt: oldTime } }),
       await tx.auditEvent.create({ data: { ...base, customerId: otherCustomer, correlationId: randomUUID(), occurredAt: oldTime } }),
     ];
   });
-  const [deadline] = await db.$queryRaw<{ aiExpiresAt: Date }[]>`
-    SELECT "aiExpiresAt" FROM public."AuditEvent" WHERE id=${current.id}::uuid`;
-  expect(deadline?.aiExpiresAt.toISOString()).toBe(new Date(now.getTime() + 3_600_000).toISOString());
+  expect(current.detail).toEqual({ projectId, aiRetentionDeadlineMs: now.getTime() + 3_600_000 });
+  expect(material.detail).toEqual({ projectId, decision: "REJECTED" });
   const page = await updates.projectWorkflowAudit(admin, projectId, { event, actor });
   expect(page.entries.map((entry) => entry.id)).toEqual([current.id, legacy.id]);
   await expect(apiDatabase.$transaction((tx) => (tx as typeof db).auditEvent.delete({ where: { id: expired.id } }), undefined))

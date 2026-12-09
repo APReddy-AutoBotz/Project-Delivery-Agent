@@ -130,8 +130,7 @@ export async function applyBusinessTableGrants(client: Pick<Client, "query">) {
     DECLARE
       purge regprocedure := to_regprocedure('public.purge_expired_ai_audit_events(uuid,text)');
     BEGIN
-      IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute
-        WHERE attrelid=to_regclass('public."AuditEvent"') AND attname='aiExpiresAt' AND NOT attisdropped) THEN
+      IF to_regclass('public."AuditEvent_ai_expiry_idx"') IS NOT NULL THEN
         IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid=purge AND p.prosecdef
           AND p.proowner=to_regrole('pdaa_migrate')
           AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp','TimeZone=UTC']) THEN
@@ -141,7 +140,7 @@ export async function applyBusinessTableGrants(client: Pick<Client, "query">) {
           FROM PUBLIC,pdaa_api,pdaa_worker,pdaa_backup;
         GRANT EXECUTE ON FUNCTION public.purge_expired_ai_audit_events(uuid,text) TO pdaa_worker;
       ELSIF purge IS NOT NULL THEN
-        RAISE EXCEPTION 'Missing AI audit deadline';
+        RAISE EXCEPTION 'Missing AI audit deadline index';
       END IF;
     END $ai_audit_retention_acl$;
     GRANT SELECT ON "ServiceHeartbeat" TO pdaa_api;

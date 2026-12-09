@@ -4517,7 +4517,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         SELECT id, actor, event, "occurredAt", "correlationId" ${projection ? Prisma.sql`, ${projection}` : Prisma.empty}
         FROM public."AuditEvent" audit
         WHERE "customerId"=${customerId}::uuid AND (${projectScope})
-          AND (audit."aiExpiresAt" IS NULL OR audit."aiExpiresAt">statement_timestamp())
+          AND (NOT (detail ? 'aiRetentionDeadlineMs') OR
+            (detail->'aiRetentionDeadlineMs') > to_jsonb(extract(epoch FROM statement_timestamp()) * 1000))
           AND event IN (${Prisma.join(events)})
           AND (${actor}::text IS NULL OR actor=${actor}) AND (${event}::text IS NULL OR event=${event})
           ${correlation ? Prisma.sql`AND lower(audit."correlationId")=${correlation}` : Prisma.empty}

@@ -1,17 +1,27 @@
 -- FR-ADM-008, FR-AUD-007, NFR-PRV-004. Configure expiry for new AI run audit records.
 ALTER TABLE public."AuditEvent"
-  ADD COLUMN "aiExpiresAt" timestamptz(3),
   ADD CONSTRAINT "AuditEvent_ai_deadline"
-    CHECK ("aiExpiresAt">("occurredAt" AT TIME ZONE 'UTC'));
-CREATE INDEX "AuditEvent_ai_expiry_idx" ON public."AuditEvent" ("customerId","aiExpiresAt",id)
-  WHERE "aiExpiresAt" IS NOT NULL;
+    CHECK (NOT (detail ? 'aiRetentionDeadlineMs') OR (
+      event IN (
+        'project_update.response.interpretation_started', 'project_update.response.interpreted',
+        'project_update.response.interpretation_dispatch_blocked', 'project_update.response.interpretation_result_withheld',
+        'leadership.draft.started', 'leadership.draft.finished',
+        'ai.reply_provider.check_started', 'ai.reply_provider.checked'
+      )
+      AND jsonb_typeof(detail->'aiRetentionDeadlineMs') IS NOT DISTINCT FROM 'number'
+      AND (detail->'aiRetentionDeadlineMs') > to_jsonb(extract(epoch FROM ("occurredAt" AT TIME ZONE 'UTC')) * 1000)
+    ));
+CREATE INDEX "AuditEvent_ai_expiry_idx" ON public."AuditEvent" ("customerId",(detail->'aiRetentionDeadlineMs'),id)
+  WHERE jsonb_typeof(detail->'aiRetentionDeadlineMs')='number';
 
 CREATE FUNCTION public.set_ai_audit_deadline()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
   retention text := nullif(current_setting('pdaa.ai_audit_retention_hours',true),'');
 BEGIN
-  NEW."aiExpiresAt" := NULL;
+  IF jsonb_typeof(NEW.detail)='object' THEN
+    NEW.detail := NEW.detail - 'aiRetentionDeadlineMs';
+  END IF;
   IF retention IS NOT NULL AND NEW.event IN (
     'project_update.response.interpretation_started', 'project_update.response.interpreted',
     'project_update.response.interpretation_dispatch_blocked', 'project_update.response.interpretation_result_withheld',
@@ -21,7 +31,11 @@ BEGIN
     IF (CASE WHEN retention ~ '^[1-9][0-9]{0,4}$' THEN retention::integer > 87600 ELSE true END) THEN
       RAISE EXCEPTION 'Invalid AI audit retention window' USING ERRCODE='22023';
     END IF;
-    NEW."aiExpiresAt" := (NEW."occurredAt" AT TIME ZONE 'UTC') + make_interval(hours=>retention::integer);
+    IF jsonb_typeof(NEW.detail) IS DISTINCT FROM 'object' THEN
+      RAISE EXCEPTION 'AI activity audit detail must be an object' USING ERRCODE='22023';
+    END IF;
+    NEW.detail := NEW.detail || jsonb_build_object('aiRetentionDeadlineMs',
+      (extract(epoch FROM ((NEW."occurredAt" AT TIME ZONE 'UTC') + make_interval(hours=>retention::integer))) * 1000)::bigint);
   END IF;
   RETURN NEW;
 END $$;
@@ -36,7 +50,9 @@ BEGIN
     AND session_user = 'pdaa_worker'
     AND current_user <> session_user
     AND (
-      (current_user = 'pdaa_migrate' AND OLD."aiExpiresAt" <= clock_timestamp())
+      (current_user = 'pdaa_migrate'
+        AND jsonb_typeof(OLD.detail->'aiRetentionDeadlineMs')='number'
+        AND (OLD.detail->'aiRetentionDeadlineMs') <= to_jsonb(extract(epoch FROM clock_timestamp()) * 1000))
       OR (OLD.event IN ('health.assessment.created','health.assessment.redacted')
         AND OLD.detail ? 'healthAssessmentId')
       OR (
@@ -93,8 +109,9 @@ BEGIN
 
   WITH expired AS (
     SELECT a.id FROM public."AuditEvent" a
-    WHERE a."customerId"=target_customer AND a."aiExpiresAt"<=cutoff
-    ORDER BY a."aiExpiresAt",a.id LIMIT 500 FOR UPDATE OF a SKIP LOCKED
+    WHERE a."customerId"=target_customer AND jsonb_typeof(a.detail->'aiRetentionDeadlineMs')='number'
+      AND (a.detail->'aiRetentionDeadlineMs') <= to_jsonb(extract(epoch FROM cutoff) * 1000)
+    ORDER BY a.detail->'aiRetentionDeadlineMs',a.id LIMIT 500 FOR UPDATE OF a SKIP LOCKED
   )
   DELETE FROM public."AuditEvent" a USING expired
   WHERE a."customerId"=target_customer AND a.id=expired.id;

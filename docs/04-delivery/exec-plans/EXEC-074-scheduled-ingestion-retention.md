@@ -220,8 +220,8 @@ operator can set `PDAA_AI_AUDIT_RETENTION_HOURS` to a whole number from 1
 to 87600 in the customer Compose environment. It applies to new audit
 records for reply interpretation, leadership drafting and provider checks.
 An unset window leaves new audit records on the existing policy. Changes
-apply to future records. The database captures each deadline and continues
-to protect the record from normal mutation. Provider checks record PostgreSQL
+apply to future records. The database records each deadline in the immutable
+audit detail and protects it from normal mutation. Provider checks record PostgreSQL
 time in UTC before the deadline is calculated.
 
 Scoped workflow audit searches hide expired AI records before cleanup. An

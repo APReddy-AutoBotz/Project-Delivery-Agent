@@ -1050,7 +1050,7 @@ try {
         row.event === "ai.reply_provider.check_started" || row.event === "ai.reply_provider.checked");
       assert.equal(checks.length, 4);
       for (const row of checks)
-        assert.equal(row.aiExpiresAt, new Date(Date.parse(row.occurredAt) + 86_400_000).toISOString());
+        assert.equal(row.detail.aiRetentionDeadlineMs, Date.parse(row.occurredAt) + 86_400_000);
     }
     save("backup-state", backupState);
   } else if (phase === "failed-upgrade") {
