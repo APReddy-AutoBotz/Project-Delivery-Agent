@@ -66,7 +66,7 @@ jobs:
           if-no-files-found: error
   xlsx-customer-bridge:
     needs: change-scope
-    if: needs.change-scope.outputs.scope != 'evidence-only'
+    if: needs.change-scope.outputs.scope == 'application' || needs.change-scope.outputs.scope == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -192,7 +192,7 @@ jobs:
       - if: always()
         run: docker compose down
   verify:
-    needs: [change-scope, code-checks, database-and-browser, xlsx-isolation]
+    needs: [change-scope, code-checks, database-and-browser, xlsx-isolation, xlsx-customer-bridge, production-boundary]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -205,29 +205,37 @@ jobs:
           CODE_RESULT: ${{ needs.code-checks.result }}
           DATABASE_AND_BROWSER_RESULT: ${{ needs.database-and-browser.result }}
           XLSX_ISOLATION_RESULT: ${{ needs.xlsx-isolation.result }}
+          CUSTOMER_BRIDGE_RESULT: ${{ needs.xlsx-customer-bridge.result }}
+          PRODUCTION_BOUNDARY_RESULT: ${{ needs.production-boundary.result }}
         run: |
           test "$CHANGE_SCOPE_RESULT" = success
+          expected_native=success
+          expected_decoder=success
+          expected_packaged=success
           case "$GITHUB_EVENT_NAME/$CHANGE_SCOPE" in
             pull_request/evidence-only)
-              test "$CODE_RESULT" = skipped
-              test "$DATABASE_AND_BROWSER_RESULT" = skipped
-              test "$XLSX_ISOLATION_RESULT" = skipped
+              expected_native=skipped
+              expected_decoder=skipped
+              expected_packaged=skipped
+              ;;
+            pull_request/native-test)
+              expected_decoder=skipped
+              expected_packaged=skipped
               ;;
             pull_request/application)
-              test "$CODE_RESULT" = success
-              test "$DATABASE_AND_BROWSER_RESULT" = success
-              test "$XLSX_ISOLATION_RESULT" = skipped
+              expected_decoder=skipped
               ;;
-            */full)
-              test "$CODE_RESULT" = success
-              test "$DATABASE_AND_BROWSER_RESULT" = success
-              test "$XLSX_ISOLATION_RESULT" = success
-              ;;
+            */full) ;;
             *) exit 1 ;;
           esac
+          test "$CODE_RESULT" = "$expected_native"
+          test "$DATABASE_AND_BROWSER_RESULT" = "$expected_native"
+          test "$XLSX_ISOLATION_RESULT" = "$expected_decoder"
+          test "$CUSTOMER_BRIDGE_RESULT" = "$expected_packaged"
+          test "$PRODUCTION_BOUNDARY_RESULT" = "$expected_packaged"
   production-boundary:
     needs: change-scope
-    if: needs.change-scope.outputs.scope != 'evidence-only'
+    if: needs.change-scope.outputs.scope == 'application' || needs.change-scope.outputs.scope == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:

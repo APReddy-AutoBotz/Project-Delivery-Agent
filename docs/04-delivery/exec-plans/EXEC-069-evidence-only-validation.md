@@ -11,8 +11,8 @@ runs the classifier from the tested base commit and checks the exact
 prospective merge parents. Bases without the classifier use all Foundation
 checks.
 
-The documentation workflow validates these records. An application pull
-request can skip only the standalone XLSX isolation job. This job stages its
+The documentation workflow validates these records. A pull request that changes
+application code can skip only the standalone XLSX isolation job. This job stages its
 own parser, deployment files and workbook fixtures. An existing regular-file
 edit to API, web, data or domain source, non-fixture tests, the generated
 OpenAPI or a file in the evidence-only scope cannot change that decoder context.
@@ -21,9 +21,19 @@ browser and database. Changes outside the application list, including
 build inputs, dependency files, decoder code and fixtures, run every job.
 Additions, removals, mode changes and uncertain comparisons also run every job.
 
+Existing regular-file edits limited to the three native engagement,
+escalation and invitation HTTP test files, with optional evidence edits, run
+the code and database/browser jobs. These files run through the native
+database suite. The packaged acceptance image copies application packages
+and its own acceptance scripts. The customer Excel bridge uses its own
+fixtures. Neither packaged job consumes these three files, so both are
+skipped on that pull request path. Mixed application or build changes use
+their existing scope, and every main push still runs the packaged jobs.
+
 Main retains every check and packaged release evidence. The Foundation
 aggregate job requires a successful classification and checks its expected
-code, database/browser and XLSX isolation results for each path. Code checks
+code, database/browser, XLSX isolation, customer bridge and production
+results for each path. Code checks
 build the workspace once and then type-check the same workspace packages
 against that build. Standalone `pnpm typecheck` still prepares its own inputs.
 
