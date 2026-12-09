@@ -102,6 +102,7 @@ const releases = [
   ["IngestionXlsxHead"],
   ["IngestionXlsxContext"],
   ["ConnectorPageDispatch", "SourceObservationWitness", "SourceAdmissionBindingRevision", "SourceAdmissionCommand"],
+  ["ProjectReportContent"],
 ];
 export function assertBusinessTableInventory(names) {
   assert.deepEqual([...names].sort(), releases.flat().sort());
@@ -112,7 +113,7 @@ export function assertUpgradeInventory(receipt, prefix) {
   assert.equal(receipt.priorMigrationCount, prefix);
   const oldTables = releases.slice(0, prefix).flat().sort();
   const addedTables = releases.slice(prefix).flat().sort();
-  assert.equal(receipt.businessTableCount, 93);
+  assert.equal(receipt.businessTableCount, 94);
   assert.deepEqual(receipt.scheduleHealthPolicyTables, [
     "ScheduleHealthPolicyRevision",
   ]);

@@ -153,6 +153,39 @@ deadlines while the tab stays open. Reverting the paired web and API change
 restores the prior view behavior. The stored retention policy, cleanup job
 and audit records require no migration.
 
+## Project report content retention
+
+For Issue #14, FR-ADM-008, FR-AUD-007, FR-RPT-009 and NFR-PRV-004, store
+new customer project report bodies separately from the audit event that
+identifies the snapshot. Manual saves and scheduled freezes keep the same
+snapshot, author, approval and delivery identities. The audit records the
+body digest. Reads check the digest, the stored deadline and existing
+project and source access. A report that compares against a retained
+snapshot inherits its earlier deadline, when applicable.
+
+The hourly worker deletes at most 500 expired bodies for its installed
+customer, recording one count for a changed batch. The API can read and
+insert bodies and has no grant to update or delete them. Approval and
+delivery receipts remain readable through the existing audit paths.
+Restored bodies past their saved deadline are withheld before the worker
+resumes. The customer's backup policy governs existing backup files and
+downloaded reports.
+
+Set `PDAA_REPORT_RETENTION_HOURS` in the customer Compose environment
+to a whole number from 1 to 87600 for newly saved project reports. An
+unset value leaves new reports without a report-specific deadline, except
+where their comparison evidence expires. Policy changes apply to future
+saves, preserving deadlines already recorded. The migration leaves legacy
+snapshot bodies inside earlier immutable audit records. Keep those records
+under the existing audit policy.
+
+Apply the additive migration before starting the matching API and worker.
+Verify manual and scheduled snapshot reads, expiry before cleanup, preserved
+approval and delivery history, and the worker's role and audited batch.
+Keep the new reader in a forward fix if the database has saved separated
+report bodies. For an unsuccessful upgrade, use the matching application
+and database backup through the existing quarantined recovery procedure.
+
 ## Configure retention and check cleanup
 
 Open **Platform & access** and choose **Load retention policy** in the panel

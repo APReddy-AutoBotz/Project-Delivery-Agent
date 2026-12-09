@@ -71,7 +71,7 @@ export async function verifyFoundationUpgrade(
 ) {
   guard();
   assert([1, 2, 3, 4, 5, 6].includes(priorCount));
-  assert.equal(migrations.length, 51);
+  assert.equal(migrations.length, 52);
   assert.equal(migrations[39].name, "202611230001_delivery_concern");
   assert.equal(migrations[40].name, "202611280001_scrum_master_role");
   assert.equal(migrations[41].name, "202611280002_canonical_work_item_capacity");
@@ -552,6 +552,7 @@ export async function verifyFoundationUpgrade(
       "ProjectUpdateResponse", "ProjectUpdateRequestContent", "ProjectUpdateResponseContent",
       "IngestionProjectReassessment",
       "IngestionCsvHead", "IngestionCsvContext", "IngestionXlsxHead", "IngestionXlsxContext",
+      "ProjectReportContent",
     ];
     const emptyAddedTables = addedTables.filter(
       (table) => ![

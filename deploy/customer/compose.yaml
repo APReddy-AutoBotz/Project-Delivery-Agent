@@ -38,6 +38,7 @@ services:
       <<: *environment
       PDAA_DB_USER: pdaa_api
       PDAA_DB_PASSWORD_FILE: /run/secrets/api-password
+      PROJECT_REPORT_RETENTION_HOURS: ${PDAA_REPORT_RETENTION_HOURS:-}
     secrets: [database-ca.crt, identity-ca.crt, encryption-key, api-password]
   worker:
     <<: *runtime

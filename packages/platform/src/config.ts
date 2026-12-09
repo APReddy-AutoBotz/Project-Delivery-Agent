@@ -48,6 +48,10 @@ const schema = z.object({
   PROJECT_UPDATE_SERVICE_SUBJECT: z.string().min(1).max(256).optional(),
   PROJECT_REPORT_SCHEDULE_FILE: z.string().min(1).optional(),
   PROJECT_REPORT_TASK_KEYS_FILE: z.string().min(1).optional(),
+  PROJECT_REPORT_RETENTION_HOURS: z.preprocess(
+    (value) => value === "" ? undefined : value,
+    z.string().regex(/^[1-9][0-9]{0,4}$/u).transform(Number).pipe(z.int().min(1).max(87600)).optional(),
+  ),
   INTERNAL_API_URL: z.url().optional(),
   JIRA_OAUTH_CLIENT_ID: z.string().min(1).optional(),
   JIRA_OAUTH_CLIENT_SECRET: z.string().min(1).optional(),

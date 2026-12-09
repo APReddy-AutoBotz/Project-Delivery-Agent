@@ -18,6 +18,9 @@ const runKinds = {
   "project_update.content.retention_batch": { label: "Project updates", counts: {
     purgedCount: ["Request and reply bodies purged", 1, 100],
   } },
+  "project_report.content.purged": { label: "Project reports", counts: {
+    purgedCount: ["Report bodies purged", 1, 500],
+  } },
 } as const satisfies Record<ScheduledRetentionRuns[number]["event"], {
   label: string; counts: Record<string, readonly [label: string, minimum: number, maximum: number]>;
 }>;
@@ -43,8 +46,10 @@ function decodeRuns(value: unknown): Run[] {
         !counts || typeof counts !== "object" || Array.isArray(counts))
       throw new Error("Invalid retention run");
     const kind = runKinds[event as keyof typeof runKinds];
+    const prefix = event === "health.retention.purged" ? "health-retention"
+      : event === "ingestion.content.purged" ? "ingestion-retention" : "report-retention";
     const matches = event === "project_update.content.retention_batch" ? operationUuid.test(correlationId)
-      : correlationId === `${event === "health.retention.purged" ? "health-retention" : "ingestion-retention"}:${workerJobId}`;
+      : correlationId === `${prefix}:${workerJobId}`;
     const definitions = Object.entries(kind.counts);
     if (!matches || Object.keys(counts).length !== definitions.length) throw new Error("Invalid retention run");
     const total = definitions.map(([name, [label, minimum, maximum]]) => {

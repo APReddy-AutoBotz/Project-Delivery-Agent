@@ -19,7 +19,7 @@ import {
   canonicalFixture,
   canonicalTables,
 } from "../scripts/acceptance/canonical-projects.mjs";
-import { leadershipDraftRevision, type Actor } from "../packages/domain/src/index.js";
+import { leadershipDraftRevision, scheduledReportAuditEvents, type Actor } from "../packages/domain/src/index.js";
 import type { Prisma } from "../packages/data/src/generated/prisma/client.js";
 import { decodePmQueue } from "../apps/web/src/pm-queue-decoder.js";
 const url = process.env.PDAA_DATABASE_URL!;
@@ -107,6 +107,73 @@ afterAll(async () => {
   await app?.close();
   await db.$disconnect();
 });
+
+it("INT-PRV-002: expires saved project report bodies and keeps their audit records", async () => {
+  const leader: Actor = { customerId, subject: "report-retention-" + randomUUID(), roles: ["leadership"] };
+  const creator = { ...manager, subject: "report-manager-" + randomUUID() };
+  const reportPortfolio = randomUUID();
+  await db.portfolio.create({ data: { id: reportPortfolio, customerId, name: "Synthetic report retention portfolio" } });
+  await grant(leader, reportPortfolio);
+  await grant(creator, reportPortfolio);
+  const project = await repository.createProject(creator, { ...canonicalFixture(reportPortfolio), code: "REPORT-RETENTION" }, randomUUID());
+  const unrendered = await repository.createProject(creator, { ...canonicalFixture(reportPortfolio), code: "EXPIRED-FREEZE" }, randomUUID());
+  const schedule = { customerId, portfolioId: reportPortfolio, serviceSubject: leader.subject, dayOfMonth: 1, hourUtc: 0 };
+  const apiDatabase = { $transaction: (operation: (tx: Prisma.TransactionClient) => Promise<unknown>, options: unknown) =>
+    db.$transaction(async (tx) => { await tx.$executeRawUnsafe("SET LOCAL ROLE pdaa_api"); return operation(tx); }, options as never) };
+  const updates = new DatabaseProjectUpdateRepository(
+    apiDatabase as never, null, null, undefined, false, undefined, undefined, schedule, undefined, undefined, 24,
+  );
+  const reportingPeriod = new Date().toISOString().slice(0, 7);
+  const job = { projectId: project.id, reportingPeriod };
+  const frozen = await updates.prepareScheduledProjectReport(schedule, job, randomUUID(), "320");
+  if (!frozen) throw new Error("Scheduled report was not frozen");
+  expect(frozen.contentExpiresAt).toBe(new Date(Date.parse(frozen.draft.asOf) + 24 * 3_600_000).toISOString());
+  const expiredJob = { projectId: unrendered.id, reportingPeriod };
+  expect(await updates.planScheduledProjectReports(schedule)).toEqual(expect.arrayContaining([job, expiredJob]));
+  // Model a prior freeze whose body was purged before a render completed.
+  const expiredAt = new Date(Date.parse(frozen.draft.asOf) - 60_000);
+  await db.auditEvent.create({ data: {
+    customerId, actor: leader.subject, event: scheduledReportAuditEvents.frozen, correlationId: randomUUID(),
+    occurredAt: new Date(+expiredAt - 24 * 3_600_000),
+    detail: { ...expiredJob, actorKind: "worker", jobId: "319", contentDigest: "a".repeat(64), contentExpiresAt: expiredAt.toISOString() },
+  } });
+  expect(await updates.planScheduledProjectReports(schedule)).toEqual([job]);
+  expect(await updates.prepareScheduledProjectReport(schedule, expiredJob, randomUUID(), "323")).toBeNull();
+  const receipt = { ...job, snapshotId: frozen.snapshotId, sha256: "a".repeat(64), byteLength: 1024 };
+  await updates.recordScheduledProjectReport(schedule, receipt, randomUUID(), "320");
+  expect(await updates.planScheduledProjectReports(schedule)).toEqual([]);
+  expect((await updates.projectManagementSnapshot(leader, project.id, "scheduled")).contentExpiresAt)
+    .toBe(frozen.contentExpiresAt);
+
+  const draft = await updates.projectManagementDraft(leader, project.id);
+  const manual = await updates.saveProjectManagementSnapshot(leader, project.id, draft, randomUUID());
+  expect(manual.contentExpiresAt).toBe(new Date(Date.parse(manual.draft.asOf) + 24 * 3_600_000).toISOString());
+  const saved = await db.auditEvent.findUniqueOrThrow({ where: { id: receipt.snapshotId }, select: { detail: true } });
+  expect(saved.detail).toMatchObject({ contentDigest: expect.stringMatching(/^[0-9a-f]{64}$/u), contentExpiresAt: frozen.contentExpiresAt });
+  expect(saved.detail).not.toHaveProperty("draft");
+
+  // Exercise the clock boundary against the owned fixture.
+  await db.projectReportContent.update({ where: { snapshotId: receipt.snapshotId }, data: { expiresAt: new Date(0) } });
+  await expect(updates.projectManagementSnapshot(leader, project.id, "scheduled")).rejects.toMatchObject({ code: "DENIED" });
+  expect(await updates.prepareScheduledProjectReport(schedule, job, randomUUID(), "320")).toBeNull();
+  const purgeReports = (jobId: string) => db.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe('SET SESSION AUTHORIZATION "pdaa_worker"');
+    try {
+      const [batch] = await tx.$queryRaw<{ count: number }[]>`
+        SELECT public.purge_expired_project_report_content(${customerId}::uuid,${jobId}::text) AS count`;
+      return batch?.count;
+    } finally { await tx.$executeRawUnsafe("RESET SESSION AUTHORIZATION"); }
+  });
+  expect(await purgeReports("321")).toBe(1);
+  expect(await purgeReports("322")).toBe(0);
+  expect(await db.projectReportContent.findUnique({ where: { snapshotId: receipt.snapshotId } })).toBeNull();
+  expect(await updates.projectManagementSnapshot(leader, project.id, manual.snapshotId)).toEqual(manual);
+  expect(await db.auditEvent.findUniqueOrThrow({ where: { id: receipt.snapshotId }, select: { detail: true } })).toEqual(saved);
+  expect(await new DatabaseProjectRepository(db).listScheduledRetentionRuns({
+    customerId, subject: "retention-operator", roles: ["system_admin"],
+  })).toContainEqual(expect.objectContaining({ event: "project_report.content.purged", workerJobId: "321", counts: { purgedCount: 1 } }));
+});
+
 it("FR-AUD-004: leadership draft audit completion is bound to the authorized run", async () => {
   const auditPortfolio = randomUUID();
   const creator = { ...manager, subject: "draft-manager-" + randomUUID() };

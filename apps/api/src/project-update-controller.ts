@@ -300,7 +300,7 @@ export class ProjectUpdateController {
     const snapshotId = snapshot.data;
     if (snapshotId) {
       const saved = await this.run(() => this.repository.projectManagementSnapshot(actor, projectId, snapshotId));
-      return snapshotId === "scheduled" ? this.renderManagementDraft(saved.draft) : this.renderSavedManagementReport(saved);
+      return this.renderSavedManagementReport(saved, snapshotId !== "scheduled");
     }
     return this.renderManagementDraft(await this.run(() => this.repository.projectManagementDraft(actor, projectId)));
   }
@@ -390,8 +390,11 @@ export class ProjectUpdateController {
     return this.run(() => this.repository.atlasCommentAudit(actor, this.projectId(rawId), search.data));
   }
 
-  private renderSavedManagementReport(saved: ProjectManagementSnapshot) {
-    return this.renderManagementDraft(saved.draft, saved.snapshotId, saved.approval, saved.delivery);
+  private async renderSavedManagementReport(saved: ProjectManagementSnapshot, identify = true) {
+    const report = await this.renderManagementDraft(saved.draft, identify ? saved.snapshotId : undefined, saved.approval, saved.delivery);
+    if (!saved.contentExpiresAt) return report;
+    if (Date.parse(saved.contentExpiresAt) <= Date.now()) throw new HttpException("", 404);
+    return projectManagementDraftOutputSchema.parse({ ...report, contentExpiresAt: saved.contentExpiresAt });
   }
 
   private async renderManagementDraft(draft: ProjectManagementDraft, snapshotId?: string,

@@ -70,6 +70,7 @@ export type ProjectReportApproval = z.infer<typeof projectReportApprovalSchema>;
 export const projectManagementSnapshotSchema = z.strictObject({
   snapshotId: z.uuid(),
   draft: projectManagementDraftSchema,
+  contentExpiresAt: z.iso.datetime().optional(),
   approval: projectReportApprovalSchema.optional(),
   delivery: projectReportDeliverySchema.optional(),
 });
@@ -79,6 +80,7 @@ export const projectManagementSnapshotSelectorSchema = z.union([z.uuid(), z.enum
 export const projectManagementDraftOutputSchema = z.strictObject({
   draft: projectManagementDraftSchema,
   snapshotId: z.uuid().optional(),
+  contentExpiresAt: z.iso.datetime().optional(),
   approval: projectReportApprovalSchema.optional(),
   delivery: projectReportDeliverySchema.optional(),
   highlights: z.array(z.string().min(1).max(400)).min(1).max(4),

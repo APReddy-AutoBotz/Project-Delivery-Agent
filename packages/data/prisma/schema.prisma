@@ -42,6 +42,7 @@ model Project {
   facts ProjectFact[]
   authorityPolicies AuthorityPolicy[]
   raidReopenReceipts RaidReopenReceipt[]
+  reportContent ProjectReportContent[]
   @@unique([customerId, code])
   @@unique([customerId, id])
 }
@@ -73,8 +74,18 @@ model AuditEvent {
   scalarReconciliationRequests ScalarReconciliationRequest[]
   scalarReconciliationChecks ScalarReconciliationCheck[]
   scalarReconciliationAssignments ScalarReconciliationAssignment[]
+  reportContent ProjectReportContent[]
   @@unique([customerId, id], map: "AuditEvent_customer_key")
   @@index([customerId, occurredAt])
+}
+model ProjectReportContent {
+  snapshotId String @id @db.Uuid
+  customerId String @db.Uuid
+  projectId String @db.Uuid
+  draft Json
+  expiresAt DateTime? @db.Timestamptz(3)
+  snapshot AuditEvent @relation(fields: [customerId, snapshotId], references: [customerId, id], onDelete: Restrict, onUpdate: Restrict, map: "ProjectReportContent_snapshot_fkey")
+  project Project @relation(fields: [customerId, projectId], references: [customerId, id], onDelete: Restrict, onUpdate: Restrict, map: "ProjectReportContent_project_fkey")
 }
 model ConnectorCredential {
   id String @id @default(uuid()) @db.Uuid

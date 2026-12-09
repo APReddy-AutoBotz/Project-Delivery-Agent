@@ -241,7 +241,8 @@ it("loads core portfolio data during scheduled Jira synchronization and report g
     expect(receipt.byteLength).toBeGreaterThan(0);
     const frozen = await db.auditEvent.findUniqueOrThrow({ where: { id: receipt.snapshotId },
       select: { detail: true, correlationId: true } });
-    expect(frozen.detail).toMatchObject({ actorKind: "worker", jobId });
+    expect(frozen.detail).toMatchObject({ actorKind: "worker", jobId, contentDigest: expect.stringMatching(/^[a-f0-9]{64}$/u) });
+    expect(frozen.detail).not.toHaveProperty("draft");
     expect(frozen.correlationId).not.toBe(rendered.correlationId);
     expect(await db.connectorTaskReceipt.count({ where: { nonce: { in: [frozen.correlationId, rendered.correlationId] } } })).toBe(0);
     const reportUrl = `${origin}/api/projects/${receipt.projectId}/management-draft?snapshotId=scheduled`;
@@ -250,7 +251,8 @@ it("loads core portfolio data during scheduled Jira synchronization and report g
     expect(preview.status).toBe(200);
     const output = await preview.json();
     expect(output.snapshotId).toBeUndefined();
-    expect(output.draft).toEqual((frozen.detail as { draft: unknown }).draft);
+    const archived = await db.projectReportContent.findUniqueOrThrow({ where: { snapshotId: receipt.snapshotId } });
+    expect(output.draft).toEqual(archived.draft);
     expect(output.powerpointBase64).toMatch(/^UEsDB/);
     const completePath = "/internal/project-reports/complete";
     for (const [sha256, status] of [[receipt.sha256, 200], ["0".repeat(64), 409]] as const) {

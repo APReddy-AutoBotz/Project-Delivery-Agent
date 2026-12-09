@@ -18,6 +18,7 @@ const roles = ["pdaa_api", "pdaa_worker", "pdaa_backup", "pdaa_migrate"];
 const retentionFunctions = [
   "public.purge_expired_ingestion_proposal_content(uuid,text)",
   "public.purge_expired_health_retention(uuid,text)",
+  "public.purge_expired_project_report_content(uuid,text)",
 ];
 const ingestionPolicyHook = "public.shorten_ingestion_proposal_retention()";
 const retentionPolicyFunctions = [
@@ -109,6 +110,10 @@ async function privateBoundary(pool, presentRoles) {
     for (const privilege of ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER", "MAINTAIN"])
       assert.equal((await pool.query("SELECT has_table_privilege($1,'public.\"IngestionProjectReassessment\"',$2) AS allowed", [role, privilege])).rows[0].allowed,
         role === "pdaa_api" && ["SELECT", "INSERT"].includes(privilege) || role === "pdaa_backup" && privilege === "SELECT", role + "/" + privilege);
+    for (const privilege of ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"])
+      assert.equal((await pool.query("SELECT has_table_privilege($1,'public.\"ProjectReportContent\"',$2) AS allowed", [role, privilege])).rows[0].allowed,
+        role === "pdaa_api" && ["SELECT", "INSERT"].includes(privilege) || role === "pdaa_backup" && privilege === "SELECT",
+        role + "/ProjectReportContent/" + privilege);
     for (const { column_name } of columns)
       assert.equal((await pool.query("SELECT has_column_privilege($1,'public.\"IngestionProjectReassessment\"',$2,'UPDATE') AS allowed", [role, column_name])).rows[0].allowed,
         role === "pdaa_api" && controls.has(column_name), role + "/UPDATE/" + column_name);
@@ -155,7 +160,7 @@ export async function verifyIngestionRoleBootstrap(sourceUrl) {
   const url = new URL(sourceUrl);
   assert(["127.0.0.1", "localhost"].includes(url.hostname)); assert.equal(url.pathname, "/postgres");
   const creator = new Pool({ connectionString: url.toString() });
-  const migrations = readMigrations("packages/data/prisma/migrations"); assert.equal(migrations.length, 51);
+  const migrations = readMigrations("packages/data/prisma/migrations"); assert.equal(migrations.length, 52);
   try {
     assert.deepEqual((await creator.query("SELECT datname FROM pg_database ORDER BY datname")).rows.map((row) => row.datname), ["postgres", "template0", "template1"]);
     assert.deepEqual(await currentRoles(creator), []);
@@ -252,7 +257,7 @@ export async function verifyIngestionRoleBootstrap(sourceUrl) {
       } finally { await pool.end(); }
     }
     return { rolesAbsentBeforeAnyBootstrap: true, rolelessDatabase: first, partialRoleDatabase: second,
-      partialRoles: ["pdaa_api"], cleanAndRepeatPassed: true, migrationCount: migrations.length, businessTables: 93,
+      partialRoles: ["pdaa_api"], cleanAndRepeatPassed: true, migrationCount: migrations.length, businessTables: 94,
       publicPrivilegesDenied: true, finiteAclAfterLaterBootstrap: true, retainedDatabases: true };
   } finally { await creator.end(); }
 }

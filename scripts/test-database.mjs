@@ -170,6 +170,7 @@ try {
     "IngestionProjectReassessment",
     "IngestionCsvHead", "IngestionCsvContext", "IngestionXlsxHead", "IngestionXlsxContext",
     "ScheduleHealthPolicyRevision",
+    "ProjectReportContent",
   ];
   assert.deepEqual(
     tables.map((row) => row.tablename).sort(),
@@ -891,7 +892,7 @@ if (fullRun) writeFileSync(
       ],
       engagementStorage,
       engagementStorageTables: ["ProjectUpdateEngagement","ProjectUpdateStage","ProjectUpdateOutbox","ProjectUpdateDispatchAttempt"],
-      businessTables: 93,
+      businessTables: 94,
       ingestionReassessmentTables: ["IngestionProjectReassessment"],
       healthAssessmentRetentionChecks: "passed",
       authorityRepositoryChecks: "passed",
