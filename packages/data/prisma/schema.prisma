@@ -1454,6 +1454,7 @@ model ProjectUpdatePolicyRevision {
   escalationRecipientSubject String? @db.VarChar(256)
   leadEscalationAfterBusinessDays Int? @db.SmallInt
   leadEscalationRecipientSubject String? @db.VarChar(256)
+  emailStages String[] @default([])
   quietHoursStartLocal String? @db.VarChar(5)
   quietHoursEndLocal String? @db.VarChar(5)
   changedBy String @db.VarChar(256)

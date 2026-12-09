@@ -16,7 +16,8 @@
   "dependencies": {
     "@pdaa/domain": "workspace:*",
     "zod": "4.6.6",
-    "jose": "6.2.12"
+    "jose": "6.2.12",
+    "nodemailer": "10.6.4"
   },
   "files": [
     "dist"

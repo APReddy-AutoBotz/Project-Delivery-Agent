@@ -55,7 +55,7 @@ const env = { ...process.env, NODE_ENV: "development", AUTH_MODE: "development",
   APP_ORIGIN: "http://localhost:5174", INTERNAL_API_URL: "http://127.0.0.1:3002",
   ENCRYPTION_KEY: randomBytes(32).toString("base64"), SESSION_SECRET: randomBytes(48).toString("base64url"),
   SHADOW_MODE: "false" };
-// The synthetic rehearsal must not load the operator's Jira or AI profiles.
+// The synthetic rehearsal ignores the operator's external integrations.
 const integrationSettings = new Set([
   "CONNECTOR_TASK_KEYS_FILE",
   "CREDENTIAL_KEYRING_FILE",
@@ -67,6 +67,7 @@ const integrationSettings = new Set([
   "PDAA_LEADERSHIP_DRAFT_FILE",
   "PDAA_REPLY_INTERPRETATION_FILE",
   "PDAA_REPLY_PROVIDER_CATALOG_FILE",
+  "PROJECT_UPDATE_SMTP_FILE",
 ]);
 for (const key of Object.keys(env)) {
   if (integrationSettings.has(key.toUpperCase())) delete env[key];

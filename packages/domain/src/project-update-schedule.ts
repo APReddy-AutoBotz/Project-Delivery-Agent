@@ -34,6 +34,20 @@ export const projectUpdateTimeZoneSchema = z.string().min(1).max(64).refine((zon
 export const projectUpdateNamedTimeZoneSchema = projectUpdateTimeZoneSchema
   .refine((zone) => !/^[-+\u2212]/u.test(zone), "A named IANA time zone is required");
 
+const notificationStageKindSchema = z.enum(["REQUEST", "REMINDER", "ESCALATION"]);
+const notificationChannelSchema = z.enum(["IN_APP", "EMAIL"]);
+
+export function projectUpdateEmailStageOptions(cadence: {
+  reminderBusinessDayOffsets: readonly number[];
+  escalationAfterBusinessDays: number;
+  leadEscalation?: { afterBusinessDays: number };
+}): string[] {
+  const stages = ["REQUEST", ...cadence.reminderBusinessDayOffsets.map((days) => "REMINDER:" + days)];
+  if (cadence.escalationAfterBusinessDays > 0) stages.push("PM_ESCALATION");
+  if (cadence.leadEscalation) stages.push("LEAD_ESCALATION");
+  return stages;
+}
+
 export const projectUpdateCadenceFieldsSchema = z.strictObject({
   reminderBusinessDayOffsets: z.array(z.number().int().min(1).max(90)).max(8),
   escalationAfterBusinessDays: z.number().int().min(0).max(90),
@@ -44,6 +58,7 @@ export const projectUpdateCadenceFieldsSchema = z.strictObject({
   }).optional(),
   quietHoursStartLocal: projectUpdateLocalTimeSchema.nullable(),
   quietHoursEndLocal: projectUpdateLocalTimeSchema.nullable(),
+  emailStages: z.array(z.string().min(1).max(20)).max(11).optional(),
 }).superRefine((value, context) => {
   for (let index = 1; index < value.reminderBusinessDayOffsets.length; index += 1) {
     if (value.reminderBusinessDayOffsets[index]! <= value.reminderBusinessDayOffsets[index - 1]!) {
@@ -75,6 +90,14 @@ export const projectUpdateCadenceFieldsSchema = z.strictObject({
     context.addIssue({ code: "custom", path: ["leadEscalation", "afterBusinessDays"],
       message: "Team-lead escalation must follow the configured PM escalation" });
   }
+  if (value.emailStages) {
+    const allowed = new Set(projectUpdateEmailStageOptions(value));
+    for (const [index, stage] of value.emailStages.entries()) {
+      if (!allowed.delete(stage))
+        context.addIssue({ code: "custom", path: ["emailStages", index],
+          message: "Select email at most once for each configured stage" });
+    }
+  }
   const hasStart = value.quietHoursStartLocal !== null;
   const hasEnd = value.quietHoursEndLocal !== null;
   if (hasStart !== hasEnd ||
@@ -87,6 +110,18 @@ export const projectUpdateCadenceFieldsSchema = z.strictObject({
   }
 });
 export type ProjectUpdateCadenceFields = z.infer<typeof projectUpdateCadenceFieldsSchema>;
+
+export function projectUpdateStageChannel(
+  cadence: Pick<ProjectUpdateCadenceFields, "emailStages" | "escalationAfterBusinessDays">,
+  kind: z.infer<typeof notificationStageKindSchema>,
+  offsetBusinessDays: number,
+): z.infer<typeof notificationChannelSchema> {
+  let stage: string = kind;
+  if (kind === "REMINDER") stage = "REMINDER:" + offsetBusinessDays;
+  if (kind === "ESCALATION")
+    stage = offsetBusinessDays === cadence.escalationAfterBusinessDays ? "PM_ESCALATION" : "LEAD_ESCALATION";
+  return cadence.emailStages?.includes(stage) ? "EMAIL" : "IN_APP";
+}
 
 export const projectUpdateSchedulePreviewInputSchema = z.strictObject({
   assessmentId: z.uuid(),
@@ -112,12 +147,13 @@ export const projectUpdateSchedulePreviewInputSchema = z.strictObject({
 export type ProjectUpdateSchedulePreviewInput = z.infer<typeof projectUpdateSchedulePreviewInputSchema>;
 
 const scheduleEventSchema = z.strictObject({
-  kind: z.enum(["REQUEST", "REMINDER", "ESCALATION"]),
+  kind: notificationStageKindSchema,
   offsetBusinessDays: z.number().int().min(0).max(90),
   recipientSubject: canonicalSubjectSchema,
   scheduledAt: instant,
   localAt: localDateTime,
   utcOffset: z.string().regex(/^(?:[+-](?:0\d|1[0-3]):[0-5]\d|[+-]14:00)$/),
+  channel: notificationChannelSchema.optional(),
 });
 export const projectUpdateSchedulePreviewSchema = z.strictObject({
   assessmentId: z.uuid(),
@@ -428,7 +464,9 @@ export function previewProjectUpdateSchedule(value: unknown): ProjectUpdateSched
     sourceTimeBasis: input.sourceTimeBasis,
     logicalDueAt: input.logicalDueAt,
     requestEligibleAt: schedule[0]!.scheduledAt,
-    events: schedule,
+    events: schedule.map((stage) => input.cadence.emailStages === undefined ? stage : {
+      ...stage, channel: projectUpdateStageChannel(input.cadence, stage.kind, stage.offsetBusinessDays),
+    }),
   });
 }
 

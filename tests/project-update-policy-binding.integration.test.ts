@@ -44,11 +44,16 @@ it("reuses only the same revision and supersedes an old policy after explicit re
   expect(repeatedBefore.obligation!.id).toBe(priorId);
 
   await updates.setPolicy(administrator, project.id, {
-    ...change, expectedRevision: 1, reminderBusinessDayOffsets: [1],
+    ...change, expectedRevision: 1, reminderBusinessDayOffsets: [1], emailStages: ["REMINDER:1"],
   }, randomUUID());
   expect((await db.projectUpdateObligation.findUniqueOrThrow({ where: { id: priorId } })).state).toBe("OPEN");
   const reassessed = await updates.assess(administrator, project.id, randomUUID());
   expect(reassessed.policy.revision).toBe(2);
+  expect(reassessed.policy.emailStages).toEqual(["REMINDER:1"]);
+  const preview = await updates.schedulePreview(administrator, project.id);
+  expect(preview.events.map(({ kind, channel }) => [kind, channel])).toEqual([
+    ["REQUEST", "IN_APP"], ["REMINDER", "EMAIL"],
+  ]);
   expect(reassessed.obligation?.id).not.toBe(priorId);
   const ended = await db.projectUpdateObligation.findUniqueOrThrow({ where: { id: priorId } });
   expect(ended.state).toBe("SUPERSEDED");
@@ -65,4 +70,16 @@ it("reuses only the same revision and supersedes an old policy after explicit re
   expect((await db.projectUpdateObligation.findUniqueOrThrow({
     where: { id: current.id },
   })).assessmentId).toBe(current.assessmentId);
+  const unchangedChannel = await updates.setPolicy(administrator, project.id, {
+    ...change, expectedRevision: 2, reminderBusinessDayOffsets: [1],
+  }, randomUUID());
+  expect(unchangedChannel.emailStages).toEqual(["REMINDER:1"]);
+  const withoutReminder = await updates.setPolicy(administrator, project.id, {
+    ...change, expectedRevision: 3,
+  }, randomUUID());
+  expect(withoutReminder.emailStages).toBeUndefined();
+  const revisions = await db.projectUpdatePolicyRevision.findMany({
+    where: { customerId, projectId: project.id }, orderBy: { revision: "asc" }, select: { emailStages: true },
+  });
+  expect(revisions.map(({ emailStages }) => emailStages)).toEqual([[], ["REMINDER:1"], ["REMINDER:1"], []]);
 });

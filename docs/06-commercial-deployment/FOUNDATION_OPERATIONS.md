@@ -73,8 +73,21 @@ Use the maintenance operations image with the same explicit customer target and
 mounted credentials as provisioning. Run `update-issuance-status` to obtain the
 current revision and epoch. Prepare an operator-controlled JSON file outside Git,
 mounted read-only at `PROJECT_UPDATE_CAPTURE_FILE` in both API and operations.
-Add `-f deploy/customer/update-capture.yaml` to the composition, and set
-`PDAA_UPDATE_CAPTURE_FILE` to the absolute host path of this file:
+Add `-f deploy/customer/update-capture.yaml` to the composition. Set
+`PDAA_INTERNAL_API_URL` to the private HTTPS gateway that forwards the signed
+`/internal/project-updates/scan`, `/internal/project-updates/process` and
+`/internal/project-updates/purge` requests to the API. The worker must trust
+its certificate and hostname. Set `PDAA_UPDATE_SERVICE_SUBJECT` to the scoped
+service identity used for project reads and source access. Set
+`PDAA_UPDATE_TASK_KEYS_FILE` and `PDAA_UPDATE_ZONES_FILE` to absolute paths of
+operator-owned JSON files. The key ring contains `currentKeyId` and `keys`.
+Use a dedicated random key of at least 32 bytes, encoded as base64url, for
+signed update tasks. The zones file contains `customerId`,
+`customerTimeZone` and `recipientTimeZones` entries with `subject` and
+`timeZone`. Use named IANA zones and an empty array when no individual time
+zones are configured.
+
+Set `PDAA_UPDATE_CAPTURE_FILE` to the absolute host path of this file:
 
 ```json
 {
@@ -99,7 +112,7 @@ alone cannot enable issuance. PMO approval of a new capture generation remains a
 separate application action.
 
 Optionally set `responseChoices` to one to 12 distinct single-line replies
-of 200 characters or fewer. Current authorized owners can select one or
+of 200 characters or fewer. Current authorized recipients can select one or
 write their own response, including when correcting an earlier reply. A
 selection records the configured wording as unconfirmed and uses the same
 access, retention and review rules as free text. Update the mounted configuration
@@ -112,6 +125,43 @@ and records an immutable audit. Existing invitation links and response retries
 become invalid. After any rotation, obtain status again and update the mounted
 configuration before explicit enable. A PMO must explicitly replace pending
 stages from the prior epoch to create a fresh request; prior receipts remain.
+
+## Email update notifications
+
+Add `-f deploy/customer/update-email.yaml` alongside the capture overlay
+after the customer approves the relay, sender and recipient mapping. Set
+`PDAA_UPDATE_SMTP_FILE` to the absolute host path of the operator-controlled
+secret file. The overlay mounts the file only in the API.
+
+```json
+{
+  "customerId": "10000000-0000-4000-8000-000000000001",
+  "host": "smtp.example.invalid",
+  "port": 587,
+  "encryption": "STARTTLS",
+  "from": "delivery-updates@example.invalid",
+  "recipients": [
+    { "subject": "configured-owner-subject", "address": "configured-owner@example.invalid" }
+  ]
+}
+```
+
+Use `TLS` for implicit TLS. Add an `authentication` object with `username` and
+`password` when the relay requires credentials. The API verifies the relay
+certificate. Configure the approved HTTPS application origin and match each
+recipient's current identity subject to one approved mailbox. Keep the file
+outside Git. The cadence editor selects email for individual stages.
+Existing in-app stages use the capture path.
+
+The workflow audit records relay acceptance or an unresolved handoff. To
+investigate uncertainty, search the approved relay logs with the audit
+outbox ID using the Message-ID format
+`<update-{outboxId}@{application-origin-host}>`. The worker quarantines an
+expired handoff and never resends that attempt. A temporary relay rejection
+or a confirmed stop before handoff can retry after five minutes while the
+invitation remains valid, with at most three handoff attempts. The
+authenticated recipient can still use an active invitation. Use installation
+or project shadow to stop further mail while investigating.
 
 ## Scheduled management drafts
 

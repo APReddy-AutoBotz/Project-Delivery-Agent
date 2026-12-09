@@ -36,7 +36,7 @@ const entries = await Promise.all(
       throw new Error(`Cannot verify ${item.name}@${item.version}`);
     const meta = await response.json();
     if (
-      !["MIT", "Apache-2.0", "ISC", "BSD-2-Clause", "BSD-3-Clause"].includes(
+      !["MIT", "MIT-0", "Apache-2.0", "ISC", "BSD-2-Clause", "BSD-3-Clause"].includes(
         meta.license,
       )
     )

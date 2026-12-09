@@ -9,6 +9,10 @@ export const projectDispatchAuditEvents = [
   "project_update.stage.deferred",
   "project_update.stage.suppressed",
   "project_update.stage.captured",
+  "project_update.stage.handed_off",
+  "project_update.stage.sent",
+  "project_update.stage.handoff_unverified",
+  "project_update.stage.retry_scheduled",
 ] as const;
 
 export const scheduledReassessmentAuditEvents = [
@@ -84,6 +88,11 @@ export const projectWorkflowAuditPageSchema = z.strictObject({
     connectorJob: z.strictObject({
       id: z.uuid(),
       outcome: z.enum(["PAGE_COMMITTED", "CURSOR_RESET"]),
+    }).optional(),
+    emailHandoff: z.strictObject({
+      outboxId: z.uuid(),
+      outcome: z.enum(["ACCEPTED", "REJECTED", "RETRYABLE", "UNKNOWN", "BLOCKED"]),
+      retryAt: z.iso.datetime({ precision: 3 }).optional(),
     }).optional(),
   })).max(projectReportAuditPageSize),
 });

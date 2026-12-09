@@ -38,3 +38,32 @@ it("requires the existing signed service configuration", () => {
   expect(() => loadConfig({ ...env, PROJECT_UPDATE_TASK_KEYS_FILE: undefined, PROJECT_UPDATE_SERVICE_SUBJECT: undefined }))
     .toThrow(/^Engagement processing requires project update task authentication$/);
 });
+it("NFR-SCL-001: uses a customer-bound SMTP file for up to 200 unique approved recipients", () => {
+  const capture = join(directory, "capture.json"), smtp = join(directory, "smtp.json");
+  const customerId = env.CUSTOMER_ID;
+  const recipients = Array.from({ length: 200 }, (_, index) => ({
+    subject: "customer-identity-provider-subject-" + index,
+    address: "approved-project-recipient-" + index + "@example.invalid",
+  }));
+  const configuration = { customerId, host: "smtp.example.invalid", port: 587, encryption: "STARTTLS",
+    from: "updates@example.invalid", recipients };
+  const settings = { ...env, PROJECT_UPDATE_CAPTURE_FILE: capture, PROJECT_UPDATE_SMTP_FILE: smtp };
+  try {
+    writeFileSync(zones, JSON.stringify({ customerId, customerTimeZone: "UTC", recipientTimeZones: [] }));
+    writeFileSync(capture, JSON.stringify({ customerId, mode: "CAPTURE",
+      issuanceEpoch: "20000000-0000-4000-8000-000000000001", invitationLifetimeSeconds: 3600,
+      contentRetentionSeconds: 86400, responseReviewerSubjects: [] }));
+    const serialized = JSON.stringify(configuration);
+    expect(Buffer.byteLength(serialized, "utf8")).toBeGreaterThan(16384);
+    writeFileSync(smtp, serialized);
+    const loaded = loadConfig({ ...settings, CONNECTOR_TASK_KEYS_FILE: undefined });
+    expect(loaded.projectUpdateMail?.recipients).toEqual(recipients);
+    expect(loaded.connectorTaskKeys).toBeNull();
+    expect(loaded.projectUpdateTaskKeys?.currentKeyId).toBe("test");
+    writeFileSync(smtp, JSON.stringify({ ...configuration, customerId: "20000000-0000-4000-8000-000000000001" }));
+    expect(() => loadConfig(settings)).toThrow(/^SMTP requires approved customer routing/);
+  } finally {
+    unlinkSync(capture);
+    unlinkSync(smtp);
+  }
+});

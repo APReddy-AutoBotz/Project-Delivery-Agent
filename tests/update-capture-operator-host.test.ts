@@ -19,11 +19,25 @@ function fixture(shadow="true") {
  const docker=(args:string[])=>{
   const command=args.at(-1)!;calls.push(command);
   if(args.includes("--mount")){expect(args).toContain("none");expect(args).toContain("1000:1000");expect(args).toContain("--read-only");expect(args).toContain("owned:operations");writeFileSync(join(directory,"project-update-capture"),"",{flag:"wx"});return "";}
-  if(args.includes("--format")){expect(args).toContain("--profile");expect(args[args.indexOf("--profile")+1]).toBe("operations");return JSON.stringify({services:Object.fromEntries(["api","operations"].map(service=>[service,{environment:{SHADOW_MODE:shadow,PROJECT_UPDATE_CAPTURE_FILE:"/run/secrets/project-update-capture"},secrets:[{source:"project-update-capture"}]}]))});}
+  if (args.includes("--format")) {
+   expect(args).toContain("deploy/customer/update-email.yaml");
+   expect(args[args.indexOf("--profile") + 1]).toBe("operations");
+   const capture = { PROJECT_UPDATE_CAPTURE_FILE: "/run/secrets/project-update-capture" };
+   const task = { PROJECT_UPDATE_TASK_KEYS_FILE: "/run/secrets/project-update-task-keys", INTERNAL_API_URL: "https://gateway:8443" };
+   const secrets = (...names: string[]) => names.map(source => ({ source }));
+   return JSON.stringify({ services: {
+    api: { environment: { ...capture, ...task, SHADOW_MODE: shadow,
+     PROJECT_UPDATE_ZONES_FILE: "/run/secrets/project-update-zones", PROJECT_UPDATE_SMTP_FILE: "/run/secrets/project-update-smtp" },
+     secrets: secrets("project-update-capture", "project-update-task-keys", "project-update-zones", "project-update-smtp") },
+    worker: { environment: task, secrets: secrets("project-update-task-keys") },
+    operations: { environment: capture, secrets: secrets("project-update-capture") },
+   } });
+  }
   if(command==="update-issuance-status")return JSON.stringify({operation:command,result:++statusCount===1?gate:statusCount===2?enabled:disabled});
   if(command==="enable-update-issuance")return JSON.stringify({operation:command,result:enabled});
   if(command==="disable-update-issuance")return JSON.stringify({operation:command,result:disabled});
-  if(args.includes("--entrypoint"))return JSON.stringify({captureConfigurationLoaded:true,shadowMode:true,networkStarted:false});
+  if (args.includes("--entrypoint")) return args.includes("worker") ? "signed worker configuration loaded without network"
+   : JSON.stringify({ captureConfigurationLoaded: true, smtpConfigurationLoaded: true, shadowMode: true, networkStarted: false });
   return "";
  };
  const compose=(...args:string[])=>["compose","-f","deploy/acceptance/compose.yaml","-p","owned-run",...args];
@@ -33,6 +47,8 @@ function fixture(shadow="true") {
 it("requires quarantine denial before fixture promotion and ends with packaged disable",()=>{
  const f=fixture();const receipt=f.run();expect(receipt.explicitPackagedEnable).toBe(true);expect(receipt.explicitPackagedDisable).toBe(true);
  expect(receipt.apiNetworkStarted).toBe(false);
+ expect(receipt.packagedWorkerConfigurationLoaded).toBe(true);
+ expect(receipt.packagedSmtpConfigurationLoaded).toBe(true);
  expect(readFileSync(join(f.directory,"project-update-capture"),"utf8")).toBe("");
  expect(existsSync(join(f.directory+"-capture-overlay","project-update-capture"))).toBe(true);expect(f.calls.findIndex(call=>call.includes("writeFileSync"))).toBeLessThan(f.calls.indexOf("json"));
  expect(f.calls.indexOf("capture-overlay-quarantine-denied")).toBeLessThan(f.calls.indexOf("operator-promote"));
