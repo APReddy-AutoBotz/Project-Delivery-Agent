@@ -17,6 +17,16 @@ export type Policy = {
   changedBy: string;
   changedAt: string;
 };
+export function isProjectPolicyTimeZone(value: unknown): value is string {
+  if (typeof value !== "string" || !value.length || value.length > 64) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value }).format(0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Fail closed on malformed policy snapshots before using them as a write base.
 // This is a local presentation boundary, not a replacement for API validation.
 export function decodePolicy(value: unknown, projectId: string): Policy | null {
@@ -44,15 +54,13 @@ export function decodePolicy(value: unknown, projectId: string): Policy | null {
   if (Object.keys(policy).sort().join("\0") !== expected.sort().join("\0") || policy.projectId !== projectId ||
       typeof policy.key !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$/.test(policy.key) ||
       !integer(policy.revision, 1, 2147483647) || !integer(policy.freshnessWindowSeconds, 1, 315360000) ||
-      typeof policy.timeZone !== "string" || !policy.timeZone.length || policy.timeZone.length > 64 ||
+      !isProjectPolicyTimeZone(policy.timeZone) ||
       !text(policy.responsibleSubject) || !text(policy.changedBy) || !instant(policy.changedAt) ||
       typeof policy.scheduledScanEnabled !== "boolean" || !Array.isArray(policy.requiredFacts) ||
       policy.requiredFacts.length < 1 || policy.requiredFacts.length > 100 || !Array.isArray(policy.reminderBusinessDayOffsets) ||
       policy.reminderBusinessDayOffsets.length > 8 || !integer(policy.escalationAfterBusinessDays, 0, 90) ||
       !(policy.escalationRecipientSubject === null || text(policy.escalationRecipientSubject)) ||
       !localTime(policy.quietHoursStartLocal) || !localTime(policy.quietHoursEndLocal)) throw new Error("Reporting policy is unavailable.");
-  try { new Intl.DateTimeFormat("en-US", { timeZone: policy.timeZone }).format(0); }
-  catch { throw new Error("Reporting policy is unavailable."); }
   for (const fact of policy.requiredFacts) {
     if (!fact || typeof fact !== "object" || Array.isArray(fact) || Object.keys(fact).sort().join(",") !== "factType,label") throw new Error("Reporting policy is unavailable.");
     const row = fact as Record<string, unknown>;

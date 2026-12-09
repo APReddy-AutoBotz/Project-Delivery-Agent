@@ -1,10 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { projectUpdateNamedTimeZoneSchema } from "@pdaa/domain";
 import { Button, Message, TextField } from "./components.js";
 import type { RequestFn } from "./canonical-project.js";
 import { ProjectUpdateCaptureHistory } from "./project-update-response.js";
-import { decodePolicy, type Policy } from "./project-update-policy-decoder.js";
+import { decodePolicy, isProjectPolicyTimeZone, type Policy } from "./project-update-policy-decoder.js";
 import { projectPolicyWrites } from "./project-policy-write-registry.js";
 
 type RequiredFact = { factType: string; label: string };
@@ -207,8 +206,8 @@ export function ProjectUpdates({
     event.preventDefault();
     if (busy || operation.current || writeState !== "available" || operationEpoch.current !== renderedOperationEpoch || draftEpoch.current !== renderedDraftEpoch ||
         projectPolicyWrites.snapshot() !== writeVersion || !current() || draftRevision === null || currentRevision() !== draftRevision || !isCurrentScope()) return;
-    const zone = projectUpdateNamedTimeZoneSchema.safeParse(timeZone.trim());
-    if (!zone.success) {
+    const zone = timeZone.trim();
+    if (/^[-+\u2212]/u.test(zone) || !isProjectPolicyTimeZone(zone)) {
       setIsError(true);
       setMessage("Enter a named IANA time zone, such as Asia/Kolkata or UTC.");
       return;
@@ -227,7 +226,7 @@ export function ProjectUpdates({
       const payload = {
         expectedRevision: draftRevision,
         freshnessWindowSeconds: Number(windowSeconds),
-        timeZone: zone.data,
+        timeZone: zone,
         requiredFacts,
         responsibleSubject: owner.trim(),
         scheduledScanEnabled,
