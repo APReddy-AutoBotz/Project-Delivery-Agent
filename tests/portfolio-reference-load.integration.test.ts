@@ -59,7 +59,9 @@ it("loads core portfolio data during scheduled Jira synchronization and report g
   } };
   const canonical = new DatabaseCanonicalProjectRepository(db);
   const projects = new DatabaseProjectRepository(db);
-  const updates = new DatabaseProjectUpdateRepository(db, null, null, undefined, false, undefined, undefined, reportSchedule);
+  const updates = new DatabaseProjectUpdateRepository(
+    db, null, null, undefined, false, undefined, undefined, reportSchedule, undefined, undefined, 24,
+  );
   const nonces = new DatabaseConnectorRuntimeRepository(db, new CredentialKeyRingVault(config.credentialKeys));
   let app: Awaited<ReturnType<typeof createApp>>["app"] | undefined;
   const processes: { child: ChildProcess; exited: Promise<unknown> }[] = [];
@@ -241,7 +243,8 @@ it("loads core portfolio data during scheduled Jira synchronization and report g
     expect(receipt.byteLength).toBeGreaterThan(0);
     const frozen = await db.auditEvent.findUniqueOrThrow({ where: { id: receipt.snapshotId },
       select: { detail: true, correlationId: true } });
-    expect(frozen.detail).toMatchObject({ actorKind: "worker", jobId });
+    expect(frozen.detail).toMatchObject({ actorKind: "worker", jobId, contentDigest: expect.stringMatching(/^[a-f0-9]{64}$/u) });
+    expect(frozen.detail).not.toHaveProperty("draft");
     expect(frozen.correlationId).not.toBe(rendered.correlationId);
     expect(await db.connectorTaskReceipt.count({ where: { nonce: { in: [frozen.correlationId, rendered.correlationId] } } })).toBe(0);
     const reportUrl = `${origin}/api/projects/${receipt.projectId}/management-draft?snapshotId=scheduled`;
@@ -250,7 +253,9 @@ it("loads core portfolio data during scheduled Jira synchronization and report g
     expect(preview.status).toBe(200);
     const output = await preview.json();
     expect(output.snapshotId).toBeUndefined();
-    expect(output.draft).toEqual((frozen.detail as { draft: unknown }).draft);
+    const archived = await db.projectReportContent.findUniqueOrThrow({ where: { snapshotId: receipt.snapshotId } });
+    expect(output.draft).toEqual(archived.draft);
+    expect(output.contentExpiresAt).toBe(new Date(Date.parse(output.draft.asOf) + 24 * 3_600_000).toISOString());
     expect(output.powerpointBase64).toMatch(/^UEsDB/);
     const completePath = "/internal/project-reports/complete";
     for (const [sha256, status] of [[receipt.sha256, 200], ["0".repeat(64), 409]] as const) {
@@ -262,6 +267,33 @@ it("loads core portfolio data during scheduled Jira synchronization and report g
       await response.body?.cancel();
     }
     expect(await db.auditEvent.count({ where: { ...reportScope, detail: { path: ["snapshotId"], equals: receipt.snapshotId } } })).toBe(1);
+
+    const liveDraft = await updates.projectManagementDraft(reviewer, receipt.projectId);
+    const liveReport = await updates.saveProjectManagementSnapshot(reviewer, receipt.projectId, liveDraft, randomUUID());
+    expect(liveReport.contentExpiresAt).toBe(new Date(Date.parse(liveReport.draft.asOf) + 24 * 3_600_000).toISOString());
+
+    // Elapse one stored deadline in the owned fixture without waiting for the hourly job.
+    await db.projectReportContent.update({ where: { snapshotId: receipt.snapshotId }, data: { expiresAt: new Date(0) } });
+    expect((await fetch(reportUrl, { headers: await auth(reviewer) })).status).toBe(404);
+    const purgeReports = (jobId: string) => db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET SESSION AUTHORIZATION "pdaa_worker"');
+      try {
+        const [batch] = await tx.$queryRaw<{ count: number }[]>`
+          SELECT public.purge_expired_project_report_content(${customerId}::uuid,${jobId}::text) AS count`;
+        return batch?.count;
+      } finally {
+        await tx.$executeRawUnsafe("RESET SESSION AUTHORIZATION");
+      }
+    });
+    expect(await purgeReports("321")).toBe(1);
+    expect(await purgeReports("322")).toBe(0);
+    expect(await db.projectReportContent.findUnique({ where: { snapshotId: receipt.snapshotId } })).toBeNull();
+    expect((await updates.projectManagementSnapshot(reviewer, receipt.projectId, liveReport.snapshotId)).draft)
+      .toEqual(liveReport.draft);
+    expect(await db.auditEvent.findUniqueOrThrow({ where: { id: receipt.snapshotId }, select: { detail: true } }))
+      .toEqual({ detail: frozen.detail });
+    expect(await projects.listScheduledRetentionRuns({ customerId, subject: "retention-operator", roles: ["system_admin"] }))
+      .toEqual([expect.objectContaining({ event: "project_report.content.purged", workerJobId: "321", counts: { purgedCount: 1 } })]);
 
     const legacyCorrelation = randomUUID();
     const legacy = await db.auditEvent.create({ data: { ...reportScope, correlationId: legacyCorrelation,

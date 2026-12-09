@@ -24,7 +24,7 @@ export const projectReportJobSchema = z.strictObject({
 export type ProjectReportJob = z.infer<typeof projectReportJobSchema>;
 
 export const projectReportJobPlanSchema = z.array(projectReportJobSchema).max(200);
-export const preparedProjectReportSchema = projectManagementSnapshotSchema.pick({ snapshotId: true, draft: true });
+export const preparedProjectReportSchema = projectManagementSnapshotSchema.pick({ snapshotId: true, draft: true, contentExpiresAt: true });
 export type PreparedProjectReport = z.infer<typeof preparedProjectReportSchema>;
 
 export const projectReportRenderReceiptSchema = projectReportJobSchema.extend({

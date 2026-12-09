@@ -169,7 +169,7 @@ const storedScheduledReportReceipt = projectReportRenderReceiptSchema.extend({
 });
 const { draftSaved: projectReportSavedEvent, approvalRequested: projectReportRequestedEvent,
   decisionRecorded: projectReportDecidedEvent, delivered: projectReportDeliveredEvent } = projectReportEvents;
-const savedProjectReportDetail = z.strictObject({ projectId: z.uuid(), draft: projectManagementDraftSchema });
+const storedProjectReportContentDigest = z.string().regex(/^[0-9a-f]{64}$/u);
 const storedProjectReportRequest = projectReportApprovalRequestSchema.extend({ projectId: z.uuid(), approver: canonicalSubjectSchema });
 const storedProjectReportDecision = projectReportDecisionSchema.extend({ projectId: z.uuid() });
 const storedProjectReportDelivery = projectReportVersionSchema.extend({
@@ -563,6 +563,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     private readonly reportSchedule: ProjectReportSchedule | null = null,
     private readonly outboundShadow?: Pick<DatabaseOutboundShadow, "blocks">,
     private readonly mail?: ProjectUpdateMailSender,
+    private readonly reportRetentionHours?: number,
   ) {
     this.authority = new DatabaseAuthorityRepository(db);
     this.zones = zones ? projectUpdateZoneConfigurationSchema.parse(zones) : null;
@@ -3848,6 +3849,13 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
             WHERE a."customerId"=p."customerId" AND a.actor=${schedule.serviceSubject}
               AND a.event=${scheduledReportRenderedEvent} AND a.detail->>'projectId'=p.id::text
               AND a.detail->>'reportingPeriod'=${reportingPeriod})
+          AND NOT EXISTS (SELECT 1 FROM public."AuditEvent" a
+            WHERE a."customerId"=p."customerId" AND a.actor=${schedule.serviceSubject}
+              AND a.event=${scheduledReportDraftEvent} AND a.detail->>'projectId'=p.id::text
+              AND a.detail->>'reportingPeriod'=${reportingPeriod} AND a.detail ? 'contentDigest'
+              AND NOT EXISTS (SELECT 1 FROM public."ProjectReportContent" c
+                WHERE c."customerId"=p."customerId" AND c."projectId"=p.id AND c."snapshotId"=a.id
+                  AND (c."expiresAt" IS NULL OR c."expiresAt">clock_timestamp())))
         ORDER BY p.id LIMIT 200`;
       return projectReportJobPlanSchema.parse(projects.map(({ projectId }) => ({ projectId, reportingPeriod })));
     }, "ReadCommitted");
@@ -3870,18 +3878,19 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       where: { customerId, actor: author, event, AND: [
         { detail: { path: ["projectId"], equals: job.projectId } },
         { detail: { path: ["reportingPeriod"], equals: job.reportingPeriod } },
-      ] }, select: { id: true, detail: true },
+      ] }, select: { id: true, detail: true, occurredAt: true },
     });
   }
 
   private async readableScheduledReportDraft(tx: Tx, actor: Actor, job: ProjectReportJob, author = actor.subject) {
     const saved = await this.findScheduledProjectReport(tx, actor.customerId, author, job, scheduledReportDraftEvent);
-    if (!saved) return null;
-    const draft = projectManagementDraftSchema.parse(safeObject.parse(saved.detail).draft);
-    if (draft.projectId !== job.projectId || draft.reportingPeriod !== job.reportingPeriod)
+    if (!saved) return undefined;
+    const snapshot = await this.readSavedReportContent(tx, actor.customerId, job.projectId, saved);
+    if (!snapshot) return null;
+    if (snapshot.draft.reportingPeriod !== job.reportingPeriod)
       throw new ProjectUpdateError("DENIED");
-    await this.authorizeSavedReportInputs(tx, actor, author, draft);
-    return { snapshotId: saved.id, draft };
+    await this.authorizeSavedReportInputs(tx, actor, author, snapshot.draft);
+    return snapshot;
   }
 
   async prepareScheduledProjectReport(schedule: ProjectReportSchedule, job: ProjectReportJob, correlationId: string, jobId?: string) {
@@ -3891,12 +3900,11 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       if (this.scheduledReportPeriod(schedule, await this.now(tx)) !== job.reportingPeriod ||
           await this.findScheduledProjectReport(tx, actor.customerId, actor.subject, job, scheduledReportRenderedEvent)) return null;
       const prior = await this.readableScheduledReportDraft(tx, actor, job);
-      if (prior) return prior;
+      if (prior !== undefined) return prior;
       const draft = await this.currentProjectManagementDraft(tx, actor, job.projectId);
       if (draft.reportingPeriod !== job.reportingPeriod) return null;
-      const snapshot = await this.recordProjectAuditEvent(tx, actor, scheduledReportDraftEvent, correlationId,
-        { ...job, actorKind: jobId ? "worker" : "service", jobId, draft }, new Date(draft.asOf));
-      return { snapshotId: snapshot.id, draft };
+      return this.persistReportContent(tx, actor, scheduledReportDraftEvent, correlationId, draft,
+        { ...job, actorKind: jobId ? "worker" : "service", jobId });
     }, "ReadCommitted");
   }
 
@@ -3946,11 +3954,57 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         ...(snapshotId && { id: snapshotId }), detail: { path: ["projectId"], equals: projectId } },
       orderBy: [{ occurredAt: "desc" }, { id: "desc" }], select: { id: true, detail: true, occurredAt: true },
     });
-    if (!saved) return null;
-    const { projectId: savedProjectId, draft } = savedProjectReportDetail.parse(saved.detail);
-    if (savedProjectId !== projectId || draft.projectId !== projectId || draft.asOf !== iso(saved.occurredAt))
+    return saved ? this.readSavedReportContent(tx, customerId, projectId, saved) : null;
+  }
+
+  private async readSavedReportContent(tx: Tx, customerId: string, projectId: string,
+    saved: { id: string; detail: unknown; occurredAt: Date }): Promise<ProjectManagementSnapshot | null> {
+    const detail = safeObject.parse(saved.detail);
+    if (detail.projectId !== projectId) throw new ProjectUpdateError("UNAVAILABLE");
+    let payload = detail.draft;
+    let expiresAt: Date | null = null;
+    if (detail.contentDigest !== undefined) {
+      const digest = storedProjectReportContentDigest.parse(detail.contentDigest);
+      const savedDeadline = z.iso.datetime().optional().parse(detail.contentExpiresAt);
+      const [stored] = await tx.$queryRaw<{ draft: unknown; expiresAt: Date | null }[]>`
+        SELECT draft,"expiresAt" FROM public."ProjectReportContent"
+        WHERE "customerId"=${customerId}::uuid AND "projectId"=${projectId}::uuid AND "snapshotId"=${saved.id}::uuid
+          AND ("expiresAt" IS NULL OR "expiresAt">clock_timestamp())`;
+      if (!stored) return null;
+      if (hash(stored.draft) !== digest || (stored.expiresAt ? iso(stored.expiresAt) : undefined) !== savedDeadline)
+        throw new ProjectUpdateError("UNAVAILABLE");
+      payload = stored.draft;
+      expiresAt = stored.expiresAt;
+    }
+    const draft = projectManagementDraftSchema.parse(payload);
+    if (draft.projectId !== projectId || draft.asOf !== iso(saved.occurredAt))
       throw new ProjectUpdateError("UNAVAILABLE");
-    return projectManagementSnapshotSchema.parse({ snapshotId: saved.id, draft });
+    return projectManagementSnapshotSchema.parse({
+      snapshotId: saved.id, draft, ...(expiresAt && { contentExpiresAt: iso(expiresAt) }),
+    });
+  }
+
+  private async persistReportContent(tx: Tx, actor: Actor,
+    event: typeof projectReportSavedEvent | typeof scheduledReportDraftEvent, correlationId: string,
+    draft: ProjectManagementDraft, detail: Prisma.InputJsonObject): Promise<ProjectManagementSnapshot> {
+    const createdAt = new Date(draft.asOf);
+    const deadline = this.reportRetentionHours === undefined ? null
+      : new Date(+createdAt + this.reportRetentionHours * 3_600_000);
+    const previousSnapshotId = draft.digest?.previousReport?.snapshotId;
+    const previous = previousSnapshotId
+      ? await this.savedProjectManagementSnapshot(tx, actor.customerId, draft.projectId, actor.subject, previousSnapshotId)
+      : null;
+    if (previousSnapshotId && !previous) throw new ProjectUpdateError("CONFLICT");
+    const previousDeadline = previous?.contentExpiresAt ? new Date(previous.contentExpiresAt) : null;
+    const expiresAt = previousDeadline && (!deadline || previousDeadline < deadline) ? previousDeadline : deadline;
+    if (expiresAt && expiresAt <= await this.now(tx)) throw new ProjectUpdateError("CONFLICT");
+    const contentExpiresAt = expiresAt ? iso(expiresAt) : undefined;
+    const saved = await this.recordProjectAuditEvent(tx, actor, event, correlationId,
+      { ...detail, contentDigest: hash(draft), ...(contentExpiresAt && { contentExpiresAt }) }, createdAt);
+    await tx.projectReportContent.create({
+      data: { snapshotId: saved.id, customerId: actor.customerId, projectId: draft.projectId, draft, expiresAt },
+    });
+    return { snapshotId: saved.id, draft, ...(contentExpiresAt && { contentExpiresAt }) };
   }
 
   private async authorizeSavedReportFreshness(tx: Tx, leader: Actor,
@@ -4129,9 +4183,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       const previous = await this.savedProjectManagementSnapshot(tx, leader.customerId, projectId, leader.subject);
       if (previous && hash({ ...previous.draft, asOf: draft.asOf }) === hash(draft))
         return this.projectReportWithApproval(tx, leader, previous);
-      const saved = await this.recordProjectAuditEvent(tx, leader, projectReportSavedEvent, correlationId,
-        { projectId, draft }, new Date(draft.asOf));
-      return projectManagementSnapshotSchema.parse({ snapshotId: saved.id, draft });
+      return this.persistReportContent(tx, leader, projectReportSavedEvent, correlationId, draft, { projectId });
     }, "ReadCommitted");
   }
 

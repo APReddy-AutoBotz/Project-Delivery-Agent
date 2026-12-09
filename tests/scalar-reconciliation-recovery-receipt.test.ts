@@ -37,8 +37,8 @@ function receipt() {
   return {
     customerId,
     persistence: {
-      businessTableCount: 93,
-      migrationCount: 51,
+      businessTableCount: 94,
+      migrationCount: 52,
       scalarReconciliationTables: [
         "ScalarReconciliationRequest",
         "ScalarReconciliationCheck",
@@ -153,12 +153,12 @@ it("FR-EVD-012: rejects an always-restricted original and owner-role application
 
 it("NFR-REL-001/002: rejects receipts without the additive validator migration", () => {
   const { persistence, customerId } = receipt();
-  for (const migrationCount of [0, 7, 8, 9, 10, 11, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 52]) {
+  for (const migrationCount of [0, 7, 8, 9, 10, 11, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 53]) {
     const changed = structuredClone(persistence);
     changed.migrationCount = migrationCount;
     expect(() => assertScalarRecoveryReceipt(changed, customerId)).toThrow();
   }
-  for (const businessTableCount of [78, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 94]) {
+  for (const businessTableCount of [78, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 95]) {
     const changed = structuredClone(persistence);
     changed.businessTableCount = businessTableCount;
     expect(() => assertScalarRecoveryReceipt(changed, customerId)).toThrow();

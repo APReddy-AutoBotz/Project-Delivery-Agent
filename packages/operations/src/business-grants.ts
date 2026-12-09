@@ -91,6 +91,23 @@ export async function applyBusinessTableGrants(client: Pick<Client, "query">) {
     GRANT SELECT,INSERT ON "ConnectorCredential" TO pdaa_api;
     GRANT UPDATE (envelope,"keyId",revision,state,"rotationOperationId","rotationDeadline","auditEventId","changedBy") ON "ConnectorCredential" TO pdaa_api;
     GRANT SELECT,INSERT ON "AuditEvent" TO pdaa_api;
+    DO $report_retention_acl$
+    DECLARE
+      purge regprocedure := to_regprocedure('public.purge_expired_project_report_content(uuid,text)');
+    BEGIN
+      IF to_regclass('public."ProjectReportContent"') IS NOT NULL THEN
+        IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid=purge AND p.prosecdef
+          AND p.proowner=to_regrole('pdaa_migrate')
+          AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp','TimeZone=UTC']) THEN
+          RAISE EXCEPTION 'Invalid report retention function boundary';
+        END IF;
+        GRANT SELECT,INSERT ON public."ProjectReportContent" TO pdaa_api;
+        REVOKE ALL ON FUNCTION public.purge_expired_project_report_content(uuid,text) FROM PUBLIC,pdaa_api,pdaa_worker,pdaa_backup;
+        GRANT EXECUTE ON FUNCTION public.purge_expired_project_report_content(uuid,text) TO pdaa_worker;
+      ELSIF purge IS NOT NULL THEN
+        RAISE EXCEPTION 'Missing report content table';
+      END IF;
+    END $report_retention_acl$;
     GRANT SELECT ON "ServiceHeartbeat" TO pdaa_api;
     GRANT SELECT,INSERT,UPDATE ON "ServiceHeartbeat" TO pdaa_worker;
     GRANT SELECT,INSERT ON "ProjectFact","FactSource","FactSourceAccess","FactEvidence","ProjectFactVersion","FactAppendReceipt" TO pdaa_api;

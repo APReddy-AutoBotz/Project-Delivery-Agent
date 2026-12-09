@@ -483,7 +483,7 @@ try {
           milestonePersistenceTables,
           milestoneReconciliationTables,
           scalarReconciliationTables,
-          businessTableCount: 93,
+          businessTableCount: 94,
           csvComparisonTables,
           csvComparisonPrivileges,
           xlsxReceiptCodec,

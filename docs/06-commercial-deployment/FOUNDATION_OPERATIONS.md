@@ -187,6 +187,14 @@ The API renders that preview from the frozen facts. The checksum records the
 worker's render. To request approval and distribution, generate and save a
 live report from the project.
 
+Set `PDAA_REPORT_RETENTION_HOURS` to a whole number from 1 to 87600
+to limit the availability of newly saved manual and scheduled report
+bodies. Use the same setting on every API replica and recreate the API
+containers after a change. The worker records completed purges under
+**Scheduled cleanup history**. Approval and delivery audit records keep
+their original snapshot IDs. See the [report retention and upgrade
+notes](../04-delivery/exec-plans/EXEC-074-scheduled-ingestion-retention.md#project-report-content-retention).
+
 Graphile attempts each project render up to three times. After resolving an
 exhausted job's access or service error, a worker-schema operator can reset that
 job for the current reporting month. Replace the key with the exact project ID

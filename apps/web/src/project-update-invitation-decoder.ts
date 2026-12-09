@@ -614,7 +614,7 @@ export function decodeAtlasManagementOutput(value: unknown, projectId: string): 
 }
 
 export function decodeProjectManagementDraft(value: unknown, projectId: string): ProjectManagementDraftOutput | null {
-  if (!object(value) || !keys(value, ["draft", "highlights", "livePath", "powerpointBase64"], ["snapshotId", "approval", "delivery", "digestHighlights"]) ||
+  if (!object(value) || !keys(value, ["draft", "highlights", "livePath", "powerpointBase64"], ["snapshotId", "approval", "delivery", "digestHighlights", "contentExpiresAt"]) ||
       (value.snapshotId !== undefined && !uuid(value.snapshotId))) return null;
   const { draft, highlights, livePath, powerpointBase64, digestHighlights } = value;
   if (!object(draft) || !keys(draft, ["projectId", "asOf", "schedule", "updateFreshness", "project", "approvalState", "reportingPeriod"], ["digest"]) ||
@@ -628,6 +628,8 @@ export function decodeProjectManagementDraft(value: unknown, projectId: string):
         typeof value === "string" && value.length <= 160 && label(value, 640))) return null;
   if (facts.projectId !== projectId || !validProjectLeadershipFacts(facts) ||
       approvalState !== "DRAFT" || reportingPeriod !== facts.asOf.slice(0, 7)) return null;
+  if (value.contentExpiresAt !== undefined && (!instant(value.contentExpiresAt) ||
+      Date.parse(value.contentExpiresAt) <= Date.parse(facts.asOf))) return null;
   if (digest !== undefined) {
     if (!object(digest) || !keys(digest, ["previousReport", "decisions", "moreDecisions"]) ||
         !dense(digestHighlights, 2, 8) ||

@@ -79,6 +79,7 @@ try {
     config.projectReportSchedule,
     outboundShadow,
     config.projectUpdateMail ? createProjectUpdateMailSender(config.projectUpdateMail, config.APP_ORIGIN) : undefined,
+    config.PROJECT_REPORT_RETENTION_HOURS,
   );
   const connectorRuntime = new DatabaseConnectorRuntimeRepository(db, new CredentialKeyRingVault(config.credentialKeys));
   const { app } = await createApp(
