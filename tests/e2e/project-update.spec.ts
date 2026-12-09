@@ -408,6 +408,7 @@ test("E2E-ADM-002: an administrator previews revision-pinned reminders without d
   const responsibleOwner = "synthetic-owner-4";
   const projectManager = "synthetic-owner-1";
   const nonManager = "synthetic-owner-2";
+  const teamLead = "synthetic-owner-3";
   const policyPath = f.prefix + "/project-update-policy";
   const change = {
     expectedRevision: 0,
@@ -448,6 +449,11 @@ test("E2E-ADM-002: an administrator previews revision-pinned reminders without d
     scopeId: f.projectId,
   });
   expect(managerGrant.status()).toBe(204);
+  const leadEscalation = { afterBusinessDays: 5, recipientSubject: teamLead };
+  expect((await f.api("pmo-portfolio", policyPath, "POST", { ...change, leadEscalation })).status()).toBe(404);
+  expect((await f.api("pmo-portfolio", "/access-grants", "POST", {
+    subject: teamLead, role: "team_lead", scopeType: "project", scopeId: f.projectId,
+  })).status()).toBe(204);
 
   await open(page, f.payload.name, "");
   const panel = page.getByRole("region", {
@@ -462,6 +468,8 @@ test("E2E-ADM-002: an administrator previews revision-pinned reminders without d
   await page.getByLabel("Reminder offsets (business days, comma separated)", { exact: true }).fill("1, 2");
   await page.getByLabel("Escalation after (business days; 0 disables)", { exact: true }).fill("3");
   await page.getByLabel("Escalation recipient subject", { exact: true }).fill(projectManager);
+  await page.getByLabel("Team-lead escalation after (business days, 0 disables)", { exact: true }).fill("5");
+  await page.getByLabel("Team-lead escalation recipient subject", { exact: true }).fill(teamLead);
   await page.getByLabel("Quiet hours start (project local time)", { exact: true }).fill("22:00");
   await page.getByLabel("Quiet hours end (project local time)", { exact: true }).fill("07:00");
   await page.getByRole("button", { name: "Save policy revision", exact: true }).click();
@@ -503,17 +511,17 @@ test("E2E-ADM-002: an administrator previews revision-pinned reminders without d
   expect(Date.parse(schedule.requestEligibleAt)).toBeGreaterThanOrEqual(
     Date.parse(schedule.logicalDueAt),
   );
-  expect(schedule.events).toHaveLength(4);
-  expect(schedule.events.map((event: { kind: string }) => event.kind)).toEqual([
-    "REQUEST",
-    "REMINDER",
-    "REMINDER",
-    "ESCALATION",
+  expect(schedule.events.map(({ kind, offsetBusinessDays, recipientSubject }: {
+    kind: string; offsetBusinessDays: number; recipientSubject: string;
+  }) => [kind, offsetBusinessDays, recipientSubject])).toEqual([
+    ["REQUEST", 0, responsibleOwner],
+    ["REMINDER", 1, responsibleOwner],
+    ["REMINDER", 2, responsibleOwner],
+    ["ESCALATION", 3, projectManager],
+    ["ESCALATION", 5, responsibleOwner],
+    ["ESCALATION", 5, projectManager],
+    ["ESCALATION", 5, teamLead],
   ]);
-  expect(schedule.events.map((event: { offsetBusinessDays: number }) =>
-    event.offsetBusinessDays,
-  )).toEqual([0, 1, 2, 3]);
-  expect(schedule.events[3].recipientSubject).toBe(projectManager);
   await expect(panel).toContainText("This is a schedule preview only; it has not been sent or queued.");
   await expect(panel.getByRole("button", { name: /send/i })).toHaveCount(0);
 
@@ -531,8 +539,10 @@ test("E2E-ADM-002: an administrator previews revision-pinned reminders without d
     ...change,
     expectedRevision: 1,
     reminderBusinessDayOffsets: [],
+    leadEscalation: null,
   });
   expect(changed.status()).toBe(200);
+  expect(await changed.json()).not.toHaveProperty("leadEscalation");
   const staleRevisionPreview = await f.api(
     "pmo-portfolio",
     f.prefix + "/project-update-schedule-preview",

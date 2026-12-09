@@ -15,7 +15,7 @@ import {
 } from "../packages/data/dist/index.js";
 import type { DatabaseProjectUpdateRepository as ProjectUpdateRepositorySource } from "../packages/data/src/project-updates.js";
 import { CredentialKeyRingVault, loadConfig, loadReplyProviderCatalog } from "../packages/platform/dist/index.js";
-import { atlasApprovalProjectCode, atlasCommentAuditEvents, atlasCommentTemplate, type Actor, type CapturedReplyInterpreter } from "../packages/domain/src/index.js";
+import { atlasApprovalProjectCode, atlasCommentAuditEvents, atlasCommentTemplate, planProjectUpdateRecipientStage, type Actor, type CapturedReplyInterpreter } from "../packages/domain/src/index.js";
 import { replyInterpretationAuditEvents } from "../packages/domain/src/project-workflow-audit.js";
 import { createApp } from "../apps/api/dist/app.js";
 import { installConnectorRoutes } from "../apps/api/dist/connector-routes.js";
@@ -895,6 +895,90 @@ it("FR-ESC-006: overdue reminders wait for actual capture and cannot reuse an ea
   expect(deferred.availableAt.getTime() - beforeProcess.getTime()).toBeLessThan(360000);
 
 });
+it.each(["missing", "captured", "shared PM after grant revocation"] as const)("FR-ESC-004: the team-lead cascade anchors to %s", async (predecessor) => {
+  const shared = predecessor === "shared PM after grant revocation";
+  const f = await seedEscalationHistory(url, {
+    isolatedCustomer: true, includeTeamLead: true, capturePm: predecessor !== "missing", teamLeadSharesPm: shared,
+  });
+  const updates = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
+    () => ({ globalShadowMode: "false", configuration: f.configuration }));
+  const stages = await db.projectUpdateStage.findMany({
+    where: { engagementId: f.engagementId, kind: "ESCALATION", ordinal: 5 },
+    orderBy: { recipientRole: "asc" },
+  });
+  expect(stages.map(({ recipientRole, recipientSubject }) => [recipientRole, recipientSubject])).toEqual([
+    ["OWNER", f.owner.subject], ["PROJECT_MANAGER", f.pm.subject],
+    ...(!shared ? [["TEAM_LEAD", f.lead!.subject]] : []),
+  ]);
+  if (shared) await db.accessGrant.deleteMany({
+    where: { customerId: f.customerId, scopeId: f.projectId, subject: f.pm.subject, role: "project_manager" },
+  });
+  if (predecessor === "missing") {
+    const firstPm = await db.projectUpdateStage.findFirstOrThrow({
+      where: { engagementId: f.engagementId, kind: "ESCALATION", ordinal: 3, recipientRole: "PROJECT_MANAGER" },
+    });
+    // A live claim keeps the PM stage pending regardless of the worker's row order.
+    await apiDatabase.$transaction(async (txValue) => {
+      const tx = txValue as typeof db;
+      const audit = await tx.auditEvent.create({ data: {
+        customerId: f.customerId, actor: f.service, correlationId: randomUUID(),
+        event: "project_update.stage.claimed", detail: { stageId: firstPm.id, mode: "CAPTURE" },
+      } });
+      expect(await tx.$executeRaw`UPDATE public."ProjectUpdateOutbox"
+        SET state='CLAIMED',"claimGeneration"="claimGeneration"+1,"leaseUntil"=clock_timestamp()+interval '2 minutes',
+          "auditEventId"=${audit.id}::uuid
+        WHERE "customerId"=${f.customerId}::uuid AND "projectId"=${f.projectId}::uuid
+          AND "stageId"=${firstPm.id}::uuid AND state='READY'`).toBe(1);
+    }, undefined);
+  }
+  const stageIds = stages.map(({ id }) => id);
+  const [before] = await db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+  expect(await processOnBusinessDay(updates)).toBeGreaterThanOrEqual(stages.length);
+  const outbox = await db.projectUpdateOutbox.findMany({ where: { stageId: { in: stageIds } } });
+  expect(outbox).toHaveLength(stages.length);
+  for (const row of outbox) {
+    expect(row).toMatchObject({ state: "READY", reason: "UNANSWERED_STAGE_WAIT" });
+    const wait = row.availableAt.getTime() - before.now.getTime();
+    expect(wait).toBeGreaterThanOrEqual(300000);
+    if (predecessor === "missing") expect(wait).toBeLessThan(360000);
+    else {
+      const stage = stages.find(({ id }) => id === row.stageId)!;
+      const expected = planProjectUpdateRecipientStage({
+        kind: "ESCALATION", ordinal: 5, businessDayOffset: 2,
+        recipientRole: stage.recipientRole as "OWNER" | "PROJECT_MANAGER" | "TEAM_LEAD",
+        recipientSubject: stage.recipientSubject, logicalDueAt: stage.logicalDueAt.toISOString(),
+        anchorAt: f.escalation!.capturedAt, recipientTimeZone: stage.timeZone,
+        projectTimeZone: "UTC", customerTimeZone: "UTC", quietHoursStartLocal: null, quietHoursEndLocal: null,
+      });
+      expect(row.availableAt.toISOString()).toBe(expected.scheduledAt);
+    }
+  }
+  expect(await db.projectUpdateCapturedRequest.count({ where: { stageId: { in: stageIds } } })).toBe(0);
+});
+
+it.each([false, true])("FR-ESC-004 / FR-ESC-005: the lead can find their captured escalation until access is revoked (shared PM %s)", async (shared) => {
+  const f = await seedEscalationHistory(url, {
+    isolatedCustomer: true, includeTeamLead: true, captureTeamLead: true, teamLeadSharesPm: shared,
+  });
+  const updates = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
+    () => ({ globalShadowMode: "false", configuration: f.configuration }));
+  const lead = f.lead as Actor;
+  if (shared) await db.accessGrant.deleteMany({
+    where: { customerId: f.customerId, scopeId: f.projectId, subject: f.pm.subject, role: "project_manager" },
+  });
+  const { recipientPath } = (await updates.captureHistory(lead, f.projectId)).entries
+    .find(({ requestId }) => requestId === f.leadEscalation!.requestId)!;
+  expect(recipientPath).toMatch(/^\/update-requests\//);
+  const locator = recipientPath!.split("/").at(-1)!;
+  const view = await updates.invitation(lead, locator);
+  expect(view.escalationContext).toMatchObject({ state: "AVAILABLE", originalRequestId: f.request.requestId });
+  expect(view.escalationContext?.entries.map(({ requestId }) => requestId)).toContain(f.escalation!.requestId);
+  expect(JSON.stringify(view)).not.toContain(f.privateResponse);
+  await expect(updates.invitation(f.pm as Actor, locator)).rejects.toMatchObject({ code: "DENIED" });
+  await db.accessGrant.deleteMany({ where: { customerId: f.customerId, subject: lead.subject, role: "team_lead" } });
+  await expect(updates.invitation(lead, locator)).rejects.toMatchObject({ code: "DENIED" });
+});
+
 it("NFR-REL-002: disabling and rotating issuance denies old locators and replay after explicit re-enable", async () => {
   const f = await captureFixture();
   await f.capture.activateEngagement(f.admin, f.projectId, 1, randomUUID());

@@ -36,6 +36,10 @@ export const projectUpdateCadenceFieldsSchema = z.strictObject({
   reminderBusinessDayOffsets: z.array(z.number().int().min(1).max(90)).max(8),
   escalationAfterBusinessDays: z.number().int().min(0).max(90),
   escalationRecipientSubject: z.union([canonicalSubjectSchema, z.null()]),
+  leadEscalation: z.strictObject({
+    afterBusinessDays: z.number().int().min(1).max(90),
+    recipientSubject: canonicalSubjectSchema,
+  }).optional(),
   quietHoursStartLocal: projectUpdateLocalTimeSchema.nullable(),
   quietHoursEndLocal: projectUpdateLocalTimeSchema.nullable(),
 }).superRefine((value, context) => {
@@ -63,6 +67,11 @@ export const projectUpdateCadenceFieldsSchema = z.strictObject({
       path: ["escalationAfterBusinessDays"],
       message: "Escalation must follow all reminder stages",
     });
+  }
+  if (value.leadEscalation && (!hasEscalation ||
+      value.leadEscalation.afterBusinessDays <= value.escalationAfterBusinessDays)) {
+    context.addIssue({ code: "custom", path: ["leadEscalation", "afterBusinessDays"],
+      message: "Team-lead escalation must follow the configured PM escalation" });
   }
   const hasStart = value.quietHoursStartLocal !== null;
   const hasEnd = value.quietHoursEndLocal !== null;
@@ -119,7 +128,7 @@ export const projectUpdateSchedulePreviewSchema = z.strictObject({
   sourceTimeBasis: z.enum(["REQUIRED_FACTS", "PROJECT_CREATED_AT", "UNCONFIRMED"]),
   logicalDueAt: instant,
   requestEligibleAt: instant,
-  events: z.array(scheduleEventSchema).min(1).max(10),
+  events: z.array(scheduleEventSchema).min(1).max(13),
 });
 export type ProjectUpdateSchedulePreview = z.infer<typeof projectUpdateSchedulePreviewSchema>;
 
@@ -394,6 +403,17 @@ export function previewProjectUpdateSchedule(value: unknown): ProjectUpdateSched
       eligible,
       input.timeZone,
     ));
+    const lead = input.cadence.leadEscalation;
+    if (lead) {
+      const fromPm = fieldsAt(eligible, input.timeZone);
+      const leadDate = addBusinessDays(dateValue(fromPm), lead.afterBusinessDays - input.cadence.escalationAfterBusinessDays);
+      const leadAt = eligibleEngagementInstant(
+        resolveEngagementWall({ ...fromPm, ...datePart(leadDate) }, input.timeZone).epoch,
+        input.timeZone, input.cadence.quietHoursStartLocal, input.cadence.quietHoursEndLocal,
+      ).epoch;
+      for (const subject of new Set([input.responsibleSubject, input.cadence.escalationRecipientSubject!, lead.recipientSubject]))
+        schedule.push(event("ESCALATION", lead.afterBusinessDays, subject, leadAt, input.timeZone));
+    }
   }
   return projectUpdateSchedulePreviewSchema.parse({
     assessmentId: input.assessmentId,
@@ -425,7 +445,8 @@ export const projectUpdateRecipientStageInputSchema = z.strictObject({
   kind: z.enum(["REQUEST", "REMINDER", "ESCALATION"]),
   ordinal: z.number().int().min(0).max(90),
   recipientSubject: canonicalSubjectSchema,
-  recipientRole: z.enum(["OWNER", "PROJECT_MANAGER"]),
+  recipientRole: z.enum(["OWNER", "PROJECT_MANAGER", "TEAM_LEAD"]),
+  businessDayOffset: z.number().int().min(0).max(90).optional(),
   logicalDueAt: instant,
   // The authorized owner request anchors business-day progression. PM
   // escalation receives the owner's escalation instant and applies its own
@@ -451,13 +472,14 @@ export const projectUpdateRecipientStageInputSchema = z.strictObject({
     context.addIssue({ code: "custom", message: "Quiet hours require two different local times" });
 });
 export type ProjectUpdateRecipientStageInput = z.infer<typeof projectUpdateRecipientStageInputSchema>;
+export type ProjectUpdateRecipientRole = ProjectUpdateRecipientStageInput["recipientRole"];
 
 type ScheduleDeferralReason = "WEEKEND" | "QUIET_HOURS" | "DST_GAP";
 export type ProjectUpdateRecipientStageSnapshot = {
   kind: "REQUEST" | "REMINDER" | "ESCALATION";
   ordinal: number;
   recipientSubject: string;
-  recipientRole: "OWNER" | "PROJECT_MANAGER";
+  recipientRole: ProjectUpdateRecipientRole;
   logicalDueAt: string;
   candidateAt: string;
   scheduledAt: string;
@@ -523,9 +545,10 @@ export function planProjectUpdateRecipientStage(value: unknown): ProjectUpdateRe
     : input.projectTimeZone !== null ? "PROJECT" as const : "CUSTOMER" as const;
   const anchorEpoch = Date.parse(input.anchorAt);
   let candidate = { epoch: anchorEpoch, gap: false };
-  if (input.recipientRole === "OWNER" && input.kind !== "REQUEST") {
+  const businessDayOffset = input.businessDayOffset ?? (input.recipientRole === "OWNER" && input.kind !== "REQUEST" ? input.ordinal : 0);
+  if (businessDayOffset > 0) {
     const local = fieldsAt(anchorEpoch, timeZone);
-    const date = addBusinessDays(dateValue(local), input.ordinal);
+    const date = addBusinessDays(dateValue(local), businessDayOffset);
     candidate = resolveEngagementWall({ ...local, ...datePart(date) }, timeZone);
   }
   const eligible = eligibleEngagementInstant(

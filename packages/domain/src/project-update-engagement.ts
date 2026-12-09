@@ -181,7 +181,7 @@ export const projectUpdateEngagementViewSchema = z.strictObject({
   mode: z.enum(["SHADOW", "CAPTURE"]),
   stageCount: z.number().int().min(1).max(100),
   remainingFactTypes: z.array(factType).min(1).max(100),
-  configurationActions: z.array(z.enum(["PM_RECIPIENT_REVOKED"])).max(1),
+  configurationActions: z.array(z.enum(["PM_RECIPIENT_REVOKED", "LEAD_RECIPIENT_REVOKED"])).max(2),
 });
 export type ProjectUpdateEngagementView = z.infer<typeof projectUpdateEngagementViewSchema>;
 

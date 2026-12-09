@@ -61,6 +61,7 @@ import {
   type ProjectUpdateZoneConfiguration,
   type ProjectUpdateEngagementView,
   type ProjectUpdateRecipientStageSnapshot,
+  type ProjectUpdateRecipientRole,
   assessProjectCompleteness,
   assessUpdateFreshness,
   projectUpdatePolicyChangeSchema,
@@ -265,7 +266,7 @@ type CaptureInvitationRow = {
   issuedAt: Date; expiresAt: Date; capturedAt: Date; purgeAfter: Date;
   contentRetentionSeconds: number; reviewerSubjects: string[]; requiredFacts: unknown; dependencies: unknown;
   body: string | null; hasContent: boolean; contentState: "PRESENT" | "PURGED"; stageId: string;
-  stageKind: "REQUEST" | "REMINDER" | "ESCALATION"; recipientRole: "OWNER" | "PROJECT_MANAGER";
+  stageKind: "REQUEST" | "REMINDER" | "ESCALATION"; recipientRole: ProjectUpdateRecipientRole; ordinal: number;
   logicalDueAt: Date; stageGeneration: number; policyRevision: number; ownerSubject: string;
   engagementState: string; engagementGeneration: number; obligationState: string;
   currentPolicyRevision: number; outboxState: string; code: string; name: string;
@@ -287,6 +288,11 @@ type PreparedUpdate = {
   view: ProjectUpdateAssessmentView; assessmentId: string; asOf: Date; policy: PolicyRow;
   source: ReturnType<typeof deriveProjectUpdateSourceSatisfaction>;
 };
+const updateRecipientGrantRoles: Record<ProjectUpdateRecipientRole, readonly string[]> = {
+  OWNER: ["project_manager", "portfolio_manager", "pmo_admin", "team_lead", "contributor"],
+  PROJECT_MANAGER: ["project_manager"],
+  TEAM_LEAD: ["team_lead"],
+};
 type PolicyRow = {
   policyRevisionId: string;
   projectId: string;
@@ -300,6 +306,8 @@ type PolicyRow = {
   reminderBusinessDayOffsets: number[];
   escalationAfterBusinessDays: number;
   escalationRecipientSubject: string | null;
+  leadEscalationAfterBusinessDays: number | null;
+  leadEscalationRecipientSubject: string | null;
   quietHoursStartLocal: string | null;
   quietHoursEndLocal: string | null;
   changedBy: string;
@@ -338,6 +346,8 @@ type AssessmentRow = {
   reminderBusinessDayOffsets: number[];
   escalationAfterBusinessDays: number;
   escalationRecipientSubject: string | null;
+  leadEscalationAfterBusinessDays: number | null;
+  leadEscalationRecipientSubject: string | null;
   quietHoursStartLocal: string | null;
   quietHoursEndLocal: string | null;
   requiredFacts: unknown;
@@ -442,13 +452,18 @@ function policyFacts(value: unknown) {
 }
 function policyCadence(row: Pick<PolicyRow,
   "reminderBusinessDayOffsets" | "escalationAfterBusinessDays" |
-  "escalationRecipientSubject" | "quietHoursStartLocal" | "quietHoursEndLocal"
+  "escalationRecipientSubject" | "leadEscalationAfterBusinessDays" | "leadEscalationRecipientSubject" |
+  "quietHoursStartLocal" | "quietHoursEndLocal"
 >) {
   try {
     return projectUpdateCadenceFieldsSchema.parse({
       reminderBusinessDayOffsets: row.reminderBusinessDayOffsets,
       escalationAfterBusinessDays: row.escalationAfterBusinessDays,
       escalationRecipientSubject: row.escalationRecipientSubject,
+      ...(row.leadEscalationAfterBusinessDays != null && { leadEscalation: {
+        afterBusinessDays: row.leadEscalationAfterBusinessDays,
+        recipientSubject: row.leadEscalationRecipientSubject,
+      } }),
       quietHoursStartLocal: row.quietHoursStartLocal,
       quietHoursEndLocal: row.quietHoursEndLocal,
     });
@@ -583,7 +598,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
 
   private async loadPolicy(tx: Tx, customerId: string, id: string, lock = false): Promise<PolicyRow | null> {
     const rows = await tx.$queryRawUnsafe<PolicyRow[]>(
-      'SELECT r.id AS "policyRevisionId",r."projectId",r.revision,r."freshnessWindowSeconds",r."timeZone",r."requiredFacts",r."responsibleSubject",r."scheduledScanEnabled",r."scheduledServiceSubject",r."reminderBusinessDayOffsets",r."escalationAfterBusinessDays",r."escalationRecipientSubject",r."quietHoursStartLocal",r."quietHoursEndLocal",r."changedBy",r."changedAt" FROM public."ProjectUpdatePolicy" p JOIN public."ProjectUpdatePolicyRevision" r ON r."customerId"=p."customerId" AND r."projectId"=p."projectId" AND r.revision=p.revision WHERE p."customerId"=$1::uuid AND p."projectId"=$2::uuid AND p.key=\'project-update\'' + (lock ? " FOR UPDATE OF p" : ""),
+      'SELECT r.id AS "policyRevisionId",r."projectId",r.revision,r."freshnessWindowSeconds",r."timeZone",r."requiredFacts",r."responsibleSubject",r."scheduledScanEnabled",r."scheduledServiceSubject",r."reminderBusinessDayOffsets",r."escalationAfterBusinessDays",r."escalationRecipientSubject",r."leadEscalationAfterBusinessDays",r."leadEscalationRecipientSubject",r."quietHoursStartLocal",r."quietHoursEndLocal",r."changedBy",r."changedAt" FROM public."ProjectUpdatePolicy" p JOIN public."ProjectUpdatePolicyRevision" r ON r."customerId"=p."customerId" AND r."projectId"=p."projectId" AND r.revision=p.revision WHERE p."customerId"=$1::uuid AND p."projectId"=$2::uuid AND p.key=\'project-update\'' + (lock ? " FOR UPDATE OF p" : ""),
       customerId, id,
     );
     return rows[0] ?? null;
@@ -606,22 +621,16 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     customerId: string,
     projectId: string,
     subject: string | null,
+    role: "PROJECT_MANAGER" | "TEAM_LEAD" = "PROJECT_MANAGER",
   ) {
     if (subject === null) return;
     const responsibilities = await tx.$queryRawUnsafe<{ subject: string }[]>(
-      'SELECT subject FROM public."ProjectResponsibility" WHERE "customerId"=$1::uuid AND "projectId"=$2::uuid AND role=\'PROJECT_MANAGER\' AND subject=$3',
-      customerId, projectId, subject,
+      'SELECT subject FROM public."ProjectResponsibility" WHERE "customerId"=$1::uuid AND "projectId"=$2::uuid AND role=$4 AND subject=$3',
+      customerId, projectId, subject, role,
     );
     if (!responsibilities[0]) throw new ProjectUpdateError("INVALID_REQUEST");
-    try {
-      await authorizeFactProject(tx, {
-        customerId,
-        subject,
-        roles: ["project_manager"],
-      }, projectId, "read");
-    } catch {
+    if (!await this.recipientAuthorized(tx, customerId, projectId, subject, role))
       throw new ProjectUpdateError("DENIED");
-    }
   }
 
   private async loadProject(tx: Tx, customerId: string, id: string): Promise<ProjectRow> {
@@ -955,18 +964,30 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       );
       if (!heads[0] || heads[0].revision !== change.expectedRevision)
         throw new ProjectUpdateError("CONFLICT");
+      let leadEscalation = change.leadEscalation ?? undefined;
+      if (change.leadEscalation === undefined && change.expectedRevision > 0) {
+        const previous = await this.loadPolicy(tx, current.customerId, id);
+        if (!previous) throw new ProjectUpdateError("UNAVAILABLE");
+        leadEscalation = policyCadence(previous).leadEscalation;
+      }
+      if (leadEscalation) {
+        if (!change.escalationAfterBusinessDays || leadEscalation.afterBusinessDays <= change.escalationAfterBusinessDays)
+          throw new ProjectUpdateError("INVALID_REQUEST");
+        await this.validateEscalationRecipient(tx, current.customerId, id, leadEscalation.recipientSubject, "TEAM_LEAD");
+      }
       const revision = heads[0].revision + 1;
       const changedAt = await this.now(tx);
       const revisionId = randomUUID();
       const scheduledSubject = change.scheduledScanEnabled ? this.serviceSubject : null;
       await tx.$executeRawUnsafe(
-        'INSERT INTO public."ProjectUpdatePolicyRevision" (id,"customerId","projectId",revision,"freshnessWindowSeconds","timeZone","requiredFacts","responsibleSubject","scheduledScanEnabled","scheduledServiceSubject","changedBy","changedAt","reminderBusinessDayOffsets","escalationAfterBusinessDays","escalationRecipientSubject","quietHoursStartLocal","quietHoursEndLocal") VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13::smallint[],$14,$15,$16,$17)',
+        'INSERT INTO public."ProjectUpdatePolicyRevision" (id,"customerId","projectId",revision,"freshnessWindowSeconds","timeZone","requiredFacts","responsibleSubject","scheduledScanEnabled","scheduledServiceSubject","changedBy","changedAt","reminderBusinessDayOffsets","escalationAfterBusinessDays","escalationRecipientSubject","quietHoursStartLocal","quietHoursEndLocal","leadEscalationAfterBusinessDays","leadEscalationRecipientSubject") VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13::smallint[],$14,$15,$16,$17,$18,$19)',
         revisionId, current.customerId, id, revision, change.freshnessWindowSeconds,
         change.timeZone, stringify(change.requiredFacts), change.responsibleSubject,
         change.scheduledScanEnabled, scheduledSubject, current.subject, changedAt,
         change.reminderBusinessDayOffsets, change.escalationAfterBusinessDays,
         change.escalationRecipientSubject, change.quietHoursStartLocal,
         change.quietHoursEndLocal,
+        leadEscalation?.afterBusinessDays ?? null, leadEscalation?.recipientSubject ?? null,
       );
       await tx.$executeRawUnsafe(
         'UPDATE public."ProjectUpdatePolicy" SET revision=$3,"changedBy"=$4,"changedAt"=$5 WHERE "customerId"=$1::uuid AND "projectId"=$2::uuid',
@@ -988,6 +1009,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           reminderBusinessDayOffsets: change.reminderBusinessDayOffsets,
           escalationAfterBusinessDays: change.escalationAfterBusinessDays,
           escalationRecipientSubject: change.escalationRecipientSubject,
+          leadEscalation: leadEscalation ?? null,
           quietHoursStartLocal: change.quietHoursStartLocal,
           quietHoursEndLocal: change.quietHoursEndLocal,
         }), changedAt,
@@ -1005,6 +1027,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         reminderBusinessDayOffsets: change.reminderBusinessDayOffsets,
         escalationAfterBusinessDays: change.escalationAfterBusinessDays,
         escalationRecipientSubject: change.escalationRecipientSubject,
+        leadEscalationAfterBusinessDays: leadEscalation?.afterBusinessDays ?? null,
+        leadEscalationRecipientSubject: leadEscalation?.recipientSubject ?? null,
         quietHoursStartLocal: change.quietHoursStartLocal,
         quietHoursEndLocal: change.quietHoursEndLocal,
         changedBy: current.subject,
@@ -1474,23 +1498,35 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     return auditId;
   }
 
-  private async recipientAuthorized(tx: Tx, customerId: string, projectId: string, subject: string, role: "OWNER" | "PROJECT_MANAGER") {
+  private async recipientAuthorized(tx: Tx, customerId: string, projectId: string, subject: string, role: ProjectUpdateRecipientRole) {
     return Boolean(await this.recipientGrant(tx, customerId, projectId, subject, role));
   }
 
-  private async recipientGrant(tx: Tx, customerId: string, projectId: string, subject: string, role: "OWNER" | "PROJECT_MANAGER") {
+  private async recipientGrant(tx: Tx, customerId: string, projectId: string, subject: string, role: ProjectUpdateRecipientRole) {
     const rows = await tx.$queryRawUnsafe<{ subject: string }[]>(
       "SELECT subject FROM public.\"ProjectResponsibility\" WHERE \"customerId\"=$1::uuid AND \"projectId\"=$2::uuid AND subject=$3 AND role=$4",
-      customerId, projectId, subject, role === "OWNER" ? "RESPONSIBLE_OWNER" : "PROJECT_MANAGER",
+      customerId, projectId, subject, role === "OWNER" ? "RESPONSIBLE_OWNER" : role,
     );
     if (!rows[0]) return;
     const grants = await tx.$queryRawUnsafe<{ id: string; role: string }[]>(
       "SELECT g.id,g.role FROM public.\"AccessGrant\" g JOIN public.\"Project\" p ON p.\"customerId\"=g.\"customerId\" AND p.id=$2::uuid WHERE g.\"customerId\"=$1::uuid AND g.subject=$3 AND ((g.\"scopeType\"='project' AND g.\"scopeId\"=p.id) OR (g.\"scopeType\"='portfolio' AND g.\"scopeId\"=p.\"portfolioId\")) ORDER BY g.id FOR SHARE OF g",
       customerId, projectId, subject,
     );
-    const allowed = role === "PROJECT_MANAGER" ? ["project_manager"]
-      : ["project_manager", "portfolio_manager", "pmo_admin", "team_lead", "contributor"];
-    return grants.find((grant) => allowed.includes(grant.role));
+    return grants.find((grant) => updateRecipientGrantRoles[role].includes(grant.role));
+  }
+
+  private async stageRecipientAuthorized(tx: Tx, customerId: string, projectId: string,
+    stage: Pick<PendingStage, "kind" | "ordinal" | "recipientRole" | "recipientSubject">,
+    policy: Pick<PolicyRow, "leadEscalationAfterBusinessDays" | "leadEscalationRecipientSubject">, viewer?: Actor) {
+    if (viewer && viewer.subject !== stage.recipientSubject) return false;
+    const authorized = (role: ProjectUpdateRecipientRole) => viewer
+      ? this.actorRecipientAuthorized(tx, viewer, projectId, role)
+      : this.recipientAuthorized(tx, customerId, projectId, stage.recipientSubject, role);
+    return await authorized(stage.recipientRole) ||
+      (stage.recipientRole !== "TEAM_LEAD" && stage.kind === "ESCALATION" &&
+        stage.ordinal === policy.leadEscalationAfterBusinessDays &&
+        stage.recipientSubject === policy.leadEscalationRecipientSubject &&
+        await authorized("TEAM_LEAD"));
   }
 
   private async stagePlans(tx: Tx, customerId: string, projectId: string, policy: PolicyRow, dueAt: string, ownerSubject = policy.responsibleSubject) {
@@ -1528,13 +1564,34 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       });
       plans.push(ownerEscalation);
       const pm = policy.escalationRecipientSubject;
-      if (!pm || !await this.recipientAuthorized(tx, customerId, projectId, pm, "PROJECT_MANAGER"))
+      if (!pm) {
         configurationActions.push("PM_RECIPIENT_REVOKED");
-      else if (pm !== ownerSubject)
-        plans.push(planProjectUpdateRecipientStage({
+        return { plans, configurationActions };
+      }
+      const pmAuthorized = await this.recipientAuthorized(tx, customerId, projectId, pm, "PROJECT_MANAGER");
+      if (!pmAuthorized) configurationActions.push("PM_RECIPIENT_REVOKED");
+      const pmEscalation = pm === ownerSubject ? ownerEscalation : planProjectUpdateRecipientStage({
           ...base, kind: "ESCALATION", ordinal: policy.escalationAfterBusinessDays,
           recipientRole: "PROJECT_MANAGER", recipientSubject: pm, recipientTimeZone: zoneFor(pm), anchorAt: ownerEscalation.scheduledAt,
-        }));
+      });
+      if (pmAuthorized && pm !== ownerSubject) plans.push(pmEscalation);
+      const lead = policyCadence(policy).leadEscalation;
+      if (lead) {
+        if (!await this.recipientAuthorized(tx, customerId, projectId, lead.recipientSubject, "TEAM_LEAD"))
+          configurationActions.push("LEAD_RECIPIENT_REVOKED");
+        const recipients = new Map<string, ProjectUpdateRecipientRole>([[ownerSubject, "OWNER"]]);
+        if (pm !== ownerSubject) recipients.set(pm, "PROJECT_MANAGER");
+        // Preserve owner's and PM's existing role when the same person is
+        // also the configured team lead. The stage key is per subject.
+        if (!recipients.has(lead.recipientSubject) && !configurationActions.includes("LEAD_RECIPIENT_REVOKED"))
+          recipients.set(lead.recipientSubject, "TEAM_LEAD");
+        for (const [subject, role] of recipients)
+          plans.push(planProjectUpdateRecipientStage({
+            ...base, kind: "ESCALATION", ordinal: lead.afterBusinessDays,
+            recipientRole: role, recipientSubject: subject, recipientTimeZone: zoneFor(subject),
+            anchorAt: pmEscalation.scheduledAt, businessDayOffset: lead.afterBusinessDays - policy.escalationAfterBusinessDays,
+          }));
+      }
     }
     return { plans, configurationActions };
   }
@@ -1673,7 +1730,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       const schedule = await this.stagePlans(tx, current.customerId, projectId, prepared.policy, prepared.view.obligation.dueAt, engagement.ownerSubject);
       const replacements: Array<{ stage: PendingStage; plan: ProjectUpdateRecipientStageSnapshot }> = [];
       for (const stage of pending) {
-        if (!await this.recipientAuthorized(tx, current.customerId, projectId, stage.recipientSubject, stage.recipientRole)) {
+        if (!await this.stageRecipientAuthorized(tx, current.customerId, projectId, stage, prepared.policy)) {
           // Retain the pending action; due processing records a bounded denial
           // and retries current authorization after access is restored.
           continue;
@@ -1935,17 +1992,21 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     if (stage.kind === "REQUEST") return null;
     const beforeOffsets = policy.reminderBusinessDayOffsets.filter((offset) => offset < stage.ordinal);
     const previousOffset = beforeOffsets.length ? Math.max(...beforeOffsets) : 0;
+    const lead = stage.kind === "ESCALATION" && stage.ordinal === policy.leadEscalationAfterBusinessDays;
     const pm = stage.recipientRole === "PROJECT_MANAGER";
-    const previousKind = pm ? "ESCALATION" : previousOffset ? "REMINDER" : "REQUEST";
-    const previousOrdinal = pm ? stage.ordinal : previousOffset;
+    const previousKind = lead || pm ? "ESCALATION" : previousOffset ? "REMINDER" : "REQUEST";
+    const previousOrdinal = lead ? policy.escalationAfterBusinessDays : pm ? stage.ordinal : previousOffset;
+    const previousSubject = lead ? policy.escalationRecipientSubject : ownerSubject;
+    const previousRole = lead && previousSubject !== ownerSubject ? "PROJECT_MANAGER" : "OWNER";
     const rows = await tx.$queryRawUnsafe<{ capturedAt: Date }[]>(
-      'SELECT r."capturedAt" FROM public."ProjectUpdateCapturedRequest" r JOIN public."ProjectUpdateStage" s ON s."customerId"=r."customerId" AND s."projectId"=r."projectId" AND s.id=r."stageId" JOIN public."ProjectUpdateOutbox" o ON o."customerId"=s."customerId" AND o."projectId"=s."projectId" AND o."stageId"=s.id JOIN public."ProjectUpdateIssuanceGate" g ON g."customerId"=r."customerId" AND g."issuanceEpoch"=r."issuanceEpoch" WHERE r."customerId"=$1::uuid AND r."projectId"=$2::uuid AND s."engagementId"=$3::uuid AND s.kind=$4 AND s.ordinal=$5 AND s."recipientRole"=\'OWNER\' AND s."recipientSubject"=$6 AND o.state=\'CAPTURED\' AND s.generation<=$7 AND s.generation>=(SELECT max(initial.generation) FROM public."ProjectUpdateStage" initial WHERE initial."customerId"=$1::uuid AND initial."projectId"=$2::uuid AND initial."engagementId"=$3::uuid AND initial.kind=\'REQUEST\' AND initial.generation<=$7) ORDER BY s.generation DESC,r."capturedAt" DESC LIMIT 1',
-      current.customerId, projectId, stage.engagementId, previousKind, previousOrdinal, ownerSubject, stage.generation,
+      'SELECT r."capturedAt" FROM public."ProjectUpdateCapturedRequest" r JOIN public."ProjectUpdateStage" s ON s."customerId"=r."customerId" AND s."projectId"=r."projectId" AND s.id=r."stageId" JOIN public."ProjectUpdateOutbox" o ON o."customerId"=s."customerId" AND o."projectId"=s."projectId" AND o."stageId"=s.id JOIN public."ProjectUpdateIssuanceGate" g ON g."customerId"=r."customerId" AND g."issuanceEpoch"=r."issuanceEpoch" WHERE r."customerId"=$1::uuid AND r."projectId"=$2::uuid AND s."engagementId"=$3::uuid AND s.kind=$4 AND s.ordinal=$5 AND s."recipientRole"=$8 AND s."recipientSubject"=$6 AND o.state=\'CAPTURED\' AND s.generation<=$7 AND s.generation>=(SELECT max(initial.generation) FROM public."ProjectUpdateStage" initial WHERE initial."customerId"=$1::uuid AND initial."projectId"=$2::uuid AND initial."engagementId"=$3::uuid AND initial.kind=\'REQUEST\' AND initial.generation<=$7) ORDER BY s.generation DESC,r."capturedAt" DESC LIMIT 1',
+      current.customerId, projectId, stage.engagementId, previousKind, previousOrdinal, previousSubject, stage.generation, previousRole,
     );
     const asOf = await this.now(tx);
     if (!rows[0]) return iso(new Date(asOf.getTime() + 300000));
     const plan = planProjectUpdateRecipientStage({
-      kind: stage.kind, ordinal: pm ? stage.ordinal : stage.ordinal - previousOrdinal,
+      kind: stage.kind, ordinal: lead || pm ? stage.ordinal : stage.ordinal - previousOrdinal,
+      ...(lead && { businessDayOffset: stage.ordinal - previousOrdinal }),
       recipientRole: stage.recipientRole, recipientSubject: stage.recipientSubject,
       logicalDueAt: stage.logicalDueAt, anchorAt: iso(rows[0].capturedAt),
       recipientTimeZone: stage.timeZone, projectTimeZone: policy.timeZone,
@@ -2013,7 +2074,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           stage.outboxState = "CLAIMED";
           stage.claimGeneration += 1;
           stage.leaseUntil = new Date((await this.now(tx)).getTime() + 120000);
-          const authorized = await this.recipientAuthorized(tx, customerId, projectId, stage.recipientSubject, stage.recipientRole) &&
+          const authorized = await this.stageRecipientAuthorized(tx, customerId, projectId, stage, prepared.policy) &&
             await this.recipientAuthorized(tx, customerId, projectId, engagement.ownerSubject, "OWNER");
           const reason = !authorized ? "RECIPIENT_REVOKED"
             : prepared.source.sourceUnknown ? "SOURCE_UNKNOWN"
@@ -2079,15 +2140,13 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       rows[0].issuance_epoch === configuration.issuanceEpoch;
   }
 
-  private async actorRecipientAuthorized(tx: Tx, current: Actor, projectId: string, role: "OWNER" | "PROJECT_MANAGER") {
+  private async actorRecipientAuthorized(tx: Tx, current: Actor, projectId: string, role: ProjectUpdateRecipientRole) {
     if (!await this.recipientAuthorized(tx, current.customerId, projectId, current.subject, role)) return false;
     const grants = await tx.$queryRawUnsafe<{ role: string }[]>(
       'SELECT g.role FROM public."AccessGrant" g JOIN public."Project" p ON p."customerId"=g."customerId" AND p.id=$2::uuid WHERE g."customerId"=$1::uuid AND g.subject=$3 AND ((g."scopeType"=\'project\' AND g."scopeId"=p.id) OR (g."scopeType"=\'portfolio\' AND g."scopeId"=p."portfolioId")) ORDER BY g.id FOR SHARE OF g',
       current.customerId, projectId, current.subject,
     );
-    const allowed = role === "PROJECT_MANAGER" ? ["project_manager"]
-      : ["project_manager", "portfolio_manager", "pmo_admin", "team_lead", "contributor"];
-    return grants.some((grant) => allowed.includes(grant.role) &&
+    return grants.some((grant) => updateRecipientGrantRoles[role].includes(grant.role) &&
       current.roles.some((actorRole) => actorRole === grant.role));
   }
 
@@ -2124,7 +2183,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     if (!projects[0] || !await this.captureGate(tx, current.customerId, configuration))
       throw new ProjectUpdateError("DENIED");
     const rows = await tx.$queryRawUnsafe<CaptureInvitationRow[]>(
-      'SELECT i.id AS "invitationId",i."requestId",i."recipientSubject",i."issuanceEpoch",i."issuedAt",i."expiresAt",r."capturedAt",r."purgeAfter",r."contentRetentionSeconds",r."reviewerSubjects",r."requiredFacts",r.dependencies,CASE WHEN $4::boolean THEN NULL ELSE c.body END AS body,(c.body IS NOT NULL) AS "hasContent",c.state AS "contentState",s.id AS "stageId",s.kind AS "stageKind",s."recipientRole",s."logicalDueAt",s.generation AS "stageGeneration",s."policyRevision",e."ownerSubject",e.state AS "engagementState",e.generation AS "engagementGeneration",o.state AS "obligationState",h.revision AS "currentPolicyRevision",b.state AS "outboxState",p.code,p.name FROM public."ProjectUpdateInvitation" i JOIN public."ProjectUpdateCapturedRequest" r ON r."customerId"=i."customerId" AND r."projectId"=i."projectId" AND r.id=i."requestId" JOIN public."ProjectUpdateRequestContent" c ON c."customerId"=r."customerId" AND c."projectId"=r."projectId" AND c."requestId"=r.id JOIN public."ProjectUpdateStage" s ON s."customerId"=r."customerId" AND s."projectId"=r."projectId" AND s.id=r."stageId" JOIN public."ProjectUpdateEngagement" e ON e."customerId"=s."customerId" AND e."projectId"=s."projectId" AND e.id=s."engagementId" JOIN public."ProjectUpdateObligation" o ON o."customerId"=e."customerId" AND o."projectId"=e."projectId" AND o.id=e."obligationId" JOIN public."ProjectUpdatePolicy" h ON h."customerId"=e."customerId" AND h."projectId"=e."projectId" JOIN public."ProjectUpdateOutbox" b ON b."customerId"=s."customerId" AND b."projectId"=s."projectId" AND b."stageId"=s.id JOIN public."Project" p ON p."customerId"=s."customerId" AND p.id=s."projectId" WHERE i."customerId"=$1::uuid AND i."projectId"=$2::uuid AND i.locator=$3::uuid',
+      'SELECT i.id AS "invitationId",i."requestId",i."recipientSubject",i."issuanceEpoch",i."issuedAt",i."expiresAt",r."capturedAt",r."purgeAfter",r."contentRetentionSeconds",r."reviewerSubjects",r."requiredFacts",r.dependencies,CASE WHEN $4::boolean THEN NULL ELSE c.body END AS body,(c.body IS NOT NULL) AS "hasContent",c.state AS "contentState",s.id AS "stageId",s.kind AS "stageKind",s."recipientRole",s.ordinal,s."logicalDueAt",s.generation AS "stageGeneration",s."policyRevision",e."ownerSubject",e.state AS "engagementState",e.generation AS "engagementGeneration",o.state AS "obligationState",h.revision AS "currentPolicyRevision",b.state AS "outboxState",p.code,p.name FROM public."ProjectUpdateInvitation" i JOIN public."ProjectUpdateCapturedRequest" r ON r."customerId"=i."customerId" AND r."projectId"=i."projectId" AND r.id=i."requestId" JOIN public."ProjectUpdateRequestContent" c ON c."customerId"=r."customerId" AND c."projectId"=r."projectId" AND c."requestId"=r.id JOIN public."ProjectUpdateStage" s ON s."customerId"=r."customerId" AND s."projectId"=r."projectId" AND s.id=r."stageId" JOIN public."ProjectUpdateEngagement" e ON e."customerId"=s."customerId" AND e."projectId"=s."projectId" AND e.id=s."engagementId" JOIN public."ProjectUpdateObligation" o ON o."customerId"=e."customerId" AND o."projectId"=e."projectId" AND o.id=e."obligationId" JOIN public."ProjectUpdatePolicy" h ON h."customerId"=e."customerId" AND h."projectId"=e."projectId" JOIN public."ProjectUpdateOutbox" b ON b."customerId"=s."customerId" AND b."projectId"=s."projectId" AND b."stageId"=s.id JOIN public."Project" p ON p."customerId"=s."customerId" AND p.id=s."projectId" WHERE i."customerId"=$1::uuid AND i."projectId"=$2::uuid AND i.locator=$3::uuid',
       current.customerId, projectId, locator.data, Boolean(review),
     );
     const row = rows[0];
@@ -2152,9 +2211,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         if (!reviewerAuthorized) throw new ProjectUpdateError("DENIED");
       }
     }
-    const recipientAuthorized = review
-      ? await this.recipientAuthorized(tx, current.customerId, projectId, row.recipientSubject, row.recipientRole)
-      : await this.actorRecipientAuthorized(tx, current, projectId, row.recipientRole);
+    const recipientAuthorized = await this.stageRecipientAuthorized(tx, current.customerId, projectId,
+      { ...row, kind: row.stageKind }, policy, review ? undefined : current);
     const ownerAuthorized = await this.recipientAuthorized(tx, current.customerId, projectId, row.ownerSubject, "OWNER");
     const dependencies = z.array(projectUpdateFactReferenceSchema).max(1000).parse(jsonValue(row.dependencies));
     const readable = await this.resolveKnownPosition(tx, current, projectId, dependencies, policy.requiredFacts);
@@ -2199,21 +2257,22 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
   }
 
   private async escalationContext(tx: Tx, current: Actor, projectId: string,
-    invitation: CaptureInvitationRow, asOf: Date, escalationRecipientSubject: string | null): Promise<ProjectUpdateEscalationContext | null> {
-    if (invitation.stageKind !== "ESCALATION" || invitation.recipientSubject !== escalationRecipientSubject)
-      return null;
-    // A shared recipient has one owner stage. Reading PM history still
-    // requires the PM role and a current project or portfolio grant.
-    if (invitation.recipientRole === "OWNER" &&
-        !await this.actorRecipientAuthorized(tx, current, projectId, "PROJECT_MANAGER"))
-      return null;
+    invitation: CaptureInvitationRow, asOf: Date, policy: PolicyRow): Promise<ProjectUpdateEscalationContext | null> {
+    if (invitation.stageKind !== "ESCALATION") return null;
+    const leadStage = invitation.ordinal === policy.leadEscalationAfterBusinessDays;
+    const pm = invitation.recipientSubject === policy.escalationRecipientSubject &&
+      await this.actorRecipientAuthorized(tx, current, projectId, "PROJECT_MANAGER");
+    const lead = leadStage &&
+      invitation.recipientSubject === policy.leadEscalationRecipientSubject &&
+      (invitation.recipientRole === "TEAM_LEAD" || await this.actorRecipientAuthorized(tx, current, projectId, "TEAM_LEAD"));
+    if (!pm && !lead) return null;
     const unavailable: ProjectUpdateEscalationContext = {
       asOf: iso(asOf), state: "UNAVAILABLE", impact: "UNKNOWN", originalRequestId: null, entries: [],
     };
     const rows = await tx.$queryRawUnsafe<Array<{
       requestId: string; stageId: string; stageKind: "REQUEST" | "REMINDER" | "ESCALATION";
       generation: number; ordinal: number; capturedAt: Date; purgeAfter: Date;
-      recipientSubject: string; dependencies: unknown; policyRequiredFacts: unknown;
+      recipientSubject: string; recipientRole: ProjectUpdateRecipientRole; dependencies: unknown; policyRequiredFacts: unknown;
       contentState: string; rendererRevision: string; contentDigest: string;
       reviewerSubjects: string[]; originalRequestId: string;
     }>>(`WITH pm AS (
@@ -2227,20 +2286,23 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           AND s.generation<=pm.generation AND s.kind='REQUEST' AND s."recipientRole"='OWNER'
         JOIN public."ProjectUpdateCapturedRequest" r ON r."customerId"=s."customerId"
           AND r."projectId"=s."projectId" AND r."stageId"=s.id
+          AND (NOT $4::boolean OR r."issuanceEpoch"=$5::uuid)
         JOIN public."ProjectUpdateOutbox" o ON o."customerId"=s."customerId"
           AND o."projectId"=s."projectId" AND o."stageId"=s.id AND o.state='CAPTURED'
         ORDER BY s.generation DESC,r."capturedAt" DESC,r.id DESC LIMIT 1
       )
       SELECT r.id AS "requestId",s.id AS "stageId",s.kind AS "stageKind",s.generation,s.ordinal,
-        r."capturedAt",r."purgeAfter",r."recipientSubject",r.dependencies,
+        r."capturedAt",r."purgeAfter",r."recipientSubject",s."recipientRole",r.dependencies,
         p."requiredFacts" AS "policyRequiredFacts",c.state AS "contentState",r."rendererRevision",
         r."contentDigest",r."reviewerSubjects",anchor.id AS "originalRequestId"
       FROM pm CROSS JOIN anchor
       JOIN public."ProjectUpdateStage" s ON s."customerId"=$1::uuid AND s."projectId"=$2::uuid
         AND s."engagementId"=pm."engagementId" AND s."policyRevision"=pm."policyRevision"
-        AND s."recipientRole"='OWNER' AND s.generation BETWEEN anchor.generation AND pm.generation
+        AND s.generation BETWEEN anchor.generation AND pm.generation
+        AND (s."recipientRole"='OWNER' OR ($4::boolean AND s."recipientRole"='PROJECT_MANAGER' AND s.ordinal=$6))
       JOIN public."ProjectUpdateCapturedRequest" r ON r."customerId"=s."customerId"
         AND r."projectId"=s."projectId" AND r."stageId"=s.id
+        AND (NOT $4::boolean OR r."issuanceEpoch"=$5::uuid)
       JOIN public."ProjectUpdateOutbox" o ON o."customerId"=s."customerId"
         AND o."projectId"=s."projectId" AND o."stageId"=s.id AND o.state='CAPTURED'
       JOIN public."ProjectUpdateRequestContent" c ON c."customerId"=r."customerId"
@@ -2248,16 +2310,19 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       JOIN public."ProjectUpdatePolicyRevision" p ON p."customerId"=s."customerId"
         AND p."projectId"=s."projectId" AND p.id=s."policyRevisionId"
       WHERE s.id<>$3::uuid AND (r.id=anchor.id OR s.kind IN ('REMINDER','ESCALATION'))
+        AND (NOT $4::boolean OR s.ordinal<$7)
       ORDER BY s.generation,CASE WHEN r.id=anchor.id THEN 0 ELSE 1 END,r."capturedAt",r.id LIMIT 21`,
-    current.customerId, projectId, invitation.stageId);
+    current.customerId, projectId, invitation.stageId, leadStage, invitation.issuanceEpoch,
+    policy.escalationAfterBusinessDays, invitation.ordinal);
     // Bound before reading any origin body or querying its source dependencies.
     if (rows.length === 0 || rows.length > 20) return unavailable;
     const entries: ProjectUpdateEscalationContext["entries"] = [];
     for (const row of rows) {
       const retained = row.contentState === "PRESENT" && row.purgeAfter > asOf;
       let body: string | null = null;
-      if (retained && row.recipientSubject === invitation.ownerSubject &&
-          await this.recipientAuthorized(tx, current.customerId, projectId, row.recipientSubject, "OWNER")) {
+      const intendedSubject = row.recipientRole === "OWNER" ? invitation.ownerSubject : policy.escalationRecipientSubject;
+      if (retained && row.recipientSubject === intendedSubject &&
+          await this.recipientAuthorized(tx, current.customerId, projectId, row.recipientSubject, row.recipientRole)) {
         const dependencies = z.array(projectUpdateFactReferenceSchema).max(1000).parse(jsonValue(row.dependencies));
         const recipient: Actor = { customerId: current.customerId, subject: row.recipientSubject, roles: [] };
         const viewerValues = await this.resolveKnownPosition(tx, current, projectId, dependencies, row.policyRequiredFacts);
@@ -2336,7 +2401,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         rawResponseReaders: [...new Set([row.recipientSubject, ...reviewers])],
         ...(row.recipientRole === "OWNER" && configuration.responseChoices && { responseChoices: configuration.responseChoices }),
         responses, atlasInterpretation, clarification, cadenceRequest: savedCadence?.receipt,
-        escalationContext: await this.escalationContext(tx, current, projectId, row, asOf, policy.escalationRecipientSubject),
+        escalationContext: await this.escalationContext(tx, current, projectId, row, asOf, policy),
       });
     });
   }
@@ -3154,12 +3219,15 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       JOIN public."ProjectUpdateStage" s ON s."customerId"=origin."customerId" AND s."projectId"=origin."projectId"
         AND s."engagementId"=origin."engagementId" AND s.generation=origin.generation
         AND s."policyRevisionId"=origin."policyRevisionId"
+      JOIN public."ProjectUpdatePolicyRevision" policy ON policy."customerId"=s."customerId"
+        AND policy."projectId"=s."projectId" AND policy.id=s."policyRevisionId"
       JOIN public."ProjectUpdateCapturedRequest" r ON r."customerId"=s."customerId"
         AND r."projectId"=s."projectId" AND r."stageId"=s.id
       JOIN public."ProjectUpdateInvitation" i ON i."customerId"=r."customerId"
         AND i."projectId"=r."projectId" AND i."requestId"=r.id AND i."issuanceEpoch"=r."issuanceEpoch"
       WHERE origin."customerId"=${current.customerId}::uuid AND origin."projectId"=${projectId}::uuid
         AND origin.id=${origin.stageId}::uuid AND s.kind='ESCALATION' AND s."recipientRole"='PROJECT_MANAGER'
+        AND s.ordinal=policy."escalationAfterBusinessDays"
         AND s."recipientSubject"=${origin.view.approver} AND r."issuanceEpoch"=${origin.captureIssuanceEpoch}::uuid
         AND r."capturedAt">=${origin.capturedAt}
       ORDER BY r."capturedAt" DESC,r.id DESC LIMIT 1`;
@@ -4733,25 +4801,29 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         try { await authorizeFactProject(tx, current, projectId, "access"); administrator = true; }
         catch { /* A named recipient may still read only their own requests. */ }
       }
+      const policy = await this.loadPolicy(tx, current.customerId, projectId);
       if (!administrator && !await this.actorRecipientAuthorized(tx, current, projectId, "OWNER") &&
-          !await this.actorRecipientAuthorized(tx, current, projectId, "PROJECT_MANAGER"))
+          !await this.actorRecipientAuthorized(tx, current, projectId, "PROJECT_MANAGER") &&
+          !(policy?.leadEscalationRecipientSubject === current.subject &&
+            await this.actorRecipientAuthorized(tx, current, projectId, "TEAM_LEAD")))
         throw new ProjectUpdateError("DENIED");
       const rows = await tx.$queryRawUnsafe<{
-        requestId: string; stageId: string; stageKind: "REQUEST" | "REMINDER" | "ESCALATION";
-        recipientSubject: string; recipientRole: "OWNER" | "PROJECT_MANAGER"; capturedAt: Date;
+        requestId: string; stageId: string; stageKind: "REQUEST" | "REMINDER" | "ESCALATION"; ordinal: number;
+        recipientSubject: string; recipientRole: ProjectUpdateRecipientRole; capturedAt: Date;
+        leadEscalationAfterBusinessDays: number | null; leadEscalationRecipientSubject: string | null;
         expiresAt: Date; purgeAfter: Date; issuanceEpoch: string; reviewerSubjects: string[];
         body: string | null; contentState: string; dependencies: unknown; requiredFacts: unknown; capturedRequiredFacts: unknown;
         locator: string; engagementState: string; obligationState: string;
         stageGeneration: number; engagementGeneration: number; policyRevision: number; currentPolicyRevision: number;
       }[]>(
-        'SELECT r.id AS "requestId",s.id AS "stageId",s.kind AS "stageKind",r."recipientSubject",s."recipientRole",r."capturedAt",i."expiresAt",r."purgeAfter",r."issuanceEpoch",r."reviewerSubjects",c.body,c.state AS "contentState",r.dependencies,p."requiredFacts",r."requiredFacts" AS "capturedRequiredFacts",i.locator,e.state AS "engagementState",o.state AS "obligationState",s.generation AS "stageGeneration",e.generation AS "engagementGeneration",s."policyRevision",h.revision AS "currentPolicyRevision" FROM public."ProjectUpdateCapturedRequest" r JOIN public."ProjectUpdateStage" s ON s."customerId"=r."customerId" AND s."projectId"=r."projectId" AND s.id=r."stageId" JOIN public."ProjectUpdateEngagement" e ON e."customerId"=s."customerId" AND e."projectId"=s."projectId" AND e.id=s."engagementId" JOIN public."ProjectUpdateObligation" o ON o."customerId"=e."customerId" AND o."projectId"=e."projectId" AND o.id=e."obligationId" JOIN public."ProjectUpdatePolicyRevision" p ON p."customerId"=s."customerId" AND p."projectId"=s."projectId" AND p.id=s."policyRevisionId" JOIN public."ProjectUpdatePolicy" h ON h."customerId"=s."customerId" AND h."projectId"=s."projectId" JOIN public."ProjectUpdateInvitation" i ON i."customerId"=r."customerId" AND i."projectId"=r."projectId" AND i."requestId"=r.id JOIN public."ProjectUpdateRequestContent" c ON c."customerId"=r."customerId" AND c."projectId"=r."projectId" AND c."requestId"=r.id WHERE r."customerId"=$1::uuid AND r."projectId"=$2::uuid AND ($3 OR r."recipientSubject"=$4) AND ($5::uuid IS NULL OR (r."capturedAt",r.id)<(SELECT before."capturedAt",before.id FROM public."ProjectUpdateCapturedRequest" before WHERE before."customerId"=$1::uuid AND before."projectId"=$2::uuid AND before.id=$5::uuid AND ($3 OR before."recipientSubject"=$4))) ORDER BY r."capturedAt" DESC,r.id DESC LIMIT 21',
+        'SELECT r.id AS "requestId",s.id AS "stageId",s.kind AS "stageKind",s.ordinal,r."recipientSubject",s."recipientRole",p."leadEscalationAfterBusinessDays",p."leadEscalationRecipientSubject",r."capturedAt",i."expiresAt",r."purgeAfter",r."issuanceEpoch",r."reviewerSubjects",c.body,c.state AS "contentState",r.dependencies,p."requiredFacts",r."requiredFacts" AS "capturedRequiredFacts",i.locator,e.state AS "engagementState",o.state AS "obligationState",s.generation AS "stageGeneration",e.generation AS "engagementGeneration",s."policyRevision",h.revision AS "currentPolicyRevision" FROM public."ProjectUpdateCapturedRequest" r JOIN public."ProjectUpdateStage" s ON s."customerId"=r."customerId" AND s."projectId"=r."projectId" AND s.id=r."stageId" JOIN public."ProjectUpdateEngagement" e ON e."customerId"=s."customerId" AND e."projectId"=s."projectId" AND e.id=s."engagementId" JOIN public."ProjectUpdateObligation" o ON o."customerId"=e."customerId" AND o."projectId"=e."projectId" AND o.id=e."obligationId" JOIN public."ProjectUpdatePolicyRevision" p ON p."customerId"=s."customerId" AND p."projectId"=s."projectId" AND p.id=s."policyRevisionId" JOIN public."ProjectUpdatePolicy" h ON h."customerId"=s."customerId" AND h."projectId"=s."projectId" JOIN public."ProjectUpdateInvitation" i ON i."customerId"=r."customerId" AND i."projectId"=r."projectId" AND i."requestId"=r.id JOIN public."ProjectUpdateRequestContent" c ON c."customerId"=r."customerId" AND c."projectId"=r."projectId" AND c."requestId"=r.id WHERE r."customerId"=$1::uuid AND r."projectId"=$2::uuid AND ($3 OR r."recipientSubject"=$4) AND ($5::uuid IS NULL OR (r."capturedAt",r.id)<(SELECT before."capturedAt",before.id FROM public."ProjectUpdateCapturedRequest" before WHERE before."customerId"=$1::uuid AND before."projectId"=$2::uuid AND before.id=$5::uuid AND ($3 OR before."recipientSubject"=$4))) ORDER BY r."capturedAt" DESC,r.id DESC LIMIT 21',
         current.customerId, projectId, administrator, current.subject, cursorValue ?? null,
       );
       const configuration = this.captureConfiguration(current.customerId);
       const gateOpen = configuration ? await this.captureGate(tx, current.customerId, configuration) : false;
       const asOf = await this.now(tx);
       const configuredPm = !administrator && current.roles.includes("project_manager") &&
-        (await this.loadPolicy(tx, current.customerId, projectId, false))?.escalationRecipientSubject === current.subject &&
+        policy?.escalationRecipientSubject === current.subject &&
         await this.actorRecipientAuthorized(tx, current, projectId, "PROJECT_MANAGER");
       const cadenceRequests = gateOpen && configuration && (administrator || configuredPm)
         ? (await tx.$queryRaw<Array<{ receiptId: string; requestId: string; receivedAt: Date; submittedBy: string; change: unknown }>>`
@@ -4775,12 +4847,12 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       const factRevisions = new Map<CapturedUpdateFactType, number>();
       for (const row of rows.slice(0, 20)) {
         const retained = row.contentState === "PRESENT" && row.purgeAfter > asOf && row.body !== null;
-        const namedRecipient = row.recipientSubject === current.subject &&
-          await this.actorRecipientAuthorized(tx, current, projectId, row.recipientRole);
+        const stage = { ...row, kind: row.stageKind };
+        const namedRecipient = await this.stageRecipientAuthorized(tx, current.customerId, projectId, stage, row, current);
         const frozenReviewer = administrator && row.reviewerSubjects.includes(current.subject) &&
           configuration?.responseReviewerSubjects.includes(current.subject) === true;
-        let disclose = retained && gateOpen && (namedRecipient || frozenReviewer) &&
-          await this.recipientAuthorized(tx, current.customerId, projectId, row.recipientSubject, row.recipientRole);
+        let disclose = retained && gateOpen && (namedRecipient ||
+          (frozenReviewer && await this.stageRecipientAuthorized(tx, current.customerId, projectId, stage, row)));
         if (disclose) {
           const dependencies = z.array(projectUpdateFactReferenceSchema).max(1000).parse(jsonValue(row.dependencies));
           const recipient: Actor = { customerId: current.customerId, subject: row.recipientSubject, roles: [] };
@@ -5029,6 +5101,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         reminderBusinessDayOffsets: row.reminderBusinessDayOffsets,
         escalationAfterBusinessDays: row.escalationAfterBusinessDays,
         escalationRecipientSubject: row.escalationRecipientSubject,
+        leadEscalationAfterBusinessDays: row.leadEscalationAfterBusinessDays,
+        leadEscalationRecipientSubject: row.leadEscalationRecipientSubject,
         quietHoursStartLocal: row.quietHoursStartLocal,
         quietHoursEndLocal: row.quietHoursEndLocal,
         requiredFacts: row.requiredFacts,
@@ -5055,7 +5129,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     policyRevisionId?: string,
   ) {
     const query = [
-      'SELECT a.id,a."customerId",a."projectId",a."policyRevisionId",a."policyRevision",a."assessedAt",a.input,a.result,a.dependencies,a."envelopeHash",a."auditEventId",p.code,p.name,p."reportedStatus",c."createdAt",r."responsibleSubject",r."freshnessWindowSeconds",r."timeZone",r."reminderBusinessDayOffsets",r."escalationAfterBusinessDays",r."escalationRecipientSubject",r."quietHoursStartLocal",r."quietHoursEndLocal",r."requiredFacts",r."scheduledScanEnabled",r."changedBy",r."changedAt",o.id AS "obligationId",o.state AS "obligationState",o."freshnessThresholdAt" AS "dueAt",v.id AS "previewId",v.revision AS "previewRevision",v.preview',
+      'SELECT a.id,a."customerId",a."projectId",a."policyRevisionId",a."policyRevision",a."assessedAt",a.input,a.result,a.dependencies,a."envelopeHash",a."auditEventId",p.code,p.name,p."reportedStatus",c."createdAt",r."responsibleSubject",r."freshnessWindowSeconds",r."timeZone",r."reminderBusinessDayOffsets",r."escalationAfterBusinessDays",r."escalationRecipientSubject",r."leadEscalationAfterBusinessDays",r."leadEscalationRecipientSubject",r."quietHoursStartLocal",r."quietHoursEndLocal",r."requiredFacts",r."scheduledScanEnabled",r."changedBy",r."changedAt",o.id AS "obligationId",o.state AS "obligationState",o."freshnessThresholdAt" AS "dueAt",v.id AS "previewId",v.revision AS "previewRevision",v.preview',
       'FROM public."ProjectUpdateAssessment" a JOIN public."ProjectUpdatePolicyRevision" r ON r."customerId"=a."customerId" AND r."projectId"=a."projectId" AND r.id=a."policyRevisionId" JOIN public."Project" p ON p."customerId"=a."customerId" AND p.id=a."projectId" JOIN public."CanonicalProject" c ON c."customerId"=p."customerId" AND c.id=p.id LEFT JOIN public."ProjectUpdateObligation" o ON o."customerId"=a."customerId" AND o."projectId"=a."projectId" AND o.state=\'OPEN\'',
       `AND NOT EXISTS (
         SELECT 1 FROM public."ProjectUpdateEngagement" closed
@@ -5096,6 +5170,9 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       try {
         await this.validateEscalationRecipient(
           tx, current.customerId, id, policy.escalationRecipientSubject,
+        );
+        await this.validateEscalationRecipient(
+          tx, current.customerId, id, policy.leadEscalationRecipientSubject, "TEAM_LEAD",
         );
       } catch (error) {
         if (error instanceof ProjectUpdateError && error.code === "INVALID_REQUEST")

@@ -36,6 +36,7 @@ const projectUpdateCadenceChangeShape = {
     projectUpdateCadenceFieldsSchema.shape.escalationAfterBusinessDays.default(0),
   escalationRecipientSubject:
     projectUpdateCadenceFieldsSchema.shape.escalationRecipientSubject.default(null),
+  leadEscalation: projectUpdateCadenceFieldsSchema.shape.leadEscalation.nullable(),
   quietHoursStartLocal:
     projectUpdateCadenceFieldsSchema.shape.quietHoursStartLocal.default(null),
   quietHoursEndLocal:
@@ -65,6 +66,7 @@ export const projectUpdatePolicyChangeSchema = z.strictObject({
     reminderBusinessDayOffsets: policy.reminderBusinessDayOffsets,
     escalationAfterBusinessDays: policy.escalationAfterBusinessDays,
     escalationRecipientSubject: policy.escalationRecipientSubject,
+    leadEscalation: policy.leadEscalation ?? undefined,
     quietHoursStartLocal: policy.quietHoursStartLocal,
     quietHoursEndLocal: policy.quietHoursEndLocal,
   });
@@ -109,6 +111,7 @@ export const projectUpdatePolicyViewSchema = z.strictObject({
     reminderBusinessDayOffsets: view.reminderBusinessDayOffsets,
     escalationAfterBusinessDays: view.escalationAfterBusinessDays,
     escalationRecipientSubject: view.escalationRecipientSubject,
+    leadEscalation: view.leadEscalation,
     quietHoursStartLocal: view.quietHoursStartLocal,
     quietHoursEndLocal: view.quietHoursEndLocal,
   });

@@ -376,6 +376,41 @@ change uses the existing schema and authorization checks. Revert the code
 to restore the previous planner and context gate. Resolve any shared-recipient
 policy before reverting, since the previous planner cannot activate it.
 
+## Team-lead escalation policy
+
+For FR-ESC-004, FR-ESC-005 and FR-ESC-006 in Issue #9, a project PMO can
+name a team lead and choose a business-day offset greater than the configured
+PM offset. New policies default to a disabled lead cascade. Omission during an
+edit preserves the last setting, and an explicit null disables it. Existing
+policy revisions keep their current schedules. Use the existing policy editor,
+revision check and audit ledger for configuration.
+
+The later stage uses the current owner, configured PM and authorized team
+lead, with one intent per subject. Each recipient uses their own calendar.
+In CAPTURE mode, the later stage waits for an actual PM capture in the same
+issuance epoch and current request lineage, including a shared owner/PM stage.
+It then waits the policy's business-day difference from that capture.
+Existing satisfaction, closure, pause, shadow and source checks apply. The
+lead uses the existing recipient invitation and can see authorized escalation
+context under a current team-lead grant and project responsibility. The lead
+finds their invitation in captured requests. If the lead also owns the update
+or serves as PM, the later stage retains one invitation and accepts either
+current entitlement for that named recipient.
+
+The change adds nullable policy fields and extends the existing stage role and
+policy guard. Apply the matching migration before deploying the API. Verify
+stage order, old policy defaults, deduplication, scope, revocation, and
+suppression after confirmation. Disable active lead policies and settle their
+stages before rolling back application code. Keep audit and stage history in
+the retained schema. Customer email requires the separate delivery gate.
+
+Focused local evidence covers clean and repeat deployment, upgrade from
+populated nine- and 24-migration baselines, and the policy editor's save, preview and
+disable flow. The worker defers all later recipients when the owner's first
+escalation is captured but the PM's is missing. After PM capture it calculates
+the next eligible time from that receipt. A saved team-lead invitation shows
+permitted request history and denies access after the lead grant is removed.
+
 ## Completion summary
 
 Pending staged implementation and criterion-specific evidence. Issue #9 remains open; accepted-story totals remain R0 3/5 and R1 2/33.

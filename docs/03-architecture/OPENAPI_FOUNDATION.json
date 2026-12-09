@@ -40588,6 +40588,36 @@
                         }
                       ]
                     },
+                    "leadEscalation": {
+                      "type": "object",
+                      "properties": {
+                        "afterBusinessDays": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 90
+                        },
+                        "recipientSubject": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200,
+                          "allOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^\\S(?:[^\\u0000-\\u001f\\u007f]*\\S)?$"
+                            },
+                            {
+                              "type": "string",
+                              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "afterBusinessDays",
+                        "recipientSubject"
+                      ],
+                      "additionalProperties": false
+                    },
                     "quietHoursStartLocal": {
                       "nullable": true,
                       "type": "string",
@@ -41015,6 +41045,36 @@
                         }
                       ]
                     },
+                    "leadEscalation": {
+                      "type": "object",
+                      "properties": {
+                        "afterBusinessDays": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 90
+                        },
+                        "recipientSubject": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200,
+                          "allOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^\\S(?:[^\\u0000-\\u001f\\u007f]*\\S)?$"
+                            },
+                            {
+                              "type": "string",
+                              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "afterBusinessDays",
+                        "recipientSubject"
+                      ],
+                      "additionalProperties": false
+                    },
                     "quietHoursStartLocal": {
                       "nullable": true,
                       "type": "string",
@@ -41426,6 +41486,37 @@
                         ]
                       }
                     ]
+                  },
+                  "leadEscalation": {
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "afterBusinessDays": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 90
+                      },
+                      "recipientSubject": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "allOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^\\S(?:[^\\u0000-\\u001f\\u007f]*\\S)?$"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "afterBusinessDays",
+                      "recipientSubject"
+                    ],
+                    "additionalProperties": false
                   },
                   "quietHoursStartLocal": {
                     "default": null,
@@ -59782,6 +59873,36 @@
                             }
                           ]
                         },
+                        "leadEscalation": {
+                          "type": "object",
+                          "properties": {
+                            "afterBusinessDays": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 90
+                            },
+                            "recipientSubject": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200,
+                              "allOf": [
+                                {
+                                  "type": "string",
+                                  "pattern": "^\\S(?:[^\\u0000-\\u001f\\u007f]*\\S)?$"
+                                },
+                                {
+                                  "type": "string",
+                                  "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "afterBusinessDays",
+                            "recipientSubject"
+                          ],
+                          "additionalProperties": false
+                        },
                         "quietHoursStartLocal": {
                           "nullable": true,
                           "type": "string",
@@ -61042,6 +61163,36 @@
                             }
                           ]
                         },
+                        "leadEscalation": {
+                          "type": "object",
+                          "properties": {
+                            "afterBusinessDays": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 90
+                            },
+                            "recipientSubject": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200,
+                              "allOf": [
+                                {
+                                  "type": "string",
+                                  "pattern": "^\\S(?:[^\\u0000-\\u001f\\u007f]*\\S)?$"
+                                },
+                                {
+                                  "type": "string",
+                                  "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "afterBusinessDays",
+                            "recipientSubject"
+                          ],
+                          "additionalProperties": false
+                        },
                         "quietHoursStartLocal": {
                           "nullable": true,
                           "type": "string",
@@ -62134,12 +62285,13 @@
                       }
                     },
                     "configurationActions": {
-                      "maxItems": 1,
+                      "maxItems": 2,
                       "type": "array",
                       "items": {
                         "type": "string",
                         "enum": [
-                          "PM_RECIPIENT_REVOKED"
+                          "PM_RECIPIENT_REVOKED",
+                          "LEAD_RECIPIENT_REVOKED"
                         ]
                       }
                     }
@@ -62968,7 +63120,7 @@
                     },
                     "events": {
                       "minItems": 1,
-                      "maxItems": 10,
+                      "maxItems": 13,
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -65607,12 +65759,13 @@
                       }
                     },
                     "configurationActions": {
-                      "maxItems": 1,
+                      "maxItems": 2,
                       "type": "array",
                       "items": {
                         "type": "string",
                         "enum": [
-                          "PM_RECIPIENT_REVOKED"
+                          "PM_RECIPIENT_REVOKED",
+                          "LEAD_RECIPIENT_REVOKED"
                         ]
                       }
                     }

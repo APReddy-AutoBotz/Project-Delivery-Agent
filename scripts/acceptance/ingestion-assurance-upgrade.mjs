@@ -24,7 +24,7 @@ export async function verifyIngestionAssuranceUpgrade(sourceUrl) {
   const config = { host: locator.hostname, port: Number(locator.port), database: name,
     user: decodeURIComponent(locator.username), password: decodeURIComponent(locator.password), ssl: false };
   const migrations = readMigrations("packages/data/prisma/migrations");
-  assert.equal(migrations.length, 47);
+  assert.equal(migrations.length, 48);
   assert.equal(migrations[28].name, "202611180001_csv_comparison_validation_cost");
   assert.equal(migrations[29].name, "202611190001_xlsx_receipt_codec");
   assert.equal(migrations[30].name, "202611190002_xlsx_source_genesis");
@@ -57,10 +57,22 @@ export async function verifyIngestionAssuranceUpgrade(sourceUrl) {
       await db.accessGrant.create({ data: { customerId, subject, role, scopeType: "portfolio", scopeId: portfolioId } });
     const { id: projectId } = await new DatabaseCanonicalProjectRepository(db).createProject(admin, canonicalFixture(portfolioId), randomUUID());
     const updates = new DatabaseProjectUpdateRepository(db, service);
-    await updates.setPolicy(admin, projectId, { expectedRevision: 0, freshnessWindowSeconds: 86400, timeZone: "UTC",
-      requiredFacts: [{ factType: "project.status", label: "Current status" }], responsibleSubject: "synthetic-owner-4",
-      scheduledScanEnabled: true, reminderBusinessDayOffsets: [], escalationAfterBusinessDays: 0,
-      escalationRecipientSubject: null, quietHoursStartLocal: null, quietHoursEndLocal: null }, randomUUID());
+    // Seed the released schema before exercising it with the current repository.
+    const legacyPolicyRevisionId = randomUUID(), changedAt = new Date();
+    const requiredFacts = JSON.stringify([{ factType: "project.status", label: "Current status" }]);
+    await db.$transaction([
+      db.$executeRaw`
+        INSERT INTO public."ProjectUpdatePolicy" ("customerId","projectId",key,revision,"changedBy","changedAt")
+        VALUES (${customerId}::uuid,${projectId}::uuid,'project-update',1,${admin.subject},${changedAt})
+      `,
+      db.$executeRaw`
+        INSERT INTO public."ProjectUpdatePolicyRevision"
+          (id,"customerId","projectId",revision,"freshnessWindowSeconds","timeZone","requiredFacts",
+           "responsibleSubject","scheduledScanEnabled","scheduledServiceSubject","changedBy","changedAt")
+        VALUES (${legacyPolicyRevisionId}::uuid,${customerId}::uuid,${projectId}::uuid,1,86400,'UTC',
+                ${requiredFacts}::jsonb,'synthetic-owner-4',true,${service},${admin.subject},${changedAt})
+      `,
+    ]);
     await db.$executeRaw`UPDATE public."ProjectUpdatePolicy" SET "scheduledScanLastAttemptAt"=clock_timestamp(),
       "scheduledScanNextEligibleAt"=date_trunc('milliseconds',clock_timestamp()+interval '5 minutes') WHERE "projectId"=${projectId}::uuid`;
     const [before] = await db.$queryRaw`SELECT "scheduledScanNextEligibleAt" FROM public."ProjectUpdatePolicy" WHERE "projectId"=${projectId}::uuid`;
@@ -197,6 +209,9 @@ export async function verifyIngestionAssuranceUpgrade(sourceUrl) {
     `;
     await migrateDatabase(config,migrations);
     await migrateDatabase(config,migrations);
+    const upgradedPolicy = await updates.policy(admin, projectId);
+    assert.equal(upgradedPolicy.revision, 1);
+    assert.equal(Object.hasOwn(upgradedPolicy, "leadEscalation"), false);
     const legacySchedule = await db.scheduleHealthPolicyRevision.findUniqueOrThrow({ where: { id: legacyScheduleId } });
     assert.deepEqual({
       criticalTargets: legacySchedule.criticalTargets,
