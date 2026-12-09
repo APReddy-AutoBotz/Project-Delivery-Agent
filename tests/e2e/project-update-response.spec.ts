@@ -199,12 +199,17 @@ test("GOLDEN-006: the owner sees the clarification on their invitation and can a
   expect(f.submissions.at(-1)).toMatchObject({ text: updated, responseType: "CONFIGURED_CHOICE", correctsResponseId: responseId });
 });
 
-test("PMO can use a reply suggestion while confirmation remains a separate action", async ({ page }) => {
+test("GOLDEN-010: PMO can finish reply review manually after provider failure", async ({ page }) => {
   const project = { id: locator, portfolioId: customerId, code: "REPLY-CHECK", name: "Synthetic reply interpretation",
     description: "Synthetic fixture", reportedStatus: "GREEN" };
   const path = `/api/projects/${project.id}`;
   const status = "Integration is progressing.";
   const now = new Date();
+  const confirmation = {
+    responseId, receiptId: randomUUID(), confirmedBy: "pmo-portfolio",
+    confirmedAt: now.toISOString(), factSatisfied: true,
+  };
+  let interpretationRequests = 0;
   let confirmations = 0;
   await page.route("**/api/**", async (route) => {
     const endpoint = new URL(route.request().url()).pathname;
@@ -221,13 +226,20 @@ test("PMO can use a reply suggestion while confirmation remains a separate actio
         contentState: "PRESENT", body: "Share an update.", recipientPath: null, interpretationAvailable: true,
         responses: [{ id: responseId, submittedBy: "synthetic-owner", receivedAt: now.toISOString(), correctsResponseId: null,
           state: "UNCONFIRMED", contentState: "PRESENT", text: status }],
-        statusReview: { state: "PENDING", responseId, expectedRevision: 0 } }] });
+        statusReview: confirmations ? { state: "CONFIRMED", ...confirmation }
+          : { state: "PENDING", responseId, expectedRevision: 0 } }] });
     if (endpoint === `${path}/project-update-reply-interpretations`) {
       expect(route.request().postDataJSON()).toEqual({ requestId: locator, responseId });
+      interpretationRequests += 1;
       return json({ requestId: locator, responseId, classification: "AGENT_INFERENCE",
-        suggestions: [{ factType: "project.status", value: status }] });
+        suggestions: interpretationRequests === 1 ? [{ factType: "project.status", value: status }] : [] });
     }
-    if (endpoint === `${path}/project-update-fact-confirmations`) confirmations++;
+    if (endpoint === `${path}/project-update-fact-confirmations`) {
+      expect(route.request().postDataJSON()).toEqual({ requestId: locator, responseId,
+        facts: [{ factType: "project.status", expectedRevision: 0, value: status }] });
+      confirmations += 1;
+      return json([{ factType: "project.status", ...confirmation }]);
+    }
     return json({ statusCode: 404, message: "Resource unavailable" }, 404);
   });
   await page.goto("/");
@@ -241,7 +253,18 @@ test("PMO can use a reply suggestion while confirmation remains a separate actio
   await review.getByRole("button", { name: "Use status suggestion" }).click();
   await expect(value).toHaveValue(status);
   await expect(review.getByRole("button", { name: "Confirm project status" })).toBeEnabled();
+
+  await value.fill("");
+  await review.getByRole("button", { name: "Interpret reply" }).click();
+  await expect(review).toContainText("Enter the confirmed values after reviewing the reply.");
+  await expect(review.getByRole("button", { name: "Use status suggestion" })).toHaveCount(0);
+  await expect(value).toHaveValue("");
+  await expect(page.getByRole("region", { name: "Captured update requests" })).toContainText(status);
   expect(confirmations).toBe(0);
+  await value.fill(status);
+  await review.getByRole("button", { name: "Confirm project status" }).click();
+  await expect(review).toContainText(`Receipt ${confirmation.receiptId}`);
+  expect(confirmations).toBe(1);
 });
 
 test("historical body and cited schedule expire while the invitation remains open", async ({ page }) => {
