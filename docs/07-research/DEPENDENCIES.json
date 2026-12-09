@@ -446,6 +446,20 @@
       "replacementPath": "Replace development tooling"
     },
     {
+      "name": "nodemailer",
+      "version": "10.6.4",
+      "runtime": true,
+      "consumers": ["@pdaa/platform"],
+      "license": "MIT-0",
+      "repository": "https://github.com/nodemailer/nodemailer.git",
+      "source": "https://registry.npmjs.org/nodemailer/10.6.4",
+      "modified": false,
+      "securityOwner": "Implementation controller",
+      "approvedBy": "EXEC-075 SMTP adapter; independent exact-candidate review required",
+      "reviewDate": "2026-12-09",
+      "replacementPath": "Replace behind the project update SMTP adapter"
+    },
+    {
       "name": "oidc-client-ts",
       "version": "3.5.0",
       "runtime": true,

@@ -120,8 +120,9 @@ EXEC-075 selects Nodemailer 10.6.4 (MIT-0) for the customer-hosted update
 notification adapter. The published package supports Node 20 or later and
 declares no runtime dependencies. Its use is limited to a configured SMTP
 relay, one approved envelope recipient and a plain-text message carrying
-the secure response link. Verify the pinned package in the normal
-distribution evidence. [Published package](https://registry.npmjs.org/nodemailer/10.6.4)
+the secure response link. MIT-0 is the MIT variant without an attribution
+requirement. Preserve the publisher's license file and review the pinned
+package in the distribution evidence. [Published package](https://registry.npmjs.org/nodemailer/10.6.4) [MIT-0 SPDX record](https://spdx.org/licenses/MIT-0.html)
 
 The version table includes the dated security-patch decisions recorded below;
 those entries do not inherit the original baseline review date.
@@ -198,6 +199,7 @@ Exact direct dependencies verified against publisher metadata on 2026-09-06. Run
 | [jose](https://registry.npmjs.org/jose/6.2.12)                                             | 6.2.12  | MIT          | Runtime     |
 | [js-yaml](https://registry.npmjs.org/js-yaml/5.3.0)                                        | 5.3.0   | MIT          | Development |
 | [mysql2](https://registry.npmjs.org/mysql2/3.23.1)                                         | 3.23.1  | MIT          | Development |
+| [nodemailer](https://registry.npmjs.org/nodemailer/10.6.4)                                  | 10.6.4  | MIT-0        | Runtime     |
 | [oidc-client-ts](https://registry.npmjs.org/oidc-client-ts/3.5.0)                          | 3.5.0   | Apache-2.0   | Runtime     |
 | [pg](https://registry.npmjs.org/pg/8.23.0)                                                 | 8.23.0  | MIT          | Runtime     |
 | [prettier](https://registry.npmjs.org/prettier/3.6.2)                                      | 3.6.2   | MIT          | Development |
