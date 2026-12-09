@@ -6,11 +6,16 @@ import type { RequestFn } from "./request-types.js";
 import { useExpiryClock } from "./use-expiry-clock.js";
 import { decodeJiraCommentReview } from "./project-update-invitation-decoder.js";
 
+function previewComment(review: JiraCommentReview, includeReplyDate: boolean) {
+  return includeReplyDate ? `${review.proposedComment}\nOwner reply received: ${review.replyDate} (UTC).` : review.proposedComment;
+}
+
 export function JiraCommentReviewPanel({ projectId, request, isCurrent }: {
   projectId: string; request: RequestFn; isCurrent: () => boolean;
 }) {
   const [issueKey, setIssueKey] = useState("");
   const [factType, setFactType] = useState<JiraCommentReview["factType"]>("project.status");
+  const [includeReplyDate, setIncludeReplyDate] = useState(false);
   const path = `/projects/${projectId}/jira-comment-review`;
   const review = useMutation({
     mutationFn: async () => {
@@ -31,11 +36,14 @@ export function JiraCommentReviewPanel({ projectId, request, isCurrent }: {
       if (!current || !isCurrent() || Date.parse(current.expiresAt) <= Date.now())
         throw new Error("Jira review expired");
       const { issueKey, factType, comparisonDigest } = current;
+      const includeDate = decision === "APPROVED" && includeReplyDate;
       const raw = await request<unknown>(path, {
-        method: "POST", body: JSON.stringify({ issueKey, factType, comparisonDigest, decision }),
+        method: "POST", body: JSON.stringify({ issueKey, factType, comparisonDigest, decision,
+          ...(includeDate && { includeReplyDate: true }) }),
       }, 65536, undefined, undefined, isCurrent);
       const decided = decodeJiraCommentReview(raw);
-      if (decided?.comparisonDigest !== comparisonDigest || decided.decision?.choice !== decision)
+      if (decided?.comparisonDigest !== comparisonDigest || decided.decision?.choice !== decision ||
+          decided.proposedComment !== previewComment(current, includeDate))
         throw new Error("Jira decision did not match the reviewed comparison");
       return decided;
     },
@@ -51,6 +59,7 @@ export function JiraCommentReviewPanel({ projectId, request, isCurrent }: {
     <form onSubmit={(event) => {
       event.preventDefault();
       save.reset();
+      setIncludeReplyDate(false);
       review.mutate();
     }}>
       <TextField label="Jira issue key" value={issueKey} required maxLength={128} disabled={busy}
@@ -74,7 +83,12 @@ export function JiraCommentReviewPanel({ projectId, request, isCurrent }: {
       <h3>{comparison.issueKey} · {comparison.origin}</h3>
       <p>Jira status at the locally synced revision {comparison.sourceRevision} · {comparison.currentStatus}</p>
       <p>Proposed comment</p>
-      <blockquote>{comparison.proposedComment}</blockquote>
+      {!comparison.decision && <label>
+        <input type="checkbox" checked={includeReplyDate} disabled={busy || save.isError}
+          onChange={(event) => setIncludeReplyDate(event.target.checked)} />
+        Include the owner’s reply date
+      </label>}
+      <blockquote className="whitespace-pre-wrap">{previewComment(comparison, !comparison.decision && includeReplyDate)}</blockquote>
       <p>Based on reply {comparison.responseId} and evidence {comparison.evidenceId}, confirmed by {comparison.confirmedBy}.</p>
       <p>Project manager {comparison.approver} · Expires {comparison.expiresAt}</p>
       <p>Shadow mode records the decision here. Posting to Jira is disabled.</p>

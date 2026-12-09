@@ -11,12 +11,16 @@ export const jiraCommentReviewTargetSchema = z.strictObject({
 export const jiraCommentReviewCommandSchema = jiraCommentReviewTargetSchema.extend({
   comparisonDigest: digest,
   decision: choice,
+  includeReplyDate: z.boolean().optional(),
+}).refine((value) => value.decision === "APPROVED" || !value.includeReplyDate, {
+  path: ["includeReplyDate"], message: "The reply date option applies to approval.",
 });
 export const jiraCommentReviewSchema = jiraCommentReviewTargetSchema.extend({
   origin: z.url({ protocol: /^https$/u }),
   sourceRevision: z.iso.datetime(),
   currentStatus: z.string().min(1).max(8192),
   proposedComment: z.string().min(1).max(600),
+  replyDate: z.iso.date(),
   requestId: z.uuid(),
   responseId: z.uuid(),
   confirmationId: z.uuid(),
