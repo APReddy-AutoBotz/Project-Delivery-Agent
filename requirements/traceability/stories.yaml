@@ -391,9 +391,13 @@ stories:
   - AC-UPD-001
   - AC-UPD-008
   - AC-WFL-001
-  status: planned
+  status: accepted
   release: R1
   github_issue: https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/9
+  pull_requests:
+  - https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/396
+  implementation_evidence:
+  - docs/04-delivery/exec-plans/EXEC-075-update-notification-channels.md
 - id: STORY-017
   epic: EPIC-05
   title: Implement contextual request generator
@@ -406,9 +410,13 @@ stories:
   acceptance_criteria:
   - AC-UPD-001
   - AC-UPD-002
-  status: planned
+  status: accepted
   release: R1
   github_issue: https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/9
+  pull_requests:
+  - https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/396
+  implementation_evidence:
+  - docs/04-delivery/exec-plans/EXEC-075-update-notification-channels.md
 - id: STORY-018
   epic: EPIC-05
   title: Implement secure response page
@@ -427,9 +435,14 @@ stories:
   - AC-UPD-003
   - AC-UPD-004
   - AC-UPD-009
-  status: planned
+  status: accepted
   release: R1
   github_issue: https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/9
+  pull_requests:
+  - https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/395
+  - https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/396
+  implementation_evidence:
+  - docs/04-delivery/exec-plans/EXEC-075-update-notification-channels.md
 - id: STORY-019
   epic: EPIC-05
   title: Implement reminder and escalation jobs
@@ -452,9 +465,15 @@ stories:
   - AC-UPD-008
   - AC-UPD-010
   - AC-ADM-002
-  status: planned
+  status: accepted
   release: R1
   github_issue: https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/9
+  pull_requests:
+  - https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/394
+  - https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/395
+  - https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/396
+  implementation_evidence:
+  - docs/04-delivery/exec-plans/EXEC-075-update-notification-channels.md
 - id: STORY-020
   epic: EPIC-06
   title: Implement AI response extraction

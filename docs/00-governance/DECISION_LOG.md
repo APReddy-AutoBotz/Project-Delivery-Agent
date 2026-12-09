@@ -1,5 +1,14 @@
 # Decision Log
 
+## STORY-016 through STORY-019 update engagement software acceptance, 2026-12-09
+
+Accept the shipped engagement workflow under the existing controller
+delegation once main verifies the implementation merge and this acceptance
+record passes independent review, required checks and verified merge. The
+record brings R1 to 24 of 33 stories and the combined total to 27 of 38.
+Issue #9 still tracks customer SMTP activation and inbox delivery.
+[Acceptance evidence](../04-delivery/exec-plans/EXEC-075-update-notification-channels.md#engagement-acceptance-evidence)
+
 ## STORY-006 connector contract software acceptance, 2026-12-07
 
 Accept STORY-006 under the existing controller delegation once this change

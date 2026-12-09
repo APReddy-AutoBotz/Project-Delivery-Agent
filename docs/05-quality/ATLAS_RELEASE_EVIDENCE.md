@@ -122,8 +122,10 @@ grant as a PM or team lead. Each can submit free text and correct it with an
 allowed choice. An older role claim is denied after the grant changes, and the
 responses stay unconfirmed without changing workflow state or canonical facts.
 The contributor route is covered by the existing invitation HTTP case.
-AC-UPD-009 and STORY-018 still require approved email notification and recovery
-evidence. Customer SMTP delivery depends on foundation and customer configuration.
+The [engagement acceptance record](../04-delivery/exec-plans/EXEC-075-update-notification-channels.md#engagement-acceptance-evidence)
+adds signed email, ambiguous delivery recovery and exact recipient checks for
+AC-UPD-009 and STORY-018. Customer SMTP activation requires an approved relay,
+sender, recipient map and private HTTPS ingress.
 
 The team lead role uses the existing identity mapping and scoped access grant.
 The additive grant-constraint migration retains all existing role values. Before

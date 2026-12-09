@@ -1,17 +1,18 @@
 # Implementation Status
 
-Updated: 2026-12-08
+Updated: 2026-12-09
 
 ## Accepted implementation completion
 
 | Release | Accepted merged stories | Total approved stories | Completion |
 | ------- | ----------------------: | ---------------------: | ---------: |
 | R0      |                       3 |                      5 |        60% |
-| R1      |                      20 |                     33 |      60.6% |
-| Total   |                      23 |                     38 |      60.5% |
+| R1      |                      24 |                     33 |      72.7% |
+| Total   |                      27 |                     38 |      71.1% |
 
 These counts reflect the accepted-story registry, including the
 [STORY-006 connector contract record](exec-plans/EXEC-051-atlas-comment-attempt-recovery.md#connector-comment-write-contract),
+the [STORY-016 through STORY-019 engagement record](exec-plans/EXEC-075-update-notification-channels.md#engagement-acceptance-evidence),
 [STORY-030 project and portfolio views record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#project-and-portfolio-views-acceptance),
 the [STORY-031 snapshot record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#versioned-report-software-acceptance),
 the [STORY-032 PowerPoint record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#selected-project-powerpoint-software-acceptance),
@@ -60,7 +61,7 @@ reviewed spreadsheet fixtures. [Local setup](../06-commercial-deployment/LOCAL_D
 | Step | Available on main | Release work |
 | --- | --- | --- |
 | 1. Calculate delivery concern | Source-backed GOLDEN-002 and the GOLDEN-003 reconciliation. [PR #188](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/188) | STORY-015 software acceptance is recorded in the evidence ledger. |
-| 2. Connect reply to decision | A reviewer can ask for clarification through the secure invitation, review status and forecast suggestions, and confirm both facts atomically before cadence reassessment. Customer operators can configure an optional provider catalog that filters replies to approved fields. A system administrator can select a catalog profile or turn interpretation off. [PR #204](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/204) · [PR #208](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/208) · [PR #292](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/292) | Verify production notifications and engagement, and run the provider acceptance checks against an approved customer endpoint. [Issue #9](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/9) · [Issue #10](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/10) |
+| 2. Connect reply to decision | A reviewer can ask for clarification through the secure invitation, review status and forecast suggestions, and confirm both facts atomically before cadence reassessment. A PMO administrator can choose in-app or email notifications per stage. A system administrator can select a catalog profile or turn interpretation off. [Engagement evidence](exec-plans/EXEC-075-update-notification-channels.md#engagement-acceptance-evidence) · [PR #292](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/292) | Activate the approved customer relay and verify inbox delivery. Run provider acceptance against an approved customer endpoint. [Issue #9](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/9) · [Issue #10](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/10) |
 | 3. Connect decision to action | The Atlas demo requires reapproval after a fixture change, records one durable comment attempt, and lets the PM recover its simulated receipt after confirming the required facts. A scoped PMO administrator can search for the receipt and see the linked reason when recovery cannot verify the result. [PR #203](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/203) · [PR #289](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/289) · [PR #291](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/291) | Verify customer Jira access and approved comment execution after the onboarding and comment privacy decisions. [Issue #7](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/7) · [Issue #10](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/10) · [Issue #14](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/14) |
 | 4. Show the outcome | Leadership can ask the GOLDEN-001 question with source citations, compare current evidence with a saved snapshot, and freeze the same facts for the management view, editable PowerPoint and email preview. Final approval and in-app distribution use the frozen snapshot. [PR #197](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/197) · [PR #210](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/210) · [Leadership acceptance](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/286) | Leadership Q&A is accepted. The event demo and pilot completion criteria remain in release readiness. [Issue #12](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/12) · [Issue #14](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/14) |
 | Customer release preparation | OIDC, secret storage, database profiles, recovery and distribution evidence collection | Resolve [OD-013 and OD-014](../00-governance/OPEN_DECISIONS.md), prove permitted live Jira behavior and resolve the inventory, licenses and notices, vulnerabilities, distributed layers and signing holds against the intended release images. [Issues #5](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/5), [#7](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/7) and [#14](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/14). |
