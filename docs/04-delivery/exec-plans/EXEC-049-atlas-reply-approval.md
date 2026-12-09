@@ -485,3 +485,17 @@ Verify that two revisions of the same issue carry the same remote ID while
 their revisions change. The additive migration leaves older outcomes
 readable. Roll back by reverting the adapter and receipt writer. OD-013
 and OD-014 continue to gate customer onboarding and Jira comment endpoints.
+
+## Project view comparison
+
+For Issue #10, FR-APP-002 and AC-APP-001, the project view explains why the
+update workflow proposed the wording and shows the current synced revision,
+the required approver and the effect of adding one comment. For example, the
+PM can open `SAFE-77` on the synced Jira site and expand the source references
+to compare the request, reply, confirmation and evidence IDs. The link uses the
+existing Jira issue key and a canonical HTTPS origin. Opening it uses the
+reviewer's own Jira session. Shadow mode records only the decision.
+
+Verify the comparison and an invalid source origin in the existing project
+browser test. Revert the web comparison to roll back. Remote current-comment
+comparison remains gated by OD-013 and OD-014.

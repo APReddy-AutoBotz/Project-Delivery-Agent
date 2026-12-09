@@ -26,13 +26,22 @@ const subject = (value: unknown) => typeof value === "string" && value.length > 
   /^\S(?:[^\u0000-\u001f\u007f]*\S)?$/.test(value) && !/[\u0000-\u001f\u007f]/.test(value);
 const stage = (value: unknown) => value === "REQUEST" || value === "REMINDER" || value === "ESCALATION";
 const accessStatus = (value: unknown) => value === "ACCESS_PENDING" || value === "ACCESS_RESTORED";
+const httpsOrigin = (value: unknown): value is string => {
+  if (typeof value !== "string" || value.length > 2048) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && url.origin === value;
+  } catch {
+    return false;
+  }
+};
 export function decodeJiraCommentReview(value: unknown): JiraCommentReview | null {
   if (!object(value) || !keys(value, ["issueKey", "factType", "origin", "sourceRevision", "currentStatus",
     "proposedComment", "requestId", "responseId", "confirmationId", "confirmedBy", "evidenceId", "approver",
     "expiresAt", "comparisonDigest", "decision"], ["datedComment"]) ||
     typeof value.issueKey !== "string" || value.issueKey.length > 128 || !/^[A-Z][A-Z0-9_]{0,49}-[0-9]+$/u.test(value.issueKey) ||
     (value.factType !== "project.status" && value.factType !== "project.forecast") ||
-    typeof value.origin !== "string" || !value.origin.startsWith("https://") || value.origin.length > 2048 ||
+    !httpsOrigin(value.origin) ||
     !instant(value.sourceRevision) || typeof value.currentStatus !== "string" || !value.currentStatus || value.currentStatus.length > 8192 ||
     typeof value.proposedComment !== "string" || !value.proposedComment || value.proposedComment.length > 600 ||
     !uuid(value.requestId) || !uuid(value.responseId) || !uuid(value.confirmationId) || !uuid(value.evidenceId) ||

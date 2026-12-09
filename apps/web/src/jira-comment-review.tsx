@@ -76,8 +76,13 @@ export function JiraCommentReviewPanel({ projectId, request, isCurrent }: {
     {review.isSuccess && !review.data && <Message>No review is available for this issue and confirmed fact.</Message>}
     {comparison && !visible && <Message>The review has expired. Load a new review to check for newer evidence.</Message>}
     {visible && <div>
-      <h3>{comparison.issueKey} · {comparison.origin}</h3>
-      <p>Jira status at the locally synced revision {comparison.sourceRevision} · {comparison.currentStatus}</p>
+      <h3><a className="underline" href={`${comparison.origin}/browse/${encodeURIComponent(comparison.issueKey)}`}
+        target="_blank" rel="noopener noreferrer">{comparison.issueKey}</a> · {comparison.origin}</h3>
+      <p>Locally synced Jira status <strong>{comparison.currentStatus}</strong> · Revision <time dateTime={comparison.sourceRevision}>
+        {comparison.sourceRevision}
+      </time></p>
+      <p>The project update workflow proposed this comment because {comparison.confirmedBy} confirmed the
+        {comparison.factType === "project.status" ? " project status" : " forecast finish"} from the owner’s reply.</p>
       <p>Proposed comment</p>
       {comparison.datedComment && <label>
         <input type="checkbox" checked={includeReplyDate} disabled={busy || save.isError}
@@ -87,9 +92,18 @@ export function JiraCommentReviewPanel({ projectId, request, isCurrent }: {
       <blockquote className="whitespace-pre-wrap">
         {(includeReplyDate ? comparison.datedComment?.text : undefined) ?? comparison.proposedComment}
       </blockquote>
-      <p>Based on reply {comparison.responseId} and evidence {comparison.evidenceId}, confirmed by {comparison.confirmedBy}.</p>
-      <p>Project manager {comparison.approver} · Expires {comparison.expiresAt}</p>
-      <p>Shadow mode records the decision here. Posting to Jira is disabled.</p>
+      <details>
+        <summary>Source reply and evidence references</summary>
+        <dl>
+          <dt>Update request</dt><dd>{comparison.requestId}</dd>
+          <dt>Owner reply</dt><dd>{comparison.responseId}</dd>
+          <dt>Fact confirmation</dt><dd>{comparison.confirmationId}</dd>
+          <dt>Evidence</dt><dd>{comparison.evidenceId}</dd>
+        </dl>
+      </details>
+      <p>Required approver <strong>{comparison.approver}</strong> (assigned project manager) · Expires {comparison.expiresAt}</p>
+      <p>The proposed action adds one comment and leaves the Jira status and fields as they are.
+        Shadow mode records the decision here. Posting to Jira is disabled.</p>
       {comparison.decision
         ? <p>Recorded {comparison.decision.choice.toLowerCase()} · {comparison.decision.decidedAt}</p>
         : <><Button className="primary" disabled={busy || save.isError} onClick={() => save.mutate("APPROVED")}>

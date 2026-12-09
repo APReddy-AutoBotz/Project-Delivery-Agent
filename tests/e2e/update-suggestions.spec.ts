@@ -49,7 +49,7 @@ test("EXEC-023: update suggestions revalidate scope, access and visibility", asy
     confirmedBy: "pmo-portfolio", approver: "pm-atlas", expiresAt: new Date(Date.now() + 3600000).toISOString(),
     comparisonDigest: "a".repeat(64), decision: null,
   };
-  let currentReview = firstReview;
+  let currentReview = { ...firstReview, origin: "https://tenant.atlassian.net/extra-path" };
   const reviewRoute = /\/jira-comment-review(?:\?|$)/;
   await page.route(reviewRoute, async (route) => {
     if (route.request().method() === "GET") return route.fulfill({ json: currentReview });
@@ -64,7 +64,19 @@ test("EXEC-023: update suggestions revalidate scope, access and visibility", asy
   });
   await jira.getByRole("textbox", { name: "Jira issue key" }).fill("SAFE-77");
   await jira.getByRole("button", { name: "Load review" }).click();
+  await expect(jira).toContainText("Could not load the Jira review.");
+  await expect(jira.getByRole("link", { name: "SAFE-77" })).toHaveCount(0);
+  currentReview = firstReview;
+  await jira.getByRole("button", { name: "Load review" }).click();
   await expect(jira).toContainText(firstReview.proposedComment);
+  await expect(jira.getByRole("link", { name: "SAFE-77" })).toHaveAttribute("href", "https://tenant.atlassian.net/browse/SAFE-77");
+  await expect(jira).toContainText("pmo-portfolio confirmed the project status from the owner’s reply");
+  await expect(jira).toContainText("The proposed action adds one comment and leaves the Jira status and fields as they are.");
+  await expect(jira).toContainText("pm-atlas (assigned project manager)");
+  await jira.getByText("Source reply and evidence references", { exact: true }).click();
+  await expect(jira.getByText(firstReview.responseId)).toBeVisible();
+  await expect(jira.getByText(firstReview.confirmationId)).toBeVisible();
+  await expect(jira.getByText(firstReview.evidenceId)).toBeVisible();
   currentReview = { ...firstReview, currentStatus: "In Progress", comparisonDigest: "b".repeat(64),
     datedComment: { ...firstReview.datedComment, payloadDigest: "d".repeat(64) } };
   await jira.getByRole("button", { name: "Approve in shadow mode" }).click();
