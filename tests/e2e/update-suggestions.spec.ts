@@ -41,6 +41,10 @@ test("EXEC-023: update suggestions revalidate scope, access and visibility", asy
     issueKey: "SAFE-77", factType: "project.status", origin: "https://tenant.atlassian.net",
     sourceRevision: "2026-11-29T01:22:34.000Z", currentStatus: "To Do",
     proposedComment: "Confirmed project status: Integration testing is blocked.",
+    datedComment: {
+      text: "Confirmed project status: Integration testing is blocked.\nOwner reply received: 2026-11-29 (UTC).",
+      payloadDigest: "c".repeat(64),
+    },
     requestId: randomUUID(), responseId: randomUUID(), confirmationId: randomUUID(), evidenceId: randomUUID(),
     confirmedBy: "pmo-portfolio", approver: "pm-atlas", expiresAt: new Date(Date.now() + 3600000).toISOString(),
     comparisonDigest: "a".repeat(64), decision: null,
@@ -52,20 +56,26 @@ test("EXEC-023: update suggestions revalidate scope, access and visibility", asy
     const body = route.request().postDataJSON();
     if (body.comparisonDigest !== currentReview.comparisonDigest)
       return route.fulfill({ status: 409, json: { statusCode: 409, message: "Conflict" } });
-    expect(body).toEqual({ issueKey: "SAFE-77", factType: "project.status", comparisonDigest: "b".repeat(64), decision: "APPROVED" });
-    await route.fulfill({ json: { ...currentReview,
+    expect(body).toEqual({ issueKey: "SAFE-77", factType: "project.status", comparisonDigest: "b".repeat(64),
+      decision: "APPROVED", editedCommentDigest: "d".repeat(64) });
+    const { datedComment, ...reviewed } = currentReview;
+    await route.fulfill({ json: { ...reviewed, proposedComment: datedComment.text,
       decision: { id: randomUUID(), choice: "APPROVED", decidedAt: new Date().toISOString() } } });
   });
   await jira.getByRole("textbox", { name: "Jira issue key" }).fill("SAFE-77");
   await jira.getByRole("button", { name: "Load review" }).click();
   await expect(jira).toContainText(firstReview.proposedComment);
-  currentReview = { ...firstReview, currentStatus: "In Progress", comparisonDigest: "b".repeat(64) };
+  currentReview = { ...firstReview, currentStatus: "In Progress", comparisonDigest: "b".repeat(64),
+    datedComment: { ...firstReview.datedComment, payloadDigest: "d".repeat(64) } };
   await jira.getByRole("button", { name: "Approve in shadow mode" }).click();
   await expect(jira).toContainText("Load the review again before deciding");
   await jira.getByRole("button", { name: "Load review" }).click();
   await expect(jira).toContainText("In Progress");
+  await jira.getByRole("checkbox", { name: "Include the owner’s reply date" }).check();
+  await expect(jira.locator("blockquote")).toContainText("Owner reply received: 2026-11-29 (UTC).");
   await jira.getByRole("button", { name: "Approve in shadow mode" }).click();
   await expect(jira).toContainText("Recorded approved");
+  await expect(jira.locator("blockquote")).toContainText("Owner reply received: 2026-11-29 (UTC).");
   await page.unroute(reviewRoute);
   const panel = page.getByRole("region", { name: "Update information" });
   await expect(panel).toContainText("No project update policy is configured");

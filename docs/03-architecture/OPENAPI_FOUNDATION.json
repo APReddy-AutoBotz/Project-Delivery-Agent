@@ -41781,6 +41781,25 @@
                       "minLength": 1,
                       "maxLength": 600
                     },
+                    "datedComment": {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 600
+                        },
+                        "payloadDigest": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "text",
+                        "payloadDigest"
+                      ],
+                      "additionalProperties": false
+                    },
                     "requestId": {
                       "type": "string",
                       "format": "uuid",
@@ -42216,6 +42235,25 @@
                       "minLength": 1,
                       "maxLength": 600
                     },
+                    "datedComment": {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 600
+                        },
+                        "payloadDigest": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "text",
+                        "payloadDigest"
+                      ],
+                      "additionalProperties": false
+                    },
                     "requestId": {
                       "type": "string",
                       "format": "uuid",
@@ -42626,6 +42664,10 @@
                       "APPROVED",
                       "REJECTED"
                     ]
+                  },
+                  "editedCommentDigest": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
                   }
                 },
                 "required": [

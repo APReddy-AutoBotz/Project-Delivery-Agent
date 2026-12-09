@@ -538,7 +538,9 @@ const jiraReviewFixture = {
   comparisonDigest: "a".repeat(64), decision: null,
 };
 const projectUpdateRepository: ProjectUpdateRepository = {
-  jiraCommentReview: vi.fn(async () => jiraReviewFixture),
+  jiraCommentReview: vi.fn(async () => ({ ...jiraReviewFixture, datedComment: {
+    text: `${jiraReviewFixture.proposedComment}\nOwner reply received: 2026-10-19 (UTC).`, payloadDigest: "b".repeat(64),
+  } })),
   decideJiraCommentReview: vi.fn(async () => ({ ...jiraReviewFixture,
     decision: { id: project.id, choice: "APPROVED", decidedAt: projectAnswerFixture.asOf } })),
   projectLeadershipAnswer: vi.fn(async (_actor, _projectId, body) => {

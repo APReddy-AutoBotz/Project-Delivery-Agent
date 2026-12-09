@@ -2982,16 +2982,31 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       factVersionId: version.id, evidenceId: detail.evidenceId,
     };
     const comparisonDigest = hash({ input, references, captureIssuanceEpoch: row.issuanceEpoch });
+    const replyDate = iso(response.receivedAt).slice(0, 10);
+    const datedText = `${input.proposedComment}\nOwner reply received: ${replyDate} (UTC).`;
+    const datedComment = { text: datedText, payloadDigest: hash({ comparisonDigest, proposedComment: datedText }) };
     const recorded = await tx.auditEvent.findFirst({
       where: { customerId: current.customerId, actor: current.subject, event: jiraCommentDecisionEvent, AND: [
         { detail: { path: ["projectId"], equals: projectId } },
         { detail: { path: ["comparisonDigest"], equals: comparisonDigest } },
       ] }, select: { id: true, occurredAt: true, detail: true },
     });
-    const view = jiraCommentReviewSchema.parse({ ...input, comparisonDigest,
+    const saved = recorded ? z.object({
+      decision: z.enum(["APPROVED", "REJECTED"]),
+      includeReplyDate: z.literal(true).optional(),
+      payloadDigest: payloadDigestSchema.optional(),
+    }).parse(recorded.detail) : null;
+    const includeReplyDate = saved?.includeReplyDate === true;
+    const proposedComment = includeReplyDate ? datedComment.text : input.proposedComment;
+    const payloadDigest = hash({ comparisonDigest, proposedComment });
+    if ((includeReplyDate && (saved?.decision !== "APPROVED" || saved.payloadDigest === undefined)) ||
+        (saved?.payloadDigest !== undefined && saved.payloadDigest !== payloadDigest))
+      throw new ProjectUpdateError("UNAVAILABLE");
+    const view = jiraCommentReviewSchema.parse({ ...input, proposedComment, comparisonDigest,
+      ...(!recorded && { datedComment }),
       decision: recorded ? { id: recorded.id, decidedAt: iso(recorded.occurredAt),
-        choice: safeObject.parse(recorded.detail).decision } : null });
-    return { view, references, expiry, epoch: row.issuanceEpoch };
+        choice: saved?.decision } : null });
+    return { view, datedComment, includeReplyDate, references, expiry, epoch: row.issuanceEpoch };
   }
 
   async jiraCommentReview(actorValue: Actor, projectValue: string, value: unknown) {
@@ -3009,19 +3024,28 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const correlationId = parseCorrelation(correlationValue);
     const parsed = jiraCommentReviewCommandSchema.safeParse(value);
     if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
-    const { comparisonDigest, decision, ...target } = parsed.data;
+    const { comparisonDigest, decision, editedCommentDigest, ...target } = parsed.data;
+    const includeReplyDate = editedCommentDigest !== undefined;
     return this.transaction(async (tx) => {
       const review = await this.loadJiraCommentReview(tx, current, projectId, target);
       if (!review || review.view.comparisonDigest !== comparisonDigest) throw new ProjectUpdateError("CONFLICT");
+      if (includeReplyDate && review.datedComment.payloadDigest !== editedCommentDigest)
+        throw new ProjectUpdateError("CONFLICT");
       if (review.view.decision) {
-        if (review.view.decision.choice !== decision) throw new ProjectUpdateError("CONFLICT");
+        if (review.view.decision.choice !== decision || review.includeReplyDate !== includeReplyDate)
+          throw new ProjectUpdateError("CONFLICT");
         return review.view;
       }
+      const proposedComment = includeReplyDate ? review.datedComment.text : review.view.proposedComment;
       const id = await this.engagementAudit(tx, current, projectId, correlationId, jiraCommentDecisionEvent,
-        { ...review.references, comparisonDigest, decision, expiresAt: iso(review.expiry) },
+        { ...review.references, comparisonDigest, decision, expiresAt: iso(review.expiry),
+          ...(decision === "APPROVED" && { payloadDigest: hash({ comparisonDigest, proposedComment }) }),
+          ...(includeReplyDate && { includeReplyDate: true }) },
         { expiresAt: review.expiry, generation: review.epoch, retainedJiraReview: true });
       const saved = await tx.auditEvent.findUniqueOrThrow({ where: { id }, select: { occurredAt: true } });
-      return jiraCommentReviewSchema.parse({ ...review.view,
+      const decidedView = { ...review.view, proposedComment };
+      delete decidedView.datedComment;
+      return jiraCommentReviewSchema.parse({ ...decidedView,
         decision: { id, choice: decision, decidedAt: iso(saved.occurredAt) } });
     }, "ReadCommitted");
   }

@@ -446,9 +446,27 @@ current issuance epoch and restore gate still apply.
 
 Verify the exact path from signed sync and captured confirmation through
 review, decision, retry, scope denial and source change. OD-013 and OD-014
-still gate live onboarding, remote comment comparisons and dispatch. Editing
-and retention of customer comment drafts require a subsequent increment
-before AC-APP-003 can be accepted. Revert the review route and UI to roll back.
+still gate live onboarding, remote comment comparisons and dispatch.
+Revert the review route and UI to roll back.
+
+## Edit a shadow comment before approval
+
+For FR-APP-003, FR-APP-004 and AC-APP-003, the PM can include the date of
+the confirmed owner reply in the comment. Use the UTC date from the
+existing reply receipt. The server renders the full edited text before
+approval and requires its exact digest when the PM selects that version.
+The decision retains the selected variant and exact payload digest. On
+reopen, render the approved wording from the same evidence while the
+comparison is authorized and current. An approval retry with a different
+selection conflicts. Older decisions retain the original wording.
+
+Keep the edit-aware Jira review API when rolling back the UI. Block the
+Jira review route if rolling back to an API older than this reader, until
+an edit-aware API is available.
+
+Run the existing Jira shadow decision and project browser cases for
+revision changes, edit approval, reload and repeat approval. The retained
+selection requires no new content storage or connector scope.
 
 ## Stable Jira issue identity
 
