@@ -108,6 +108,24 @@ export async function applyBusinessTableGrants(client: Pick<Client, "query">) {
         RAISE EXCEPTION 'Missing report content table';
       END IF;
     END $report_retention_acl$;
+    DO $evidence_retention_acl$
+    DECLARE
+      purge regprocedure := to_regprocedure('public.purge_expired_fact_evidence_statements(uuid,text)');
+    BEGIN
+      IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute
+        WHERE attrelid=to_regclass('public."FactEvidence"') AND attname='statementExpiresAt' AND NOT attisdropped) THEN
+        IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid=purge AND p.prosecdef
+          AND p.proowner=to_regrole('pdaa_migrate')
+          AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp','TimeZone=UTC']) THEN
+          RAISE EXCEPTION 'Invalid evidence retention function boundary';
+        END IF;
+        REVOKE ALL ON FUNCTION public.set_fact_evidence_statement_deadline(), public.guard_fact_evidence_statement_redaction(),
+          public.purge_expired_fact_evidence_statements(uuid,text) FROM PUBLIC,pdaa_api,pdaa_worker,pdaa_backup;
+        GRANT EXECUTE ON FUNCTION public.purge_expired_fact_evidence_statements(uuid,text) TO pdaa_worker;
+      ELSIF purge IS NOT NULL THEN
+        RAISE EXCEPTION 'Missing evidence statement deadline';
+      END IF;
+    END $evidence_retention_acl$;
     GRANT SELECT ON "ServiceHeartbeat" TO pdaa_api;
     GRANT SELECT,INSERT,UPDATE ON "ServiceHeartbeat" TO pdaa_worker;
     GRANT SELECT,INSERT ON "ProjectFact","FactSource","FactSourceAccess","FactEvidence","ProjectFactVersion","FactAppendReceipt" TO pdaa_api;

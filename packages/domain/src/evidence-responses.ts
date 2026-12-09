@@ -40,6 +40,7 @@ const availableHistory = {
 const humanHistoryContent = z.strictObject({
   value: humanStatementSchema.shape.value,
   originalStatement: humanStatementSchema.shape.originalStatement,
+  statementExpiresAt: instant.optional(),
   providedBy: subject,
   provenance: z.literal("HUMAN_CONFIRMED"),
   effectiveAt: instant,

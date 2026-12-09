@@ -12,6 +12,11 @@ const shadowList = <const T extends readonly [string, ...string[]]>(values: T) =
   z.string().default("").transform((value) => value === "" ? [] : value.split(",").map((entry) => entry.trim()))
     .pipe(z.array(z.enum(values)).max(values.length).refine((entries) => new Set(entries).size === entries.length));
 
+const optionalRetentionHours = z.preprocess(
+  (value) => value === "" ? undefined : value,
+  z.string().regex(/^[1-9][0-9]{0,4}$/u).transform(Number).pipe(z.int().min(1).max(87600)).optional(),
+);
+
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("production"),
   DEPLOYMENT_MODE: z.enum(["local", "customer"]).default("local"),
@@ -48,10 +53,8 @@ const schema = z.object({
   PROJECT_UPDATE_SERVICE_SUBJECT: z.string().min(1).max(256).optional(),
   PROJECT_REPORT_SCHEDULE_FILE: z.string().min(1).optional(),
   PROJECT_REPORT_TASK_KEYS_FILE: z.string().min(1).optional(),
-  PROJECT_REPORT_RETENTION_HOURS: z.preprocess(
-    (value) => value === "" ? undefined : value,
-    z.string().regex(/^[1-9][0-9]{0,4}$/u).transform(Number).pipe(z.int().min(1).max(87600)).optional(),
-  ),
+  PROJECT_REPORT_RETENTION_HOURS: optionalRetentionHours,
+  FACT_STATEMENT_RETENTION_HOURS: optionalRetentionHours,
   INTERNAL_API_URL: z.url().optional(),
   JIRA_OAUTH_CLIENT_ID: z.string().min(1).optional(),
   JIRA_OAUTH_CLIENT_SECRET: z.string().min(1).optional(),
@@ -78,6 +81,7 @@ export type DatabaseTransport = {
   database: string;
   user: string;
   password: string;
+  options?: string;
   ssl:
     | false
     | {
@@ -320,7 +324,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   return {
     ...c,
     PDAA_DATABASE_URL,
-    database,
+    database: c.FACT_STATEMENT_RETENTION_HOURS
+      ? { ...database, options: `-c pdaa.fact_statement_retention_hours=${c.FACT_STATEMENT_RETENTION_HOURS}` }
+      : database,
     groupRoles,
     credentialKeys,
     connectorTaskKeys,

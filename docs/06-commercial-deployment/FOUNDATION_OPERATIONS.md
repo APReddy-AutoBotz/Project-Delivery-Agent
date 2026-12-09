@@ -227,6 +227,18 @@ enable, subject to current recipient, reader and source access and retention.
 The signed retention task purges at most 50 request and 50 response bodies per
 batch. Expired bodies are withheld even while a backlog remains.
 
+## Original evidence statement retention
+
+Set `PDAA_FACT_STATEMENT_RETENTION_HOURS` to a whole number from 1 to 87600
+and restart the API and worker after applying the matching migration. New
+original statements receive a deadline when recorded. The worker clears
+expired statements hourly and records the count in **Scheduled cleanup
+history**. Changing the setting affects new writes. Existing rows without
+a deadline follow their earlier policy. Normalized facts, evidence references
+and mutation receipts retain their own lifecycle, including normalized text
+values that contain the same wording. Customer backup and export policies
+govern copies outside the application.
+
 ## XLSX source provisioning
 
 The `provision-xlsx` maintenance command uses the migration login against an

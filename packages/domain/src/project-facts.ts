@@ -126,6 +126,7 @@ export type HumanFactHistoryEntry = RestrictedFactHistory | AvailableFactHistory
   HistoryContent<"human_statement"> & {
     provenance: "HUMAN_CONFIRMED";
     originalStatement: string;
+    statementExpiresAt?: string;
     providedBy: string;
     confirmedAt: string;
   }

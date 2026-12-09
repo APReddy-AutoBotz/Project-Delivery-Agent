@@ -9,6 +9,7 @@ import type {
 import { Button } from "./components.js";
 import { savedEvidenceLink } from "./evidence-state.js";
 import { sourceSnapshotLabel } from "./source-snapshot-label.js";
+import { useExpiryClock } from "./use-expiry-clock.js";
 
 type SelectorValidity = NonNullable<
   AuthorityDefinition["tiers"][number]["selectors"][number]["validity"]
@@ -36,7 +37,10 @@ export function HistoryEntry({
   configure: boolean;
   onSource: (sourceId: string) => void;
 }) {
-  const content = entry.visibility === "available" ? entry.content : null;
+  const saved = entry.visibility === "available" ? entry.content : null;
+  const deadline = saved?.provenance === "HUMAN_CONFIRMED" && saved.statementExpiresAt
+    ? Date.parse(saved.statementExpiresAt) : Infinity;
+  const content = deadline > useExpiryClock([deadline]) ? saved : null;
   return (
     <article
       className="evidence-entry"

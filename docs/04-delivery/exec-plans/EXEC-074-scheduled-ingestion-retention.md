@@ -186,6 +186,33 @@ Keep the new reader in a forward fix if the database has saved separated
 report bodies. For an unsuccessful upgrade, use the matching application
 and database backup through the existing quarantined recovery procedure.
 
+## Original human evidence statements
+
+Issue #14, STORY-034, FR-ADM-008, FR-AUD-007, FR-EVD-001/002/003/004/009,
+NFR-PRV-004 and AC-PRV-002. Apply a separate configurable retention window
+to verbatim human evidence. Keep the normalized fact, source and evidence
+identities, author, provenance and immutable mutation receipt. Those records
+continue to follow their own lifecycle.
+
+Use one insert trigger for ordinary fact appends, accepted update replies,
+milestone bindings and atomic RAID reopen. The API supplies a bounded startup
+setting. Each new human evidence row captures its deadline from the database
+observation time. Connector evidence and earlier rows remain under their
+existing policies. The API checks the recorded deadline against PostgreSQL's
+clock before disclosing the human history body. An open history view uses the
+deadline to hide the displayed body. Every disclosure still requires current
+project and source access.
+
+The hourly retention sweep can clear only expired original text for the
+installation's customer, recording the worker, job and count. Defend the
+one-way change in the database. Normal API roles have no update or delete
+access to evidence. Use the history integration and browser cases to verify
+cutoff, cleanup and replay. Run the existing milestone binding and RAID suites
+against the shared insert path. Read restored evidence with its saved
+deadline. A forward fix must retain the
+expiry-aware reader after configured rows have been written. Customer backup
+policy governs existing backups and exported copies.
+
 ## Configure retention and check cleanup
 
 Open **Platform & access** and choose **Load retention policy** in the panel
