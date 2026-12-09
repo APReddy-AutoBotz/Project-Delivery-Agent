@@ -458,8 +458,10 @@ from the existing read-only Jira issue payload on the matching sync
 receipt outcome. Preserve the issue key and every historic source revision.
 The review uses the saved ID only when the existing signed page witness and
 scope checks pass. A retained comparison that predates the ID stays
-available for shadow review. A future live preflight must have a verified
-issue ID and recompute the comparison if its key or revision changes.
+available for shadow review. A fresh sync that adds an ID changes the
+comparison digest and requires a new decision. A future live preflight
+must have a verified issue ID and recompute the comparison if its key or
+revision changes.
 
 Verify that two revisions of the same issue carry the same remote ID while
 their revisions change. The additive migration leaves older outcomes

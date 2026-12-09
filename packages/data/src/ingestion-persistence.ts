@@ -2632,6 +2632,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
     if (statusFields.length !== 1) return null;
     const [base] = await tx.$queryRaw<{
       revisionId: string; revision: string; effectiveAt: Date; sourceHash: string; receiptId: string;
+      externalRecordId: string | null;
       availableUntil: Date; proposals: unknown; projectionIntact: boolean;
     }[]>`
       WITH latest AS (
@@ -2643,7 +2644,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
         ORDER BY v."remoteEffectiveAt" DESC NULLS FIRST,v."receivedAt" DESC,v.id LIMIT 1
       )
       SELECT v.id AS "revisionId",v.revision,v."remoteEffectiveAt" AS "effectiveAt",
-        v."sourceContentHash" AS "sourceHash",r.id AS "receiptId",v."availableUntil",c.proposals,
+        v."sourceContentHash" AS "sourceHash",r.id AS "receiptId",o."externalRecordId",v."availableUntil",c.proposals,
         encode(sha256(convert_to(c.proposals::text,'UTF8')),'hex')=p."proposalHash" AS "projectionIntact"
       FROM latest v
       JOIN public."IngestionRowOutcome" o ON o."sourceRevisionId"=v.id
@@ -2674,6 +2675,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
     if (status?.type !== "text") return null;
     return { sourceId, recordId, origin: source.origin, revisionId: base.revisionId, revision: base.revision,
       sourceHash: base.sourceHash, configRevision: source.currentConfigRevision, mappingRevision: source.mappingRevision,
+      ...(base.externalRecordId === null ? {} : { externalRecordId: base.externalRecordId }),
       currentStatus: status.value, availableUntil: base.availableUntil };
   }
 
