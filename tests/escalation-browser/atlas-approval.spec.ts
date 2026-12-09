@@ -853,6 +853,8 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
     expect.objectContaining({ outcome: "SIMULATED", fixtureRevision: 3, attemptId: attemptEvent.attemptId, correlationId: expect.any(String) }),
   ]));
   expect(JSON.stringify(auditView)).not.toContain(restoredComment);
+  const commentRequestId = auditView.entries.find((entry: { outcome: string }) => entry.outcome === "SIMULATED").correlationId;
+  expect((await request.get(`${commentAudit}?correlationId=invalid`, { headers: reviewerHeaders })).status()).toBe(400);
   expect((await request.get(commentAudit, { headers: managerHeaders })).status()).toBe(404);
   expect((await request.get(`/api/projects/${randomUUID()}/atlas-comment-audit`, { headers: reviewerHeaders })).status()).toBe(404);
   const auditTab = await page.context().newPage();
@@ -862,10 +864,14 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
     await auditTab.getByRole("button", { name: /Atlas · Delivery approval/ }).click();
     const commentPanel = auditTab.getByRole("region", { name: "Atlas comment audit" });
     await commentPanel.getByLabel("Approval ID").fill(newComparison.approvalId);
+    await commentPanel.getByLabel("Request ID").fill(commentRequestId);
     await commentPanel.getByLabel("Action").selectOption("atlas_demo.comment.recorded");
     await commentPanel.getByRole("button", { name: "Search comment audit" }).click();
     await expect(commentPanel.getByRole("listitem")).toHaveCount(1);
     await expect(commentPanel.getByRole("listitem")).toContainText("Fixture revision 3");
+    await commentPanel.getByLabel("Request ID").fill(randomUUID());
+    await commentPanel.getByRole("button", { name: "Search comment audit" }).click();
+    await expect(commentPanel.getByText("No comment actions match.")).toBeVisible();
     await auditTab.getByLabel("Audit history").selectOption("workflow");
     const workflowPanel = auditTab.getByRole("region", { name: "Project workflow audit" });
     await workflowPanel.getByLabel("Request ID").fill(retained.correlationId);
@@ -1374,7 +1380,8 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
   const auditFilters = new URLSearchParams({ event: "project_report.delivered", actor: "pm-atlas", from: deliveredReport.delivery.deliveredAt });
   const filtered = await request.get(`${reportAudit}?${auditFilters}`, { headers: reviewerHeaders });
   expect(filtered.status()).toBe(200);
-  expect(await filtered.json()).toEqual({ projectId: allowedProjectId, next: null, entries: [{
+  const filteredPage = await filtered.json();
+  expect(filteredPage).toEqual({ projectId: allowedProjectId, next: null, entries: [{
     id: deliveredReport.delivery.id, snapshotId: savedReport.snapshotId, actor: "pm-atlas", event: "project_report.delivered",
     occurredAt: deliveredReport.delivery.deliveredAt, correlationId: expect.any(String), decision: null, actorKind: "human",
   }] });
@@ -1397,11 +1404,12 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
     const panel = reportAuditTab.getByRole("region", { name: "Management report audit" });
     await panel.getByLabel("Actor").fill("pm-atlas");
     await panel.getByLabel("Action").selectOption("project_report.delivered");
+    await panel.getByLabel("Request ID").fill(filteredPage.entries[0].correlationId.toUpperCase());
     await panel.getByRole("button", { name: "Search report audit" }).click();
     await expect(panel.getByRole("listitem")).toHaveCount(1);
     await expect(panel.getByRole("listitem")).toContainText("Report delivered by pm-atlas");
     await expect(panel.getByRole("listitem")).toContainText(savedReport.snapshotId);
-    await panel.getByLabel("Actor").fill("unrelated-actor");
+    await panel.getByLabel("Request ID").fill(randomUUID());
     await panel.getByRole("button", { name: "Search report audit" }).click();
     await expect(panel.getByText("No report actions match.")).toBeVisible();
   } finally {

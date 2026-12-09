@@ -199,3 +199,13 @@ The connector job ID filter finds the saved reset and page outcomes together
 when they came from different requests. Apply the exact UUID match inside
 the existing authorized search and pagination. The same Jira fixture
 verifies both request IDs and source denial with the job filter.
+
+## Request IDs in report and comment audit
+
+For FR-AUD-003, FR-AUD-006 and AC-AUD-001 in Issue #14, administrators can
+search both report and comment audit by the Request ID shown on each event.
+The three project audit views use the same exact UUID filter within the
+existing project, actor, action, time and pagination boundaries. The Atlas
+browser journey checks a saved receipt and a nonmatching request in each
+view alongside existing scoped denials. Revert the API and web together
+to remove the filter. Saved audit records retain their current shape.

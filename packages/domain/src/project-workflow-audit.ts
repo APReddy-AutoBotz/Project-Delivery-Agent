@@ -66,7 +66,6 @@ export const projectWorkflowAuditSearchSchema = z.strictObject({
   ...projectAuditFilters,
   actor: canonicalSubjectSchema.optional(),
   event: workflowEvent.optional(),
-  correlationId: z.uuid().optional(),
   workerJobId: workflowJobIdSchema.optional(),
   connectorJobId: z.uuid().optional(),
 }).refine(validProjectAuditWindow);
