@@ -116,6 +116,13 @@ Review date:
 
 ## Foundation package adoption
 
+EXEC-075 selects Nodemailer 10.6.4 (MIT-0) for the customer-hosted update
+notification adapter. The published package supports Node 20 or later and
+declares no runtime dependencies. Its use is limited to a configured SMTP
+relay, one approved envelope recipient and a plain-text message carrying
+the secure response link. Verify the pinned package in the normal
+distribution evidence. [Published package](https://registry.npmjs.org/nodemailer/10.6.4)
+
 The version table includes the dated security-patch decisions recorded below;
 those entries do not inherit the original baseline review date.
 

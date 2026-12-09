@@ -88,9 +88,10 @@ remain scoped to their existing duties.
 
 ## Open-source dependency impact
 
-Evaluate a maintained SMTP library for TLS, finite timeouts and single
-recipient handling. Record the exact runtime dependency, license and
-distribution evidence in the existing adoption register before use.
+Use published Nodemailer 10.6.4 for SMTP. The pinned package has an MIT-0
+license, declares Node 20 or later and has no runtime dependencies. Record
+the exact runtime package in the adoption register. Packaged CI retains
+normal distribution evidence review. [Pinned package metadata](https://registry.npmjs.org/nodemailer/10.6.4)
 
 ## Implementation stages
 
@@ -126,6 +127,8 @@ during recovery.
 - The F: development branch validates and saves channel selections on an
   immutable policy revision. The existing editor and preview show the
   selected channels. Materializing and sending email stages is pending.
+- Added installation configuration and the bounded SMTP transport on the
+  local branch. The signed worker is pending.
 
 ## Decisions made
 
@@ -157,7 +160,10 @@ cleanly. The native policy-binding case verifies persisted selections,
 compatibility with an omitted field and removal when a reminder is disabled.
 The existing PMO Playwright scenario verifies saving and previewing the
 selected channels. Web type checking, OpenAPI comparison, architecture
-and documentation checks passed. Delivery validation is pending.
+and documentation checks passed. The SMTP wire check passed with a
+loopback TLS relay. It verified the exact named envelope, secure link,
+stable Message-ID and an unknown outcome when the relay disconnected
+without acknowledging the message. Worker delivery validation is pending.
 
 ## Completion summary
 

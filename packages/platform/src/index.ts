@@ -19,6 +19,7 @@ export {
 export { assertSyntheticDatabaseUrl } from "./database-target.js";
 export { createForgeJiraInvocationVerifier, forgeJiraStagingBindingSchema, type ForgeJiraStagingBinding } from "./forge-jira-invocation.js";
 export { createOutboundDispatcher, outboundShadowed } from "./outbound.js";
+export { createProjectUpdateMailSender, type ProjectUpdateMailSender } from "./project-update-mail.js";
 export { customerReplyRuntime, loadCapturedReplyInterpreter, loadLeadershipDraft, loadReplyProviderCatalog,
   syntheticReplyRuntime } from "./reply-interpreter.js";
 export {

@@ -19,7 +19,7 @@ const policies = {
   },
   "@pdaa/platform": {
     workspace: ["@pdaa/domain"],
-    external: ["zod", "jose"],
+    external: ["zod", "jose", "nodemailer"],
     node: true,
   },
   "@pdaa/reporting": {

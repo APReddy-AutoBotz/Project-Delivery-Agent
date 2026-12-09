@@ -6,6 +6,7 @@ import { roleSchema, projectUpdateZoneConfigurationSchema, projectUpdateCaptureC
 import { projectReportScheduleSchema, type ProjectReportSchedule } from "@pdaa/domain";
 import { assertSyntheticDatabaseUrl } from "./database-target.js";
 import { outboundActions, outboundConnectors } from "./outbound.js";
+import { projectUpdateMailConfigurationSchema, type ProjectUpdateMailConfiguration } from "./project-update-mail.js";
 
 const shadowList = <const T extends readonly [string, ...string[]]>(values: T) =>
   z.string().default("").transform((value) => value === "" ? [] : value.split(",").map((entry) => entry.trim()))
@@ -43,6 +44,7 @@ const schema = z.object({
   PROJECT_UPDATE_TASK_KEYS_FILE: z.string().min(1).optional(),
   PROJECT_UPDATE_ZONES_FILE: z.string().min(1).optional(),
   PROJECT_UPDATE_CAPTURE_FILE: z.string().min(1).optional(),
+  PROJECT_UPDATE_SMTP_FILE: z.string().min(1).optional(),
   PROJECT_UPDATE_SERVICE_SUBJECT: z.string().min(1).max(256).optional(),
   PROJECT_REPORT_SCHEDULE_FILE: z.string().min(1).optional(),
   PROJECT_REPORT_TASK_KEYS_FILE: z.string().min(1).optional(),
@@ -90,6 +92,7 @@ export type Config = z.infer<typeof schema> & {
   projectUpdateServiceSubject: string | null;
   projectUpdateZones: ProjectUpdateZoneConfiguration | null;
   projectUpdateCapture: ProjectUpdateCaptureConfiguration | null;
+  projectUpdateMail: ProjectUpdateMailConfiguration | null;
   projectReportSchedule: ProjectReportSchedule | null;
   projectReportTaskKeys: { currentKeyId: string; keys: Record<string, string> } | null;
 };
@@ -265,6 +268,12 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const projectUpdateCapture = captureFile?.success ? captureFile.data : null;
   if (projectUpdateCapture && (!projectUpdateZones || !projectUpdateTaskKeys || !c.PROJECT_UPDATE_SERVICE_SUBJECT))
     throw new Error("Capture requires customer zones and signed project update processing");
+  const smtpFile = c.PROJECT_UPDATE_SMTP_FILE
+    ? projectUpdateMailConfigurationSchema.safeParse(secretJson(c.PROJECT_UPDATE_SMTP_FILE, "PROJECT_UPDATE_SMTP"))
+    : null;
+  if (smtpFile && (!smtpFile.success || smtpFile.data.customerId !== c.CUSTOMER_ID || !projectUpdateCapture))
+    throw new Error("SMTP requires approved customer routing and the update invitation configuration");
+  const projectUpdateMail = smtpFile?.success ? smtpFile.data : null;
   if (!!c.JIRA_OAUTH_CLIENT_SECRET !== !!c.JIRA_OAUTH_CLIENT_ID)
     throw new Error("Jira OAuth client id and secret must be configured together");
   if (c.JIRA_OAUTH_CLIENT_ID && (!connectorTaskKeys || !c.INTERNAL_API_URL || !c.CREDENTIAL_KEYRING_FILE))
@@ -315,6 +324,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     projectUpdateServiceSubject: c.PROJECT_UPDATE_SERVICE_SUBJECT ?? null,
     projectUpdateZones,
     projectUpdateCapture,
+    projectUpdateMail,
     projectReportSchedule: reportSchedule,
     projectReportTaskKeys: reportKeyFile,
   };
