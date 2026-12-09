@@ -24,6 +24,9 @@ const runKinds = {
   "fact.evidence_statements.purged": { label: "Original evidence statements", correlationPrefix: "evidence-retention", counts: {
     purgedCount: ["Statements purged", 1, 500],
   } },
+  "ai.activity.retention_purged": { label: "AI activity audit", correlationPrefix: "ai-audit-retention", counts: {
+    purgedCount: ["AI audit records purged", 1, 500],
+  } },
 } as const satisfies Record<ScheduledRetentionRuns[number]["event"], {
   label: string; correlationPrefix: string | null; counts: Record<string, readonly [label: string, minimum: number, maximum: number]>;
 }>;

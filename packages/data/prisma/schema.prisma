@@ -65,6 +65,7 @@ model AuditEvent {
   correlationId String
   detail Json
   occurredAt DateTime @default(now())
+  aiExpiresAt DateTime? @db.Timestamptz(3) @ignore
   customer Customer @relation(fields: [customerId], references: [id])
   canonicalStateBindingReceipts CanonicalStateBindingReceipt[]
   milestoneConsistencyAssessments MilestoneConsistencyAssessment[]
