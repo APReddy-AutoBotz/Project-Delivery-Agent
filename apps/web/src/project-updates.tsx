@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { projectUpdateNamedTimeZoneSchema } from "@pdaa/domain";
 import { Button, Message, TextField } from "./components.js";
 import type { RequestFn } from "./canonical-project.js";
 import { ProjectUpdateCaptureHistory } from "./project-update-response.js";
@@ -206,6 +207,12 @@ export function ProjectUpdates({
     event.preventDefault();
     if (busy || operation.current || writeState !== "available" || operationEpoch.current !== renderedOperationEpoch || draftEpoch.current !== renderedDraftEpoch ||
         projectPolicyWrites.snapshot() !== writeVersion || !current() || draftRevision === null || currentRevision() !== draftRevision || !isCurrentScope()) return;
+    const zone = projectUpdateNamedTimeZoneSchema.safeParse(timeZone.trim());
+    if (!zone.success) {
+      setIsError(true);
+      setMessage("Enter a named IANA time zone, such as Asia/Kolkata or UTC.");
+      return;
+    }
     const write = projectPolicyWrites.begin(writeOwner);
     if (!write) return;
     let confirmed = false;
@@ -220,7 +227,7 @@ export function ProjectUpdates({
       const payload = {
         expectedRevision: draftRevision,
         freshnessWindowSeconds: Number(windowSeconds),
-        timeZone: timeZone.trim(),
+        timeZone: zone.data,
         requiredFacts,
         responsibleSubject: owner.trim(),
         scheduledScanEnabled,

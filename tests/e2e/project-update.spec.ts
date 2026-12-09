@@ -454,6 +454,10 @@ test("E2E-ADM-002: an administrator previews revision-pinned reminders without d
   expect((await f.api("pmo-portfolio", "/access-grants", "POST", {
     subject: teamLead, role: "team_lead", scopeType: "project", scopeId: f.projectId,
   })).status()).toBe(204);
+  for (const timeZone of ["+01:00", "\u221201:00", "Mars/Olympus"]) {
+    expect((await f.api("pmo-portfolio", policyPath, "POST", { ...change, leadEscalation, timeZone })).status()).toBe(400);
+  }
+  expect(await (await f.api("pmo-portfolio", policyPath)).json()).toBeNull();
 
   await open(page, f.payload.name, "");
   const panel = page.getByRole("region", {
@@ -462,7 +466,8 @@ test("E2E-ADM-002: an administrator previews revision-pinned reminders without d
   });
   await panel.getByText("Reporting policy · PMO administration", { exact: true }).click();
   await page.getByLabel("Freshness window (seconds)", { exact: true }).fill("1");
-  await page.getByLabel("Project time zone (IANA)", { exact: true }).fill("Asia/Kolkata");
+  const timeZone = panel.getByLabel("Project time zone (IANA)", { exact: true });
+  await timeZone.fill("+01:00");
   await page.getByLabel("Responsible owner subject", { exact: true }).fill(responsibleOwner);
   await panel.getByLabel(/^Required facts/).fill("project.status | Current status");
   await page.getByLabel("Reminder offsets (business days, comma separated)", { exact: true }).fill("1, 2");
@@ -472,7 +477,12 @@ test("E2E-ADM-002: an administrator previews revision-pinned reminders without d
   await page.getByLabel("Team-lead escalation recipient subject", { exact: true }).fill(teamLead);
   await page.getByLabel("Quiet hours start (project local time)", { exact: true }).fill("22:00");
   await page.getByLabel("Quiet hours end (project local time)", { exact: true }).fill("07:00");
-  await page.getByRole("button", { name: "Save policy revision", exact: true }).click();
+  const save = panel.getByRole("button", { name: "Save policy revision", exact: true });
+  await save.click();
+  await expect(panel).toContainText("Enter a named IANA time zone, such as Asia/Kolkata or UTC.");
+  expect(await (await f.api("pmo-portfolio", policyPath)).json()).toBeNull();
+  await timeZone.fill("Asia/Kolkata");
+  await save.click();
   await expect(panel).toContainText("Reporting policy saved as an immutable revision.");
 
   await page.waitForTimeout(1200);
