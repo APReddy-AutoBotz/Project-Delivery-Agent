@@ -42,6 +42,7 @@ const projectUpdateCadenceChangeShape = {
     projectUpdateCadenceFieldsSchema.shape.quietHoursStartLocal.default(null),
   quietHoursEndLocal:
     projectUpdateCadenceFieldsSchema.shape.quietHoursEndLocal.default(null),
+  emailStages: projectUpdateCadenceFieldsSchema.shape.emailStages,
 };
 
 export const projectUpdatePolicyChangeSchema = z.strictObject({
@@ -70,6 +71,7 @@ export const projectUpdatePolicyChangeSchema = z.strictObject({
     leadEscalation: policy.leadEscalation ?? undefined,
     quietHoursStartLocal: policy.quietHoursStartLocal,
     quietHoursEndLocal: policy.quietHoursEndLocal,
+    emailStages: policy.emailStages,
   });
   if (!cadence.success) cadence.error.issues.forEach((issue) => context.addIssue({
     code: "custom",
@@ -115,6 +117,7 @@ export const projectUpdatePolicyViewSchema = z.strictObject({
     leadEscalation: view.leadEscalation,
     quietHoursStartLocal: view.quietHoursStartLocal,
     quietHoursEndLocal: view.quietHoursEndLocal,
+    emailStages: view.emailStages,
   });
   if (!cadence.success) cadence.error.issues.forEach((issue) => context.addIssue({
     code: "custom",

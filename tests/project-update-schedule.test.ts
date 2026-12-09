@@ -83,6 +83,20 @@ describe("Project update schedule calculation", () => {
     expect(result.sourceTimeBasis).toBe("PROJECT_CREATED_AT");
   });
 
+  it("previews the configured channel for each reminder and escalation", () => {
+    const cadence = { ...defaults.cadence,
+      emailStages: ["REQUEST", "REMINDER:2", "LEAD_ESCALATION"],
+      leadEscalation: { afterBusinessDays: 5, recipientSubject: "synthetic-owner-3" },
+    };
+    const result = previewProjectUpdateSchedule({ ...defaults, cadence });
+    expect(result.events.map(({ offsetBusinessDays, channel }) => [offsetBusinessDays, channel])).toEqual([
+      [0, "EMAIL"], [1, "IN_APP"], [2, "EMAIL"], [3, "IN_APP"], [5, "EMAIL"], [5, "EMAIL"], [5, "EMAIL"],
+    ]);
+    for (const emailStages of [["REMINDER:4"], ["REQUEST", "REQUEST"], ["LEAD_ESCALATION"]]) {
+      expect(projectUpdateCadenceFieldsSchema.safeParse({ ...defaults.cadence, emailStages }).success).toBe(false);
+    }
+  });
+
   it("treats quiet-hour start as included, end as excluded, and supports intervals crossing midnight", () => {
     const start = previewProjectUpdateSchedule({
       ...defaults,

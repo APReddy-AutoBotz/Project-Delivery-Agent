@@ -1,0 +1,160 @@
+# EXEC-075: Update notification channels
+
+Status: In Progress  
+Owner: Implementation controller  
+Requirement IDs: FR-UPD-003/004/010/012, FR-ESC-001/002/003/005/006, FR-ADM-009, TR-MSG-001/002, TR-DATA-001, NFR-REL-002, NFR-SEC-001, AC-UPD-002/008/009/010  
+GitHub issue: [#9](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/issues/9)  
+Target release: R1  
+Last updated: 2026-12-09
+
+## Objective
+
+Let a scoped PMO administrator choose in-app or email for each update stage,
+including each configured reminder. Deliver an approved email to the named
+recipient with the authenticated response link. Keep delivery and facts
+separate so replies can stop future work even when mail delivery fails.
+
+## In scope
+
+Use the existing cadence editor, schedule preview, signed worker task,
+engagement outbox, authorized request renderer, response route and audit
+history. Apply the existing team-lead policy and de-duplication rules.
+Prove behavior with synthetic data and an isolated SMTP endpoint.
+
+## Out of scope
+
+Live customer activation, addresses obtained from unverified source data,
+attachments, inbound email, Microsoft Graph, Teams and external mailing
+lists. Customer SMTP configuration, sender and recipient approval remain
+release inputs under [OD-004](../../00-governance/OPEN_DECISIONS.md).
+
+## Current state
+
+The worker processes SHADOW and CAPTURE stages. CAPTURE materializes a
+recipient-bound invitation in the existing request store. The stage and
+outbox already represent EMAIL, HANDED_OFF, SENT and UNKNOWN. The secure
+response and escalation history paths currently require CAPTURED. The
+installation and project shadow controls already recognize update
+notification and SMTP.
+
+## Proposed design
+
+- Add channel selection to the existing policy revision, keyed by stage
+  kind and offset. Omitted settings use in-app. Validate that a selection
+  corresponds to a configured stage. Pin the chosen channel when staging
+  the intent and show it in the existing preview.
+- Keep approved SMTP settings, the sender and the subject-to-address map
+  in server-owned installation configuration. Each message has one
+  envelope recipient selected by exact subject. Use the configured HTTPS
+  origin for the invitation link. Put only the notification and link in
+  email. Render the request, history and project impact after authentication.
+- Reuse the existing signed worker and capture preparation. Commit the
+  request, invitation and fenced outbox handoff before contacting SMTP.
+  Recheck current recipient, evidence, issuance, policy, quiet hours and
+  shadow at dispatch. Reuse the current-scope logging and audit paths.
+- Use a stable opaque message ID for reconciliation. SMTP acceptance
+  records a receipt for handoff to the relay. Lost or ambiguous outcomes
+  stay UNKNOWN until authorized reconciliation. Do not resend an ambiguous
+  handoff automatically. Treat a valid reply through the associated
+  invitation as independent of delivery receipt. Existing retention and
+  current grant checks continue to apply to the invitation.
+
+## Files and modules expected to change
+
+Cadence policy and web editor, engagement repository and migration guards,
+platform configuration and mail transport, customer deployment and targeted
+engagement acceptance fixtures.
+
+## Data model or migration impact
+
+Add policy-revision channel fields and extend the existing request/outbox
+guards for email handoff. Keep existing immutable requests, capture receipts,
+policy revisions and restore quarantine. Keep recipients' mail addresses and
+credentials out of workflow history.
+
+## Security and privacy impact
+
+Keep the existing owner, PM and lead authorization and source readability
+checks. Require TLS peer verification for SMTP and server ownership of
+routing, credentials and the public application origin. A locator identifies
+the invitation. Authenticated current identity controls access. Apply existing
+shadow and issuance controls before any live handoff.
+
+## Connector and permission impact
+
+Reuse the notification action and signed API task. Give the SMTP transport
+only the approved envelope and plain-text notice. Database and worker grants
+remain scoped to their existing duties.
+
+## Open-source dependency impact
+
+Evaluate a maintained SMTP library for TLS, finite timeouts and single
+recipient handling. Record the exact runtime dependency, license and
+distribution evidence in the existing adoption register before use.
+
+## Implementation stages
+
+1. Extend the policy, revisioned schedule, sender configuration and stage
+   routing together. Preserve existing cadence values and pending stage
+   behavior when upgrading.
+2. Extend existing handoff and recovery to use the invitation and SMTP
+   adapter. Wire the existing editor and preview to the stage channel.
+3. Verify the synthetic journey, package recovery and deployment
+   configuration. Record remaining customer activation evidence in Issue #9.
+
+## Test and evaluation plan
+
+Extend the existing cadence editor and native engagement cases. Verify
+mixed-channel stages, exact owner/PM/lead routing, authenticated response,
+current grants, quiet hours and shadow suppression. Simulate SMTP acceptance,
+lost response and restart after the committed handoff. Verify one handoff,
+stable receipt/reconciliation, no duplicate send and a reply suppressing only
+satisfied facts. Validate clean upgrade and restore. Run required CI.
+
+## Rollback and recovery
+
+Shadow SMTP first, then settle or quarantine committed handoffs. Preserve
+receipt and invitation history. Revert at the application boundary only
+after active email stages have been disabled. Keep the additive schema
+during recovery.
+
+## Progress log
+
+- Confirmed that policy channels and SMTP delivery are the remaining
+  implementation boundaries for Issue #9. The current CAPTURE path,
+  notification shadow and outbox are the starting point.
+- Added draft policy validation and schedule preview for selected email
+  stages on the F: development branch. Revision storage, the editor and
+  dispatch are pending.
+
+## Decisions made
+
+- Email carries the secure route. Authorized in-app views carry project
+  facts and detailed escalation history.
+- Record email selections by request, reminder offset, PM escalation and
+  lead escalation. Every other configured stage is in-app. A reminder
+  selection stays bound to its offset and cannot match a different stage.
+- Record relay acceptance separately from inbox delivery. A positive
+  response after SMTP DATA transfers responsibility to the relay.
+  [SMTP specification](https://datatracker.ietf.org/doc/html/rfc5321#section-6.1)
+
+## Risks and mitigations
+
+- A lost acknowledgement can conceal SMTP acceptance. Commit handoff
+  before dispatch and quarantine ambiguity by message ID.
+- Stale address mappings or grants can disclose notifications. Resolve the
+  explicit active mapping and authorization at dispatch. Keep project
+  evidence on the authenticated route.
+- A mixed-channel sequence can stall after a replan. Use captured in-app
+  or accepted email predecessors under the same cadence and issuance rules.
+
+## Validation evidence
+
+The local domain build and 18 focused schedule tests passed. The channel
+case verifies a mixed schedule and rejects duplicate, unknown and disabled
+selections. Documentation validation passed. Delivery validation is pending.
+
+## Completion summary
+
+Issue #9 remains open while delivery, channel configuration and customer
+activation evidence are pending.
