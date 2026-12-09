@@ -1169,9 +1169,11 @@ it("NFR-SEC-005: raw history intersects frozen reviewers with current configurat
   await f.capture.submitResponse(f.owner, locator, { text: "Private unconfirmed reviewer fixture", idempotencyKey: randomUUID() }, randomUUID());
   expect((await f.capture.captureHistory(f.admin, f.projectId)).entries[0]!.responses).toHaveLength(1);
   f.configuration.responseReviewerSubjects = [];
-  expect((await f.capture.captureHistory(f.admin, f.projectId)).entries[0]).toMatchObject({
+  const restricted = (await f.capture.captureHistory(f.admin, f.projectId)).entries[0];
+  expect(restricted).toMatchObject({
     contentState: "RESTRICTED", body: null, responses: [], recipientPath: null,
   });
+  expect(restricted).not.toHaveProperty("contentExpiresAt");
   expect((await f.capture.invitation(f.owner, locator)).responses).toHaveLength(1);
   const added: Actor = { ...f.admin, subject: "new-reviewer-" + randomUUID() };
   await db.accessGrant.create({ data: { customerId: added.customerId, subject: added.subject,
