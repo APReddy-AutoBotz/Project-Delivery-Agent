@@ -209,3 +209,15 @@ existing project, actor, action, time and pagination boundaries. The Atlas
 browser journey checks a saved receipt and a nonmatching request in each
 view alongside existing scoped denials. Revert the API and web together
 to remove the filter. Saved audit records retain their current shape.
+
+## Access change actor attribution
+
+For FR-AUD-001, FR-AUD-003 and AC-AUD-001, grants and revocations through the
+operator and PMO access controls record the verified administrator as a
+human actor alongside the existing request ID. The append-only ledger records
+the actor classification in the same transaction as the operation. The
+existing HTTP authorization test verifies both administrator roles, earlier
+audit records and denied changes. The packaged scalar reconciliation rehearsal
+checks the label on the live revocation record. The access history continues
+returning its bounded projection. Revert the repository and rehearsal assertion
+together to roll back. Previously recorded attributes remain in the ledger.

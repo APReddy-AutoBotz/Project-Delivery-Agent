@@ -503,7 +503,7 @@ export function assertScalarAccessCase(c, customerId, observerPid) {
           reason: "DENIED",
         });
       else if (a.event === "access.revoked")
-        assert.deepEqual(a.detail, p.command);
+        assert.deepEqual(a.detail, { ...p.command, actorKind: "human" });
       else if (a.event === "scalar.reconciliation.checked") {
         const check = c.after.ScalarReconciliationCheck.find(
           (r) => r.id === value(c.outcomes[index]).checkId,

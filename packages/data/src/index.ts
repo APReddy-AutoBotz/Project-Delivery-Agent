@@ -189,7 +189,7 @@ export class DatabaseProjectRepository implements ProjectRepository {
           actor: actor.subject,
           event: "access.granted",
           correlationId,
-          detail: { ...grant },
+          detail: { ...grant, actorKind: "human" },
         },
       });
     });
@@ -210,7 +210,7 @@ export class DatabaseProjectRepository implements ProjectRepository {
           actor: actor.subject,
           event: "access.revoked",
           correlationId,
-          detail: { ...grant },
+          detail: { ...grant, actorKind: "human" },
         },
       });
     });
