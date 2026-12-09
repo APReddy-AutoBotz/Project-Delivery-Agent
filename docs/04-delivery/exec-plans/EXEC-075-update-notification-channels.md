@@ -178,6 +178,9 @@ rehearsal passed on a fresh schema. It rejected handoff without an invitation
 and kept the secure route available to the named recipient after ambiguity.
 The focused worker run passed relay acceptance, ambiguity, known failure
 retry scheduling, shadow, reminder suppression and issuance rotation.
+The rotation cases cover both pending and terminal stages. The native
+storage rehearsal verifies three recorded handoffs can share one invitation
+and the database rejects scheduling a fourth attempt.
 The loopback relay also verified an explicit temporary rejection and an
 absolute deadline that cancels the connection. The release-scale SMTP
 configuration test accepted 200 named mappings. Customer deployment and

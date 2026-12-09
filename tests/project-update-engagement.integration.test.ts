@@ -243,7 +243,8 @@ it.each(["ACCEPTED", "UNKNOWN", "RETRYABLE"] as const)("TR-MSG-001: the engageme
   expect(send).toHaveBeenCalledOnce();
 });
 
-it("TR-MSG-001: automatic replanning preserves the email approval epoch until PMO approval", async () => {
+it.each(["PENDING", "TERMINAL"] as const)(
+  "TR-MSG-001: automatic replanning preserves the email approval epoch until PMO approval (%s)", async (state) => {
   const f = await captureFixture();
   const { admin, owner, projectId, configuration } = f;
   const { customerId } = admin;
@@ -253,9 +254,16 @@ it("TR-MSG-001: automatic replanning preserves the email approval epoch until PM
     apiDatabase as never, f.service, zones, () => ({ globalShadowMode: "false", configuration }), false,
     undefined, undefined, null, undefined, mail);
   const updates = repository();
-  await updates.setPolicy(admin, projectId, { ...f.change, expectedRevision: 1, emailStages: ["REQUEST"] }, randomUUID());
+  const policy = { ...f.change, emailStages: ["REQUEST"],
+    ...(state === "TERMINAL" && { reminderBusinessDayOffsets: [], escalationAfterBusinessDays: 0, escalationRecipientSubject: null }) };
+  await updates.setPolicy(admin, projectId, { ...policy, expectedRevision: 1 }, randomUUID());
   const active = (await updates.activateEngagement(admin, projectId, 2, randomUUID()))!;
   const initial = await db.projectUpdateEngagement.findUniqueOrThrow({ where: { id: active.engagementId } });
+  const earlierSends = state === "TERMINAL" ? 1 : 0;
+  if (state === "TERMINAL") {
+    expect(await processOnBusinessDay(updates)).toBe(1);
+    expect(await outbox(initial.id)).toMatchObject([{ state: "SENT" }]);
+  }
   const previous = configuration.issuanceEpoch;
   const next = randomUUID();
   for (const enabled of [false, true]) {
@@ -269,16 +277,21 @@ it("TR-MSG-001: automatic replanning preserves the email approval epoch until PM
   }
   configuration.issuanceEpoch = next;
   const replanned = repository({ ...f.zones, recipientTimeZones: [{ subject: owner.subject, timeZone: "Asia/Kolkata" }] });
-  await replanned.assess(admin, projectId, randomUUID());
-  const current = await db.projectUpdateEngagement.findUniqueOrThrow({ where: { id: active.engagementId } });
-  expect(current.generation).toBe(initial.generation + 1);
+  if (state === "TERMINAL")
+    await replanned.setPolicy(admin, projectId, { ...policy, expectedRevision: 2 }, randomUUID());
+  const reassessed = await replanned.assess(admin, projectId, randomUUID());
+  const current = await db.projectUpdateEngagement.findFirstOrThrow({ where: {
+    customerId, projectId, obligationId: reassessed.obligation!.id, state: "ACTIVE",
+  } });
+  expect(current.generation).toBe(state === "TERMINAL" ? 1 : initial.generation + 1);
   const request = await db.projectUpdateStage.findFirstOrThrow({ where: {
     engagementId: current.id, generation: current.generation, kind: "REQUEST",
   } });
   const birth = await db.auditEvent.findUniqueOrThrow({ where: { id: request.auditEventId } });
   expect(birth.detail).toMatchObject({ captureIssuanceEpoch: previous });
+  await f.retryEligible();
   expect(await processOnBusinessDay(replanned)).toBe(1);
-  expect(send).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledTimes(earlierSends);
   expect(await db.projectUpdateOutbox.findFirstOrThrow({ where: { stageId: request.id } }))
     .toMatchObject({ state: "READY", reason: "EMAIL_GATE_CLOSED" });
   await replanned.beginCaptureGeneration(admin, projectId, {
@@ -286,7 +299,7 @@ it("TR-MSG-001: automatic replanning preserves the email approval epoch until PM
   }, randomUUID());
   await f.retryEligible();
   expect(await processOnBusinessDay(replanned)).toBe(1);
-  expect(send).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledTimes(earlierSends + 1);
 });
 
 it.each(["service-readable", "reviewer-private"] as const)("AC-EVD-006 / AC-UPD-006: records a %s status", async (visibility) => {

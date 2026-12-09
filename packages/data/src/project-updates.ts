@@ -1682,8 +1682,9 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     const schedule = await this.stagePlans(tx, current.customerId, projectId, prepared.policy, obligation.dueAt, ownerSubject);
     if (!engagement) {
       const configuration = this.captureConfiguration(current.customerId);
-      const mode = configuration ? "CAPTURE" as const : "SHADOW" as const;
-      if (configuration && !await this.captureGate(tx, current.customerId, configuration))
+      const mode = configuration && (!approval || approval.issuanceEpoch)
+        ? "CAPTURE" as const : "SHADOW" as const;
+      if (mode === "CAPTURE" && (!configuration || !await this.captureGate(tx, current.customerId, configuration)))
         throw new ProjectUpdateError("UNAVAILABLE");
       const originals = await tx.$queryRawUnsafe<{ assessmentId: string }[]>(
         "SELECT \"assessmentId\" FROM public.\"ProjectUpdateObligation\" WHERE \"customerId\"=$1::uuid AND \"projectId\"=$2::uuid AND id=$3::uuid FOR UPDATE",
@@ -1726,7 +1727,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       "SELECT * FROM public.\"ProjectUpdateEngagement\" WHERE \"customerId\"=$1::uuid AND \"projectId\"=$2::uuid AND state IN ('ACTIVE','PAUSED') ORDER BY id FOR UPDATE",
       current.customerId, projectId,
     );
-    let carryForward: { approval?: NotificationApproval } | null = null;
+    let carryForward: NotificationApproval | null = null;
     for (const engagement of engagements) {
       const pending = await this.pendingStages(tx, current, projectId, engagement.id);
       if (prepared.view.obligation?.id !== engagement.obligationId) {
@@ -1740,8 +1741,15 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           current.customerId, projectId, engagement.id, auditId, await this.now(tx),
           prepared.policy.policyRevisionId, prepared.source.satisfiedFactTypes, prepared.assessmentId, prepared.asOf,
         );
-        if (engagement.state === "ACTIVE")
-          carryForward = { approval: pending.length ? inheritedNotificationApproval(pending) : undefined };
+        if (engagement.state === "ACTIVE") {
+          const stages = await tx.$queryRaw<Array<{ captureIssuanceEpoch: string | null }>>`
+            SELECT DISTINCT a.detail->>'captureIssuanceEpoch' AS "captureIssuanceEpoch"
+            FROM public."ProjectUpdateStage" s
+            JOIN public."AuditEvent" a ON (a."customerId",a.id)=(s."customerId",s."auditEventId")
+            WHERE (s."customerId",s."projectId",s."engagementId",s.generation)=
+              (${current.customerId}::uuid,${projectId}::uuid,${engagement.id}::uuid,${engagement.generation})`;
+          carryForward = inheritedNotificationApproval(stages);
+        }
         continue;
       }
       const auditId = await this.engagementAudit(tx, current, projectId, correlationId,
@@ -1816,7 +1824,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     if (carryForward && prepared.view.obligation && this.zones && !prepared.source.sourceUnknown &&
         prepared.policy.scheduledScanEnabled && prepared.policy.scheduledServiceSubject === this.serviceSubject &&
         await this.recipientAuthorized(tx, current.customerId, projectId, prepared.policy.responsibleSubject, "OWNER"))
-      await this.createEngagement(tx, current, projectId, correlationId, prepared, carryForward.approval);
+      await this.createEngagement(tx, current, projectId, correlationId, prepared, carryForward);
   }
 
   async activateEngagement(actorValue: Actor, projectValue: string, expectedPolicyRevision: number, correlationValue: string) {

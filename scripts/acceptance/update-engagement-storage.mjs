@@ -132,7 +132,7 @@ export async function verifyUpdateEngagementStorage(databaseConnection) {
       requiredFacts: [{ factType: "project.status", label: "Current status" },
         { factType: "project.forecast", label: "Current forecast" }],
       responsibleSubject: "synthetic-owner-4", scheduledScanEnabled: false,
-      reminderBusinessDayOffsets: [1,2,4], escalationAfterBusinessDays: 5,
+      reminderBusinessDayOffsets: [1,2,3,4], escalationAfterBusinessDays: 5,
       escalationRecipientSubject: "synthetic-owner-1", quietHoursStartLocal: "22:00", quietHoursEndLocal: "07:00",
     }, randomUUID());
     await updates.assess(actor, projectId, randomUUID());
@@ -143,11 +143,10 @@ export async function verifyUpdateEngagementStorage(databaseConnection) {
     const otherAssessment = (await pool.query(`SELECT id FROM "ProjectUpdateAssessment"
       WHERE "customerId"=$1 AND "projectId"=$2 AND id<>$3 LIMIT 1`,
       [customerId,projectId,obligation.assessmentId])).rows[0].id;
-    const audit = async (connection = pool) => {
+    const audit = async (connection = pool, event = "update.engagement.storage.fixture", detail = {}) => {
       const id = randomUUID();
       await connection.query(`INSERT INTO "AuditEvent" (id,"customerId",actor,event,"correlationId",detail)
-        VALUES ($1,$2,$3,'update.engagement.storage.fixture',$4,'{}'::jsonb)`,
-        [id,customerId,actor.subject,randomUUID()]);
+        VALUES ($1,$2,$3,$4,$5,$6::jsonb)`, [id,customerId,actor.subject,event,randomUUID(),JSON.stringify(detail)]);
       return id;
     };
     const engagementId = randomUUID();
@@ -201,6 +200,7 @@ export async function verifyUpdateEngagementStorage(databaseConnection) {
     await rejected(pool,stageSql,duplicate,"23505");
     const shadow = await createIntent(await stageParameters("REMINDER",1,"SHADOW"));
     const lease = await createIntent(await stageParameters("REMINDER",2,"CAPTURE"));
+    const retrying = await createIntent(await stageParameters("REMINDER",3,"EMAIL"));
     const unknown = await createIntent(await stageParameters("ESCALATION",5,"EMAIL"));
     const quiet = await createIntent(await stageParameters("REMINDER",4,"CAPTURE",true));
     const claimSql = `UPDATE "ProjectUpdateOutbox" SET state='CLAIMED',
@@ -245,6 +245,30 @@ export async function verifyUpdateEngagementStorage(databaseConnection) {
     await rejected(pool,`UPDATE "ProjectUpdateOutbox" SET state='READY',"handoffAt"=NULL,
       "completedAt"=NULL,reason='LEASE_EXPIRED',"auditEventId"=$2 WHERE id=$1`,
       [unknown,await audit()],"55000","Invalid engagement outbox rewrite");
+    assert.equal(await claim(retrying),1);
+    const retryInvitation = await completeCapturedFixture(pool, { customerId, projectId, outboxId: retrying, audit });
+    const retrySql = `UPDATE "ProjectUpdateOutbox" SET state='READY',"handoffAt"=NULL,"leaseUntil"=NULL,
+      "availableAt"=clock_timestamp()+interval '300 milliseconds',reason='EMAIL_RETRY',"auditEventId"=$2 WHERE id=$1`;
+    for (const completed of [1,2,3]) {
+      const retryAudit = await audit(pool, "project_update.stage.retry_scheduled", { outboxId: retrying, outcome: "RETRYABLE" });
+      if (completed === 3) {
+        await rejected(pool,retrySql,[retrying,retryAudit],"55000","Invalid engagement outbox transition");
+        break;
+      }
+      await pool.query(retrySql,[retrying,retryAudit]);
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      assert.equal(await claim(retrying),1);
+      await pool.query(`UPDATE "ProjectUpdateOutbox" SET state='HANDED_OFF',
+        "handoffAt"=date_trunc('milliseconds',clock_timestamp()),"auditEventId"=$2 WHERE id=$1`,[retrying,await audit()]);
+    }
+    const retryHistory = (await pool.query(`SELECT "claimGeneration" FROM "ProjectUpdateDispatchAttempt"
+      WHERE "outboxId"=$1 AND event='HANDED_OFF' ORDER BY "claimGeneration"`,[retrying])).rows;
+    assert.deepEqual(retryHistory.map(({claimGeneration}) => claimGeneration),[1,2,3]);
+    assert.equal((await pool.query(`SELECT locator FROM "ProjectUpdateInvitation" WHERE id=$1`,
+      [retryInvitation.invitationId])).rows[0].locator,retryInvitation.locator);
+    await pool.query(`UPDATE "ProjectUpdateOutbox" SET state='UNKNOWN',"leaseUntil"=NULL,
+      "completedAt"=date_trunc('milliseconds',clock_timestamp()),reason='HANDOFF_UNCERTAIN',"auditEventId"=$2 WHERE id=$1`,
+      [retrying,await audit()]);
     await rejected(pool,`UPDATE "ProjectUpdateOutbox" SET state='READY',"completedAt"=NULL,
       reason=NULL,"auditEventId"=$2 WHERE id=$1`,[capture,await audit()],"55000","Invalid engagement outbox transition");
     await rejected(pool,`INSERT INTO "ProjectUpdateDispatchAttempt"
