@@ -44,11 +44,19 @@ function entryMetadata(row: HistoryVersion, access: HistoryAccess | null | undef
   };
 }
 
-export function humanHistoryEntry(row: HistoryVersion, access: HistoryAccess | null | undefined): HumanFactHistoryEntry {
+export async function factStatementReadTime(tx: Tx, hasDeadline: boolean) {
+  if (!hasDeadline) return null;
+  const [clock] = await tx.$queryRaw<{ at: Date }[]>`SELECT clock_timestamp() AS "at"`;
+  if (!clock) throw new Error("Database clock unavailable");
+  return +clock.at;
+}
+
+export function humanHistoryEntry(row: HistoryVersion, access: HistoryAccess | null | undefined,
+  readAt: number | null): HumanFactHistoryEntry {
   const metadata = entryMetadata(row, access);
   const expiresAt = row.evidence.statementExpiresAt;
   if (row.provenance !== "HUMAN_CONFIRMED" || row.evidence.providedBy === null ||
-      row.evidence.originalStatement === null || (expiresAt && +expiresAt <= Date.now()) ||
+      row.evidence.originalStatement === null || (expiresAt && (readAt === null || +expiresAt <= readAt)) ||
       access?.state !== "AVAILABLE" || access.readers.length !== 1)
     return { ...metadata, visibility: "restricted", revalidationRequired: true };
   return {
@@ -76,10 +84,11 @@ export function humanHistoryEntry(row: HistoryVersion, access: HistoryAccess | n
   };
 }
 
-function historyEntry(row: HistoryVersion, access: HistoryAccess | undefined, origin: SourceOrigin | undefined): FactHistoryEntry {
+function historyEntry(row: HistoryVersion, access: HistoryAccess | undefined, origin: SourceOrigin | undefined,
+  readAt: number | null): FactHistoryEntry {
   if (row.provenance !== "SYSTEM_VERIFIED" || !origin?.authorized || !row.validUntil ||
       access?.state !== "AVAILABLE" || access.readers.length !== 1)
-    return humanHistoryEntry(row, access);
+    return humanHistoryEntry(row, access, readAt);
   return {
     ...entryMetadata(row, access),
     visibility: "available",
@@ -184,7 +193,7 @@ export class DatabaseProjectFactRepository implements ProjectFactRepository {
       },
       include: { readers: { where: { subject: actor.subject } } },
     });
-    return humanHistoryEntry(row, access);
+    return humanHistoryEntry(row, access, await factStatementReadTime(tx, row.evidence.statementExpiresAt !== null));
   }
   async appendHumanStatement(
     actorValue: Actor,
@@ -395,7 +404,8 @@ export class DatabaseProjectFactRepository implements ProjectFactRepository {
             include: { readers: { where: { subject: actor.subject } } },
           }) : [];
           const bySource = new Map(access.map((record) => [record.sourceId, record]));
-          const entries = rows.map((row) => historyEntry(row, bySource.get(row.sourceId), origins.get(row.id)));
+          const readAt = await factStatementReadTime(tx, rows.some(({ evidence }) => evidence.statementExpiresAt !== null));
+          const entries = rows.map((row) => historyEntry(row, bySource.get(row.sourceId), origins.get(row.id), readAt));
           const afterRevision = rows.at(-1)?.revision ?? request.afterRevision;
           return {
             factId: fact.id,

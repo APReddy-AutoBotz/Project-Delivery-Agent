@@ -26,7 +26,7 @@ import {
   factInput,
 } from "./fact-authorization.js";
 import { DatabaseAuthorityRepository } from "./authority-persistence.js";
-import { humanHistoryEntry } from "./project-facts.js";
+import { factStatementReadTime, humanHistoryEntry } from "./project-facts.js";
 import { assessmentDependenciesReadable } from "./source-authority-reads.js";
 
 type Tx = Prisma.TransactionClient;
@@ -92,7 +92,7 @@ export class DatabaseMilestoneConsistencyRepository
       },
       include: { readers: { where: { subject: actor.subject } } },
     });
-    return humanHistoryEntry(row, access);
+    return humanHistoryEntry(row, access, await factStatementReadTime(tx, row.evidence.statementExpiresAt !== null));
   }
 
   private async bindingView(

@@ -404,9 +404,17 @@ describe("Project fact persistence and current permission boundaries", () => {
       const query = { projectId: f.projectId, factType: f.request.factType };
       expect((await repository.getHistory(f.manager, query))?.entries).toEqual([first.entry]);
 
+      // Backdate the owned fixture without weakening the production guard.
+      const beforeExpiry = Date.parse(observedAt) - 2 * 3_600_000;
+      const expired = await db.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe("SET LOCAL session_replication_role='replica'");
+        return tx.factEvidence.update({ where: { id: evidenceId }, data: {
+          observedAt: new Date(beforeExpiry), statementExpiresAt: new Date(beforeExpiry + 3_600_000),
+        } });
+      });
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
-        vi.setSystemTime(Date.parse(statementExpiresAt));
+        vi.setSystemTime(beforeExpiry);
         const hidden = { id, evidenceId, sourceId, visibility: "restricted", revalidationRequired: true };
         expect((await repository.getHistory(f.manager, query))?.entries[0]).toMatchObject(hidden);
         const replay = await repository.appendHumanStatement(f.manager, f.request, context);
@@ -416,12 +424,10 @@ describe("Project fact persistence and current permission boundaries", () => {
           .rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
       } finally { vi.useRealTimers(); }
 
-      // Record an older statement so the real database clock can drive the purge.
-      const expired = await configured.factEvidence.create({ data: {
-        id: randomUUID(), customerId, projectId: f.projectId, factId: first.factId, sourceId, providedBy: f.manager.subject,
-        observedAt: new Date(Date.parse(observedAt) - 2 * 3_600_000), originalStatement: "Earlier evidence wording",
-      } });
-      expect(expired.statementExpiresAt?.toISOString()).toBe(new Date(Date.parse(observedAt) - 3_600_000).toISOString());
+      const live = await repository.appendHumanStatement(f.manager, {
+        ...f.request, expectedRevision: 1, idempotencyKey: "live", originalStatement: "A new original statement",
+      }, context);
+      expect(live.entry.visibility).toBe("available");
       const purge = (jobId: string) => db.$transaction(async (tx) => {
         await tx.$executeRawUnsafe('SET SESSION AUTHORIZATION "pdaa_worker"');
         try {
@@ -433,7 +439,7 @@ describe("Project fact persistence and current permission boundaries", () => {
       expect(await purge("2401")).toBe(1);
       expect(await purge("2402")).toBe(0);
       expect(await db.factEvidence.findUnique({ where: { id: expired.id } })).toEqual({ ...expired, originalStatement: null });
-      expect(await db.factEvidence.findUnique({ where: { id: evidenceId } })).toMatchObject({ originalStatement: f.request.originalStatement });
+      expect(await db.factEvidence.findUnique({ where: { id: live.entry.evidenceId } })).toMatchObject({ originalStatement: "A new original statement" });
       expect(await db.projectFactVersion.findUnique({ where: { id } })).toMatchObject({ value: f.request.value, evidenceId });
       expect(await new DatabaseProjectRepository(db).listScheduledRetentionRuns({ ...f.administrator, roles: ["system_admin"] }))
         .toContainEqual(expect.objectContaining({ event: "fact.evidence_statements.purged", workerJobId: "2401", counts: { purgedCount: 1 } }));

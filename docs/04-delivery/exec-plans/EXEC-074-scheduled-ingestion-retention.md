@@ -198,9 +198,9 @@ Use one insert trigger for ordinary fact appends, accepted update replies,
 milestone bindings and atomic RAID reopen. The API supplies a bounded startup
 setting. Each new human evidence row captures its deadline from the database
 observation time. Connector evidence and earlier rows remain under their
-existing policies. The API withholds the human history body at that deadline
-using the existing restricted response, and an open history view expires the
-displayed body at the same time. Every disclosure still requires current
+existing policies. The API checks the recorded deadline against PostgreSQL's
+clock before disclosing the human history body. An open history view uses the
+deadline to hide the displayed body. Every disclosure still requires current
 project and source access.
 
 The hourly retention sweep can clear only expired original text for the
