@@ -177,6 +177,7 @@ model FactEvidence {
   providedBy String? @db.VarChar(256)
   observedAt DateTime @db.Timestamptz(3)
   originalStatement String? @db.VarChar(8192)
+  statementExpiresAt DateTime? @db.Timestamptz(3)
   source FactSource @relation("ScopedFactSource", fields: [customerId, projectId, factId, sourceId], references: [customerId, projectId, factId, id], onDelete: Restrict, onUpdate: Restrict, map: "FactEvidence_source_scope_fkey")
   statementSource FactSource? @relation("StatementFactSource", fields: [customerId, projectId, factId, sourceId, providedBy], references: [customerId, projectId, factId, id, providedBy], onDelete: Restrict, onUpdate: Restrict, map: "FactEvidence_source_author_fkey")
   version ProjectFactVersion?

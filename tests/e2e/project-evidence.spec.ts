@@ -1549,6 +1549,9 @@ test("FR-EVD-003/009: fact history displays typed source snapshots and withholds
 }) => {
   const f = await fixture(request);
   const human = await f.append("pmo-portfolio", 0, "Human forecast");
+  const clock = new Date();
+  await page.clock.install({ time: clock });
+  const statementExpiresAt = new Date(clock.getTime() + 15_000).toISOString();
   const verified = (["jira.issue", "xlsx.row"] as const).map((recordType, index) => {
     const id = randomUUID(), evidenceId = randomUUID(), sourceId = randomUUID();
     return {
@@ -1567,14 +1570,15 @@ test("FR-EVD-003/009: fact history displays typed source snapshots and withholds
   await page.route(`**/api${f.prefix}/facts/${f.factType}/history*`, (route) => route.fulfill({
     json: {
       factId: human.factId, factType: f.factType, throughRevision: 3, next: null, historical: true,
-      entries: [human.entry, ...verified.map(({ content, ...metadata }) => restricted
+      entries: [{ ...human.entry, content: { ...human.entry.content, statementExpiresAt } }, ...verified.map(({ content, ...metadata }) => restricted
         ? { ...metadata, visibility: "restricted", revalidationRequired: true }
         : { ...metadata, content })],
     },
   }));
   await open(page, f.payload.name);
   await openFact(page, f.factType);
-  await expect(page.getByRole("article", { name: "History revision 1", exact: true })).toContainText("Human forecast");
+  const humanEntry = page.getByRole("article", { name: "History revision 1", exact: true });
+  await expect(humanEntry).toContainText("Human forecast");
   const jira = page.getByRole("article", { name: "History revision 2", exact: true });
   const workbook = page.getByRole("article", { name: "History revision 3", exact: true });
   await expect(jira).toContainText("Jira issue snapshot");
@@ -1583,6 +1587,10 @@ test("FR-EVD-003/009: fact history displays typed source snapshots and withholds
   await expect(workbook).toContainText("Reviewed Excel row snapshot");
   await expect(workbook).toContainText("Workbook forecast");
   await expect(workbook.getByText("Confirmed by", { exact: true })).toHaveCount(0);
+  await page.clock.fastForward(16_000);
+  await expect(humanEntry).toContainText("Source restricted");
+  await expect(humanEntry).not.toContainText("Human forecast");
+  await expect(jira).toContainText("Jira forecast");
   restricted = true;
   await page.getByRole("button", { name: "Refresh history", exact: true }).click();
   await expect(jira).toContainText("Source restricted");

@@ -5,24 +5,27 @@ import { Button } from "./components.js";
 import type { RequestFn } from "./request-types.js";
 
 const runKinds = {
-  "health.retention.purged": { label: "Health assessments", counts: {
+  "health.retention.purged": { label: "Health assessments", correlationPrefix: "health-retention", counts: {
     redactedCount: ["Assessment bodies redacted", 0, 500],
     purgedAssessmentCount: ["Assessments purged", 0, 500],
     purgedReceiptCount: ["Receipts purged", 0, 1000],
     purgedPolicyAuditCount: ["Policy audit entries purged", 0, 500],
     purgedThresholdAuditCount: ["Threshold audit entries purged", 0, 500],
   } },
-  "ingestion.content.purged": { label: "Source ingestion", counts: {
+  "ingestion.content.purged": { label: "Source ingestion", correlationPrefix: "ingestion-retention", counts: {
     redactedCount: ["Proposal bodies redacted", 1, 1000],
   } },
-  "project_update.content.retention_batch": { label: "Project updates", counts: {
+  "project_update.content.retention_batch": { label: "Project updates", correlationPrefix: null, counts: {
     purgedCount: ["Request and reply bodies purged", 1, 100],
   } },
-  "project_report.content.purged": { label: "Project reports", counts: {
+  "project_report.content.purged": { label: "Project reports", correlationPrefix: "report-retention", counts: {
     purgedCount: ["Report bodies purged", 1, 500],
   } },
+  "fact.evidence_statements.purged": { label: "Original evidence statements", correlationPrefix: "evidence-retention", counts: {
+    purgedCount: ["Statements purged", 1, 500],
+  } },
 } as const satisfies Record<ScheduledRetentionRuns[number]["event"], {
-  label: string; counts: Record<string, readonly [label: string, minimum: number, maximum: number]>;
+  label: string; correlationPrefix: string | null; counts: Record<string, readonly [label: string, minimum: number, maximum: number]>;
 }>;
 
 type Run = {
@@ -46,10 +49,8 @@ function decodeRuns(value: unknown): Run[] {
         !counts || typeof counts !== "object" || Array.isArray(counts))
       throw new Error("Invalid retention run");
     const kind = runKinds[event as keyof typeof runKinds];
-    const prefix = event === "health.retention.purged" ? "health-retention"
-      : event === "ingestion.content.purged" ? "ingestion-retention" : "report-retention";
-    const matches = event === "project_update.content.retention_batch" ? operationUuid.test(correlationId)
-      : correlationId === `${prefix}:${workerJobId}`;
+    const matches = kind.correlationPrefix === null ? operationUuid.test(correlationId)
+      : correlationId === `${kind.correlationPrefix}:${workerJobId}`;
     const definitions = Object.entries(kind.counts);
     if (!matches || Object.keys(counts).length !== definitions.length) throw new Error("Invalid retention run");
     const total = definitions.map(([name, [label, minimum, maximum]]) => {

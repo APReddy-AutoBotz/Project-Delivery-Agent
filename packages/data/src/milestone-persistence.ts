@@ -4,7 +4,6 @@ import {
   factMutationContextSchema,
   milestoneConsistencyCaptureSchema,
   milestoneConsistencyReadSchema,
-  projectFactValueSchema,
   stateBindingCreateSchema,
   ProjectFactError,
   type Actor,
@@ -27,6 +26,7 @@ import {
   factInput,
 } from "./fact-authorization.js";
 import { DatabaseAuthorityRepository } from "./authority-persistence.js";
+import { humanHistoryEntry } from "./project-facts.js";
 import { assessmentDependenciesReadable } from "./source-authority-reads.js";
 
 type Tx = Prisma.TransactionClient;
@@ -92,42 +92,7 @@ export class DatabaseMilestoneConsistencyRepository
       },
       include: { readers: { where: { subject: actor.subject } } },
     });
-    const metadata = {
-      id: row.id,
-      revision: row.revision,
-      sourceId: row.sourceId,
-      evidenceId: row.evidenceId,
-      sourceAccessRevision: access?.revision ?? 0,
-    };
-    if (row.provenance !== "HUMAN_CONFIRMED" || row.evidence.providedBy === null ||
-        row.evidence.originalStatement === null || !access || access.state !== "AVAILABLE" || access.readers.length !== 1)
-      return {
-        ...metadata,
-        visibility: "restricted",
-        revalidationRequired: true,
-      };
-    return {
-      ...metadata,
-      visibility: "available",
-      revalidationRequired: false,
-      content: {
-        value: projectFactValueSchema.parse(row.value),
-        originalStatement: row.evidence.originalStatement,
-        providedBy: row.evidence.providedBy,
-        provenance: "HUMAN_CONFIRMED",
-        effectiveAt: row.effectiveAt.toISOString(),
-        observedAt: row.evidence.observedAt.toISOString(),
-        confirmedAt: row.evidence.observedAt.toISOString(),
-        validUntil: row.validUntil?.toISOString() ?? null,
-        source: {
-          instanceId: row.sourceId,
-          recordType: "human_statement",
-          recordId: row.sourceId,
-          revision: row.evidenceId,
-        },
-        evidenceIds: [row.evidenceId],
-      },
-    };
+    return humanHistoryEntry(row, access);
   }
 
   private async bindingView(

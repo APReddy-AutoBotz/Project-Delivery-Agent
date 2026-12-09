@@ -69,7 +69,7 @@ try {
     noHandleSignals: true,
     logger: new Logger(() => () => operationalLog("worker.event")),
     crontab: "* * * * * foundation_heartbeat\n* * * * * connector_sync_dispatch\n* * * * * project_update_scan_dispatch\n* * * * * project_update_engagement_dispatch\n* * * * * project_update_content_retention\n0 * * * * health_assessment_retention\n15 * * * * ingestion_content_retention" +
-      "\n30 * * * * project_report_content_retention" +
+      "\n30 * * * * project_report_content_retention\n45 * * * * fact_evidence_statement_retention" +
       (config.projectReportSchedule ? "\n0 * * * * schedule_project_reports" : ""),
     taskList: { ...createTasks(
       {
@@ -90,6 +90,9 @@ try {
       lastProgress = Date.now();
     }, project_report_content_retention: async (_payload, { job }) => {
       await db.$queryRaw`SELECT public.purge_expired_project_report_content(${config.CUSTOMER_ID}::uuid,${job.id}::text)`;
+      lastProgress = Date.now();
+    }, fact_evidence_statement_retention: async (_payload, { job }) => {
+      await db.$queryRaw`SELECT public.purge_expired_fact_evidence_statements(${config.CUSTOMER_ID}::uuid,${job.id}::text)`;
       lastProgress = Date.now();
     } },
   });

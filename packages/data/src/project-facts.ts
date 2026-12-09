@@ -44,10 +44,12 @@ function entryMetadata(row: HistoryVersion, access: HistoryAccess | null | undef
   };
 }
 
-function humanHistoryEntry(row: HistoryVersion, access: HistoryAccess | null | undefined): HumanFactHistoryEntry {
+export function humanHistoryEntry(row: HistoryVersion, access: HistoryAccess | null | undefined): HumanFactHistoryEntry {
   const metadata = entryMetadata(row, access);
+  const expiresAt = row.evidence.statementExpiresAt;
   if (row.provenance !== "HUMAN_CONFIRMED" || row.evidence.providedBy === null ||
-      row.evidence.originalStatement === null || access?.state !== "AVAILABLE" || access.readers.length !== 1)
+      row.evidence.originalStatement === null || (expiresAt && +expiresAt <= Date.now()) ||
+      access?.state !== "AVAILABLE" || access.readers.length !== 1)
     return { ...metadata, visibility: "restricted", revalidationRequired: true };
   return {
     ...metadata,
@@ -56,6 +58,7 @@ function humanHistoryEntry(row: HistoryVersion, access: HistoryAccess | null | u
     content: {
       value: projectFactValueSchema.parse(row.value),
       originalStatement: row.evidence.originalStatement,
+      ...(expiresAt && { statementExpiresAt: expiresAt.toISOString() }),
       providedBy: row.evidence.providedBy,
       provenance: "HUMAN_CONFIRMED",
       effectiveAt: row.effectiveAt.toISOString(),

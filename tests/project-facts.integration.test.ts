@@ -2,8 +2,10 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import {
   createDatabase,
+  DatabaseProjectRepository,
   DatabaseProjectFactRepository,
 } from "../packages/data/dist/index.js";
+import { loadConfig } from "../packages/platform/dist/index.js";
 import type { Actor, HumanStatement } from "../packages/domain/src/index.js";
 
 const url = process.env.PDAA_DATABASE_URL!;
@@ -386,6 +388,56 @@ describe("Project fact persistence and current permission boundaries", () => {
         (await facts.getHistory(f.leader, query))!.entries[0],
       ).not.toHaveProperty("content");
     }
+  });
+  it("INT-PRV-002: expires original wording while keeping immutable evidence and replay IDs", async () => {
+    const f = await fixture();
+    const config = loadConfig({ ...process.env, FACT_STATEMENT_RETENTION_HOURS: "1" });
+    const configured = createDatabase(config.database);
+    const repository = new DatabaseProjectFactRepository(configured);
+    try {
+      const first = await repository.appendHumanStatement(f.manager, f.request, context);
+      const { id, evidenceId, sourceId } = first.entry;
+      if (first.entry.visibility !== "available") throw new Error("New evidence was withheld");
+      const { observedAt, statementExpiresAt } = first.entry.content;
+      if (!statementExpiresAt) throw new Error("The original statement has no configured deadline");
+      expect(statementExpiresAt).toBe(new Date(Date.parse(observedAt) + 3_600_000).toISOString());
+      const query = { projectId: f.projectId, factType: f.request.factType };
+      expect((await repository.getHistory(f.manager, query))?.entries).toEqual([first.entry]);
+
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(Date.parse(statementExpiresAt));
+        const hidden = { id, evidenceId, sourceId, visibility: "restricted", revalidationRequired: true };
+        expect((await repository.getHistory(f.manager, query))?.entries[0]).toMatchObject(hidden);
+        const replay = await repository.appendHumanStatement(f.manager, f.request, context);
+        expect(replay).toMatchObject({ factId: first.factId, replayed: true, entry: hidden });
+        expect(replay.entry).not.toHaveProperty("content");
+        await expect(repository.appendHumanStatement(f.manager, { ...f.request, originalStatement: "Changed wording" }, context))
+          .rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+      } finally { vi.useRealTimers(); }
+
+      // Record an older statement so the real database clock can drive the purge.
+      const expired = await configured.factEvidence.create({ data: {
+        id: randomUUID(), customerId, projectId: f.projectId, factId: first.factId, sourceId, providedBy: f.manager.subject,
+        observedAt: new Date(Date.parse(observedAt) - 2 * 3_600_000), originalStatement: "Earlier evidence wording",
+      } });
+      expect(expired.statementExpiresAt?.toISOString()).toBe(new Date(Date.parse(observedAt) - 3_600_000).toISOString());
+      const purge = (jobId: string) => db.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe('SET SESSION AUTHORIZATION "pdaa_worker"');
+        try {
+          const [batch] = await tx.$queryRaw<{ count: number }[]>`
+            SELECT public.purge_expired_fact_evidence_statements(${customerId}::uuid,${jobId}::text) AS count`;
+          return batch?.count;
+        } finally { await tx.$executeRawUnsafe("RESET SESSION AUTHORIZATION"); }
+      });
+      expect(await purge("2401")).toBe(1);
+      expect(await purge("2402")).toBe(0);
+      expect(await db.factEvidence.findUnique({ where: { id: expired.id } })).toEqual({ ...expired, originalStatement: null });
+      expect(await db.factEvidence.findUnique({ where: { id: evidenceId } })).toMatchObject({ originalStatement: f.request.originalStatement });
+      expect(await db.projectFactVersion.findUnique({ where: { id } })).toMatchObject({ value: f.request.value, evidenceId });
+      expect(await new DatabaseProjectRepository(db).listScheduledRetentionRuns({ ...f.administrator, roles: ["system_admin"] }))
+        .toContainEqual(expect.objectContaining({ event: "fact.evidence_statements.purged", workerJobId: "2401", counts: { purgedCount: 1 } }));
+    } finally { await configured.$disconnect(); }
   });
   it("keeps historical pagination fixed while new appends arrive and retains restricted rows", async () => {
     const f = await fixture();
