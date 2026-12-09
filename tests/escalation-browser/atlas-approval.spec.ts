@@ -1412,6 +1412,25 @@ test("Atlas reply, PM delay evidence and distributed final report share the same
     await panel.getByLabel("Request ID").fill(randomUUID());
     await panel.getByRole("button", { name: "Search report audit" }).click();
     await expect(panel.getByText("No report actions match.")).toBeVisible();
+    const jiraDecisionEvent = "jira_comment.shadow_review.decided";
+    const requestId = randomUUID();
+    await reportAuditTab.route(`**/api/projects/${allowedProjectId}/workflow-audit?*`, async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      expect(query.get("event")).toBe(jiraDecisionEvent);
+      expect(query.get("correlationId")).toBe(requestId);
+      await route.fulfill({ json: { projectId: allowedProjectId, next: null, entries: [{
+        id: randomUUID(), actor: "pm-atlas", actorKind: "human", event: jiraDecisionEvent,
+        occurredAt: deliveredReport.delivery.deliveredAt, correlationId: requestId,
+        jiraDecision: { choice: "APPROVED", reason: "SOURCE_EVIDENCE" },
+      }] } });
+    });
+    await panel.getByLabel("Audit history").selectOption("workflow");
+    const workflowAuditPanel = reportAuditTab.getByRole("region", { name: "Project workflow audit" });
+    await workflowAuditPanel.getByLabel("Action").selectOption(jiraDecisionEvent);
+    await workflowAuditPanel.getByLabel("Request ID").fill(requestId);
+    await workflowAuditPanel.getByRole("button", { name: "Search workflow audit" }).click();
+    await expect(workflowAuditPanel.getByRole("listitem")).toContainText("Jira shadow review decided by pm-atlas");
+    await expect(workflowAuditPanel.getByRole("listitem")).toContainText("Approved in shadow mode · Source evidence");
   } finally {
     await reportAuditTab.close();
   }

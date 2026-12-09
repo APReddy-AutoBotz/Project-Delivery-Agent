@@ -2,7 +2,7 @@ import { z } from "zod";
 import { canonicalSubjectSchema } from "./canonical-project.js";
 import { projectUpdateEngagementChangeSchema } from "./project-update-engagement.js";
 import { projectAuditFilters, projectReportAuditPageSize, validProjectAuditWindow } from "./project-management-draft.js";
-import { jiraCommentDecisionEvent } from "./jira-comment-review.js";
+import { jiraCommentDecisionChoiceSchema, jiraCommentDecisionEvent, jiraCommentDecisionReasonSchema } from "./jira-comment-review.js";
 
 export const projectDispatchAuditEvents = [
   "project_update.stage.claimed",
@@ -87,6 +87,10 @@ export const projectWorkflowAuditPageSchema = z.strictObject({
     actorKind: z.enum(["human", "service", "worker"]).optional(),
     aiAssisted: z.literal(true).optional(),
     engagementChange: projectUpdateEngagementChangeSchema.optional(),
+    jiraDecision: z.strictObject({
+      choice: jiraCommentDecisionChoiceSchema,
+      reason: jiraCommentDecisionReasonSchema.optional(),
+    }).optional(),
     connectorJob: z.strictObject({
       id: z.uuid(),
       outcome: z.enum(["PAGE_COMMITTED", "CURSOR_RESET"]),

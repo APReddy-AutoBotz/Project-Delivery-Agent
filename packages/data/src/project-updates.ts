@@ -4417,13 +4417,14 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           ELSE detail->>'projectId'=${projectId}
         END`;
       type AuditEntry = z.input<typeof projectWorkflowAuditPageSchema.shape.entries.element>;
-      type AuditRow = Omit<AuditEntry, "occurredAt" | "workerJobId" | "connectorJob" | "engagementChange" | "emailHandoff"> & {
+      type AuditRow = Omit<AuditEntry, "occurredAt" | "workerJobId" | "connectorJob" | "engagementChange" | "emailHandoff" | "jiraDecision"> & {
         occurredAt: Date;
         workerJobId: string | null;
         connectorJob: { id: string; outcome: "PAGE_COMMITTED" | "CURSOR_RESET" } | null;
         connectorActorKind: "service" | "worker" | null;
         engagementChange: AuditEntry["engagementChange"] | null;
         emailHandoff: AuditEntry["emailHandoff"] | null;
+        jiraDecision: AuditEntry["jiraDecision"] | null;
       };
       const page = await this.readProjectAuditPage<AuditRow>(tx, current.customerId, projectId,
         parsed.data, [...projectWorkflowAuditEvents], { filter, projectScope, projection: Prisma.sql`
@@ -4434,16 +4435,19 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           CASE WHEN event=${projectUpdateEngagementControlEvent}
             THEN jsonb_strip_nulls(jsonb_build_object('action', detail->>'action', 'reason', detail->>'reason',
               'delegateSubject', detail->>'delegateSubject')) END AS "engagementChange",
+          CASE WHEN event=${jiraCommentDecisionEvent}
+            THEN jsonb_strip_nulls(jsonb_build_object('choice', detail->>'decision', 'reason', detail->>'reason')) END AS "jiraDecision",
           CASE WHEN event IN ('project_update.stage.sent','project_update.stage.handoff_unverified','project_update.stage.retry_scheduled')
             THEN jsonb_strip_nulls(jsonb_build_object('outboxId',detail->>'outboxId','outcome',detail->>'outcome',
               'retryAt',detail->>'retryAt')) END AS "emailHandoff"
         ` });
       return projectWorkflowAuditPageSchema.parse({
-        ...page, entries: page.entries.map(({ workerJobId, connectorJob, connectorActorKind, engagementChange, emailHandoff, ...entry }) => {
+        ...page, entries: page.entries.map(({ workerJobId, connectorJob, connectorActorKind, engagementChange, emailHandoff, jiraDecision, ...entry }) => {
           if (connectorJob && connectorActorKind) return { ...entry, actorKind: connectorActorKind, connectorJob };
           if (workerJobId !== null) return { ...entry, actorKind: "worker", workerJobId, ...(emailHandoff && { emailHandoff }) };
           if (emailHandoff) return { ...entry, actorKind: "service", emailHandoff };
           if (engagementChange) return { ...entry, actorKind: "human", engagementChange };
+          if (jiraDecision) return { ...entry, actorKind: "human", jiraDecision };
           if (aiAssistedWorkflowAuditEvents.has(entry.event)) return { ...entry, actorKind: "human", aiAssisted: true };
           if (humanWorkflowAuditEvents.has(entry.event)) return { ...entry, actorKind: "human" };
           return entry;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { AtlasCommentAuditPage, ProjectReportAuditPage, ProjectWorkflowAuditPage } from "@pdaa/domain";
 import { Button, SelectField, TextField } from "./components.js";
 import { uuid } from "./evidence-state.js";
+import { jiraCommentDecisionReasonLabels } from "./project-update-invitation-decoder.js";
 import type { RequestFn } from "./request-types.js";
 
 type AuditPage = AtlasCommentAuditPage | ProjectReportAuditPage | ProjectWorkflowAuditPage;
@@ -131,6 +132,11 @@ function validAuditPage(page: AuditPage, projectId: string, kind: AuditKind) {
         (entry.engagementChange.action === "REASSIGN" && (typeof entry.engagementChange.delegateSubject !== "string" ||
           !entry.engagementChange.delegateSubject.trim() || entry.engagementChange.delegateSubject.length > 200))) return false;
     } else if (entry.engagementChange !== undefined) return false;
+    if (entry.jiraDecision !== undefined && (entry.event !== "jira_comment.shadow_review.decided" ||
+        entry.actorKind !== "human" || !entry.jiraDecision ||
+        (entry.jiraDecision.choice !== "APPROVED" && entry.jiraDecision.choice !== "REJECTED") ||
+        (entry.jiraDecision.reason !== undefined && (typeof entry.jiraDecision.reason !== "string" ||
+          !Object.hasOwn(jiraCommentDecisionReasonLabels, entry.jiraDecision.reason))))) return false;
     return kind === "workflow" && Object.hasOwn(workflowEvents, entry.event) &&
       (entry.workerJobId === undefined || (typeof entry.workerJobId === "string" && workerJobIdPattern.test(entry.workerJobId)));
   });
@@ -254,6 +260,8 @@ function ProjectAuditSearch({ kind, projectId, request, isCurrent }: AuditScope 
                 {entry.emailHandoff.retryAt && <> · Retry after {new Date(entry.emailHandoff.retryAt).toLocaleString()}</>}</p>}
               {entry.engagementChange && <p>{engagementActions[entry.engagementChange.action]}
                 {entry.engagementChange.action === "REASSIGN" && ` to ${entry.engagementChange.delegateSubject}`} · {entry.engagementChange.reason}</p>}
+              {entry.jiraDecision && <p>{outcomes[entry.jiraDecision.choice]} in shadow mode
+                {entry.jiraDecision.reason && <> · {jiraCommentDecisionReasonLabels[entry.jiraDecision.reason]}</>}</p>}
             </>}
           </li>)}
         </ul>
