@@ -3835,7 +3835,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
 
   async planScheduledProjectReports(schedule: ProjectReportSchedule) {
     return this.transaction(async (tx) => {
-      const reportingPeriod = this.scheduledReportPeriod(schedule, await this.now(tx));
+      const now = await this.now(tx);
+      const reportingPeriod = this.scheduledReportPeriod(schedule, now);
       if (!reportingPeriod) return [];
       const projects = await tx.$queryRaw<{ projectId: string }[]>`
         SELECT p.id AS "projectId" FROM public."Project" p
@@ -3847,8 +3848,9 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
                    (g."scopeType"='portfolio' AND g."scopeId"=p."portfolioId")))
           AND NOT EXISTS (SELECT 1 FROM public."AuditEvent" a
             WHERE a."customerId"=p."customerId" AND a.actor=${schedule.serviceSubject}
-              AND a.event=${scheduledReportRenderedEvent} AND a.detail->>'projectId'=p.id::text
-              AND a.detail->>'reportingPeriod'=${reportingPeriod})
+              AND a.detail->>'projectId'=p.id::text AND a.detail->>'reportingPeriod'=${reportingPeriod}
+              AND (a.event=${scheduledReportRenderedEvent} OR
+                   (a.event=${scheduledReportDraftEvent} AND (a.detail->>'contentExpiresAt') COLLATE "C"<=${iso(now)})))
         ORDER BY p.id LIMIT 200`;
       return projectReportJobPlanSchema.parse(projects.map(({ projectId }) => ({ projectId, reportingPeriod })));
     }, "ReadCommitted");
