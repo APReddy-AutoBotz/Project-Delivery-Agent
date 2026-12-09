@@ -898,6 +898,16 @@ describe("durable Jira connector runtime", () => {
     expect(content.proposals).toMatchObject([
       { factType: "jira.status", value: { type: "text", value: "To Do" } },
     ]);
+    const reviewBase = (actor: Actor, id: string) => db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe("SET LOCAL ROLE pdaa_api");
+      return ingestion.readJiraCommentBase(tx, actor, id, "SAFE-77");
+    });
+    await expect(reviewBase(manager, projectId)).resolves.toMatchObject({
+      sourceId, recordId: record.id, revisionId: revision.id, revision: initialObservedAt,
+      currentStatus: "To Do", origin: binding.origin,
+    });
+    await expect(reviewBase(systemAdmin, projectId)).resolves.toBeNull();
+    await expect(reviewBase(manager, randomUUID())).resolves.toBeNull();
     expect(JSON.stringify(content.proposals)).not.toContain(untrustedComment);
     const receipt = await db.ingestionOperationReceipt.findFirstOrThrow({
       where: {

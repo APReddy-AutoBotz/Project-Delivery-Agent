@@ -635,6 +635,18 @@ export async function applyBusinessTableGrants(client: Pick<Client, "query">) {
       GRANT EXECUTE ON FUNCTION public.bind_connector_task_claim(uuid,uuid,integer,uuid),
         public.record_connector_page_dispatch(uuid),public.read_source_authority_origins(uuid,uuid,text,text[],uuid[]),
         public.valid_fact_assessment(uuid),public.valid_authority_conflict(uuid) TO pdaa_api;
-    END $connector_page_dispatch_acl$
+    END $connector_page_dispatch_acl$;
+    DO $jira_comment_review_acl$
+    DECLARE witness regprocedure := to_regprocedure('public.valid_jira_comment_review_page(uuid,uuid,uuid,uuid)');
+    BEGIN
+      IF witness IS NULL THEN RETURN; END IF;
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid=witness AND p.proowner=to_regrole('pdaa_migrate')
+          AND p.prosecdef AND p.provolatile='s' AND p.proconfig[1]='search_path=pg_catalog, pg_temp'
+      ) THEN RAISE EXCEPTION 'Unexpected Jira review witness boundary'; END IF;
+      REVOKE ALL ON FUNCTION public.valid_jira_comment_review_page(uuid,uuid,uuid,uuid)
+        FROM PUBLIC,pdaa_api,pdaa_worker,pdaa_backup;
+      GRANT EXECUTE ON FUNCTION public.valid_jira_comment_review_page(uuid,uuid,uuid,uuid) TO pdaa_api;
+    END $jira_comment_review_acl$
   `);
 }

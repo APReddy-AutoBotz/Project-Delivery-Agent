@@ -36,6 +36,7 @@ const functions = ['valid_ingestion_reassessment_row(public."IngestionProjectRea
   "guard_ingestion_reconfiguration_scope()", "guard_ingestion_retention()",...csvComparisonFunctions];
 const apiFunctions = new Set([functions[0], functions[1], functions[6],...csvComparisonApiFunctions]);
 const dispatchFunctions = [
+  "public.valid_jira_comment_review_page(uuid,uuid,uuid,uuid)",
   "public.bind_connector_task_claim(uuid,uuid,integer,uuid)",
   "public.record_connector_page_dispatch(uuid)",
   "public.valid_connector_page_dispatch(uuid)",
@@ -67,6 +68,7 @@ const dispatchFunctions = [
   "public.valid_authority_conflict(uuid)",
 ];
 const dispatchApiFunctions = new Set([
+  "public.valid_jira_comment_review_page(uuid,uuid,uuid,uuid)",
   "public.bind_connector_task_claim(uuid,uuid,integer,uuid)",
   "public.record_connector_page_dispatch(uuid)",
   "public.read_source_authority_origins(uuid,uuid,text,text[],uuid[])",
@@ -163,7 +165,7 @@ export async function verifyIngestionRoleBootstrap(sourceUrl) {
   const url = new URL(sourceUrl);
   assert(["127.0.0.1", "localhost"].includes(url.hostname)); assert.equal(url.pathname, "/postgres");
   const creator = new Pool({ connectionString: url.toString() });
-  const migrations = readMigrations("packages/data/prisma/migrations"); assert.equal(migrations.length, 53);
+  const migrations = readMigrations("packages/data/prisma/migrations"); assert.equal(migrations.length, 54);
   try {
     assert.deepEqual((await creator.query("SELECT datname FROM pg_database ORDER BY datname")).rows.map((row) => row.datname), ["postgres", "template0", "template1"]);
     assert.deepEqual(await currentRoles(creator), []);

@@ -15,6 +15,7 @@ import type { ProjectManagementDraft, ProjectManagementSnapshot, ProjectReportAu
   ProjectReportDecision, ProjectReportVersion } from "./project-management-draft.js";
 import type { UpdateAdviceSnapshot } from "./update-advice.js";
 import type { ProjectWorkflowAuditPage, ProjectWorkflowAuditSearch } from "./project-workflow-audit.js";
+import type { JiraCommentReview } from "./jira-comment-review.js";
 
 export interface ProjectUpdateRepository {
   updateSuggestions(actor: Actor, projectId: string): Promise<UpdateAdviceSnapshot>;
@@ -37,6 +38,8 @@ export interface ProjectUpdateRepository {
   requestCapturedStatusClarification(actor: Actor, projectId: string, request: unknown, correlationId: string): Promise<ProjectUpdateClarificationReceipt>;
   confirmCapturedStatus(actor: Actor, projectId: string, confirmation: unknown, correlationId: string): Promise<ProjectUpdateStatusConfirmationReceipt>;
   confirmCapturedFacts(actor: Actor, projectId: string, confirmation: unknown, correlationId: string): Promise<ProjectUpdateFactConfirmationReceipt>;
+  jiraCommentReview(actor: Actor, projectId: string, target: unknown): Promise<JiraCommentReview | null>;
+  decideJiraCommentReview(actor: Actor, projectId: string, command: unknown, correlationId: string): Promise<JiraCommentReview>;
   interpretCapturedReply(actor: Actor, projectId: string, request: unknown, correlationId: string): Promise<CapturedReplyInterpretation>;
   confirmAtlasReply(actor: Actor, locator: string, confirmation: unknown, correlationId: string): Promise<{ approvalId: string }>;
   atlasApproval(actor: Actor, projectId: string): Promise<AtlasApprovalView | null>;

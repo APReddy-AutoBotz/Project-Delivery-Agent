@@ -2,6 +2,7 @@ import { z } from "zod";
 import { canonicalSubjectSchema } from "./canonical-project.js";
 import { projectUpdateEngagementChangeSchema } from "./project-update-engagement.js";
 import { projectAuditFilters, projectReportAuditPageSize, validProjectAuditWindow } from "./project-management-draft.js";
+import { jiraCommentDecisionEvent } from "./jira-comment-review.js";
 
 export const projectDispatchAuditEvents = [
   "project_update.stage.claimed",
@@ -48,6 +49,7 @@ export const projectWorkflowAuditEvents = [
   "project_update.response.recorded",
   "project_update.response.status_confirmed",
   "project_update.response.forecast_confirmed",
+  jiraCommentDecisionEvent,
   ...Object.values(replyInterpretationAuditEvents),
   "leadership.draft.started",
   "leadership.draft.finished",

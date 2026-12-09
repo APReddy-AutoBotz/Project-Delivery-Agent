@@ -530,6 +530,8 @@ const projectAnswerFixture = { projectId: project.id, asOf: "2026-10-21T11:00:00
   schedule: { revision: 1, baseline: "2026-10-15", forecast: "2026-10-29", movementDays: 14 } };
 const projectDelayFixture = { id: project.id, requestedAt: projectAnswerFixture.asOf, schedule: projectAnswerFixture.schedule };
 const projectUpdateRepository: ProjectUpdateRepository = {
+  jiraCommentReview: vi.fn(async () => null),
+  decideJiraCommentReview: vi.fn(async () => { throw new ProjectUpdateError("CONFLICT"); }),
   projectLeadershipAnswer: vi.fn(async (_actor, _projectId, body) => {
     const priorSnapshotId = (body as { priorSnapshotId?: string }).priorSnapshotId;
     if (priorSnapshotId) {

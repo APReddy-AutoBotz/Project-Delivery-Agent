@@ -1,0 +1,30 @@
+import { z } from "zod";
+import { canonicalSubjectSchema } from "./canonical-project.js";
+
+const digest = z.string().regex(/^[0-9a-f]{64}$/u);
+const choice = z.enum(["APPROVED", "REJECTED"]);
+export const jiraCommentDecisionEvent = "jira_comment.shadow_review.decided";
+export const jiraCommentReviewTargetSchema = z.strictObject({
+  issueKey: z.string().max(128).regex(/^[A-Z][A-Z0-9_]{0,49}-[0-9]+$/u),
+  factType: z.enum(["project.status", "project.forecast"]),
+});
+export const jiraCommentReviewCommandSchema = jiraCommentReviewTargetSchema.extend({
+  comparisonDigest: digest,
+  decision: choice,
+});
+export const jiraCommentReviewSchema = jiraCommentReviewTargetSchema.extend({
+  origin: z.url({ protocol: /^https$/u }),
+  sourceRevision: z.iso.datetime(),
+  currentStatus: z.string().min(1).max(8192),
+  proposedComment: z.string().min(1).max(600),
+  requestId: z.uuid(),
+  responseId: z.uuid(),
+  confirmationId: z.uuid(),
+  confirmedBy: canonicalSubjectSchema,
+  evidenceId: z.uuid(),
+  approver: canonicalSubjectSchema,
+  expiresAt: z.iso.datetime(),
+  comparisonDigest: digest,
+  decision: z.strictObject({ id: z.uuid(), choice, decidedAt: z.iso.datetime() }).nullable(),
+});
+export type JiraCommentReview = z.infer<typeof jiraCommentReviewSchema>;

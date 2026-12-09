@@ -2592,6 +2592,87 @@ export class DatabaseIngestionRepository implements IngestionRepository {
     return { sourceId, receiptId, availableUntil, reviewedAt: result.receipt.createdAt, proposals: accepted[0].proposals };
   }
 
+  // The caller holds the project gate. No connector configuration secrets,
+  // unrelated issue fields, or other projects' rows leave this read.
+  async readJiraCommentBase(tx: Tx, actor: Actor, projectId: string, issueKey: string) {
+    const [policy] = await tx.$queryRaw<{ retentionHours: number }[]>`
+      SELECT "retentionHours" FROM public."IngestionRetentionPolicy"
+      WHERE "customerId"=${actor.customerId}::uuid FOR SHARE`;
+    if (!policy) return null;
+    const targets = await tx.$queryRaw<{ recordId: string; sourceId: string }[]>`
+      SELECT e.id AS "recordId",s.id AS "sourceId"
+      FROM public."IngestionExternalRecord" e
+      JOIN public."IngestionSource" s ON (s."customerId",s.id)=(e."customerId",e."sourceId")
+      JOIN public."IngestionConfigurationReader" reader
+        ON (reader."customerId",reader."sourceId",reader."configRevision",reader."projectId")
+          =(e."customerId",s.id,s."currentConfigRevision",e."projectId")
+      WHERE e."customerId"=${actor.customerId}::uuid AND e."projectId"=${projectId}::uuid
+        AND e."recordType"='jira.issue' AND e."recordKey"=${issueKey}
+        AND s."sourceType"='jira' AND reader.subject=${actor.subject}
+      ORDER BY s.id LIMIT 2 FOR SHARE OF s`;
+    if (targets.length !== 1) return null;
+    const { sourceId, recordId } = targets[0]!;
+    const source = await this.currentSource(tx, actor.customerId, sourceId, "SHARE");
+    if (source.cursorState !== "READY" && source.cursorState !== "TERMINAL") return null;
+    const config = await this.currentConfiguration(tx, source);
+    await this.sourceReaders(tx, actor, source, config, [projectId]);
+    if (config.mapping.kind !== "CONNECTOR" || !config.mapping.adapterConfiguration) return null;
+    let adapterConfiguration: unknown;
+    try { adapterConfiguration = JSON.parse(config.mapping.adapterConfiguration); }
+    catch { return null; }
+    const adapter = z.object({ fields: z.array(z.object({
+      jiraField: z.string(), factType: z.string(), valueType: z.string(),
+    })) }).safeParse(adapterConfiguration);
+    const statusFields = adapter.success ? adapter.data.fields.filter((field) =>
+      field.jiraField === "status" && field.valueType === "text") : [];
+    if (statusFields.length !== 1) return null;
+    const [base] = await tx.$queryRaw<{
+      revisionId: string; revision: string; effectiveAt: Date; sourceHash: string; receiptId: string;
+      availableUntil: Date; proposals: unknown; projectionIntact: boolean;
+    }[]>`
+      WITH latest AS (
+        SELECT v.id,v.revision,v."sourceContentHash",v."remoteEffectiveAt",v."remoteObservedAt",
+          v."receivedAt"+make_interval(hours=>v."proposalRetentionHours") AS "availableUntil"
+        FROM public."IngestionSourceRevision" v
+        WHERE (v."customerId",v."sourceId",v."recordId")
+          =(${actor.customerId}::uuid,${sourceId}::uuid,${recordId}::uuid)
+        ORDER BY v."remoteEffectiveAt" DESC NULLS FIRST,v."receivedAt" DESC,v.id LIMIT 1
+      )
+      SELECT v.id AS "revisionId",v.revision,v."remoteEffectiveAt" AS "effectiveAt",
+        v."sourceContentHash" AS "sourceHash",r.id AS "receiptId",v."availableUntil",c.proposals,
+        encode(sha256(convert_to(c.proposals::text,'UTF8')),'hex')=p."proposalHash" AS "projectionIntact"
+      FROM latest v
+      JOIN public."IngestionRowOutcome" o ON o."sourceRevisionId"=v.id
+        AND (o."customerId",o."sourceId",o."projectId",o."recordId",o."recordKey")
+          =(${actor.customerId}::uuid,${sourceId}::uuid,${projectId}::uuid,${recordId}::uuid,${issueKey})
+      JOIN public."IngestionOperationReceipt" r
+        ON (r."customerId",r."sourceId",r.id)=(o."customerId",o."sourceId",o."receiptId")
+      JOIN public."ConnectorSyncGrant" grant_row
+        ON (grant_row."customerId",grant_row."sourceId",grant_row."projectId",grant_row."configRevision")
+          =(o."customerId",o."sourceId",o."projectId",r."configRevision") AND grant_row.active
+      JOIN public."IngestionProposalProjection" p
+        ON (p."customerId",p."sourceId",p."recordId",p."sourceRevisionId",p.id,p."mappingRevision")
+          =(o."customerId",o."sourceId",o."recordId",v.id,o."projectionId",r."mappingRevision")
+      JOIN public."IngestionProposalContent" c ON (c."customerId",c."projectionId")=(p."customerId",p.id)
+      WHERE o.state='ACCEPTED' AND o.operation IN ('CREATE','UPDATE','UNCHANGED') AND cardinality(o."errorCodes")=0
+        AND r."configRevision"=${source.currentConfigRevision} AND r."mappingRevision"=${source.mappingRevision}
+        AND r."generationAfter"=${source.syncGeneration} AND r.kind='CONNECTOR_PAGE'
+        AND v."remoteEffectiveAt"<=v."remoteObservedAt" AND v."remoteObservedAt"<=clock_timestamp()
+        AND v."availableUntil">clock_timestamp() AND c."redactedAt" IS NULL AND c.proposals IS NOT NULL
+      ORDER BY r."cursorRevisionAfter" DESC,r.id LIMIT 1 FOR SHARE OF c,grant_row`;
+    if (!base?.projectionIntact || base.revision !== base.effectiveAt.toISOString()) return null;
+    const [witness] = await tx.$queryRaw<{ valid: boolean }[]>`
+      SELECT public.valid_jira_comment_review_page(${actor.customerId}::uuid,${sourceId}::uuid,
+        ${projectId}::uuid,${base.receiptId}::uuid) AS valid`;
+    if (!witness?.valid) return null;
+    const proposals = z.array(ingestionProposalSchema).parse(base.proposals);
+    const status = proposals.find((proposal) => proposal.factType === statusFields[0]!.factType)?.value;
+    if (status?.type !== "text") return null;
+    return { sourceId, recordId, origin: source.origin, revisionId: base.revisionId, revision: base.revision,
+      sourceHash: base.sourceHash, configRevision: source.currentConfigRevision, mappingRevision: source.mappingRevision,
+      currentStatus: status.value, availableUntil: base.availableUntil };
+  }
+
   private async authorizeSystemAdministrator(tx: Tx, actor: Actor) {
     if (!actor.roles.includes("system_admin"))
       throw new IngestionPersistenceError("DENIED");

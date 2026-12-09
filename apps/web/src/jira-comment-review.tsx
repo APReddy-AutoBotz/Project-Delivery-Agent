@@ -1,0 +1,90 @@
+import { useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import type { JiraCommentReview } from "@pdaa/domain";
+import { Button, Message, TextField } from "./components.js";
+import type { RequestFn } from "./request-types.js";
+import { useExpiryClock } from "./use-expiry-clock.js";
+import { decodeJiraCommentReview } from "./project-update-invitation-decoder.js";
+
+export function JiraCommentReviewPanel({ projectId, request, isCurrent }: {
+  projectId: string; request: RequestFn; isCurrent: () => boolean;
+}) {
+  const [issueKey, setIssueKey] = useState("");
+  const [factType, setFactType] = useState<JiraCommentReview["factType"]>("project.status");
+  const path = `/projects/${projectId}/jira-comment-review`;
+  const review = useMutation({
+    mutationFn: async () => {
+      if (!isCurrent()) return null;
+      const target = { issueKey: issueKey.trim().toUpperCase(), factType };
+      const raw = await request<unknown>(`${path}?${new URLSearchParams(target)}`, undefined, 65536,
+        undefined, undefined, isCurrent);
+      if (raw === null) return null;
+      const comparison = decodeJiraCommentReview(raw);
+      if (!comparison || comparison.issueKey !== target.issueKey || comparison.factType !== target.factType)
+        throw new Error("Jira review did not match the requested issue and fact");
+      return comparison;
+    },
+  });
+  const save = useMutation({
+    mutationFn: async (decision: "APPROVED" | "REJECTED") => {
+      const current = review.data;
+      if (!current || !isCurrent() || Date.parse(current.expiresAt) <= Date.now())
+        throw new Error("Jira review expired");
+      const { issueKey, factType, comparisonDigest } = current;
+      const raw = await request<unknown>(path, {
+        method: "POST", body: JSON.stringify({ issueKey, factType, comparisonDigest, decision }),
+      }, 65536, undefined, undefined, isCurrent);
+      const decided = decodeJiraCommentReview(raw);
+      if (decided?.comparisonDigest !== comparisonDigest || decided.decision?.choice !== decision)
+        throw new Error("Jira decision did not match the reviewed comparison");
+      return decided;
+    },
+  });
+  const comparison = save.data ?? review.data;
+  const deadline = comparison ? Date.parse(comparison.expiresAt) : Number.NaN;
+  const expires = useExpiryClock([deadline]);
+  const visible = comparison && deadline > expires;
+  const busy = review.isPending || save.isPending;
+  if (!isCurrent()) return null;
+  return <section className="panel" aria-label="Jira comment review">
+    <h2>Jira comment review</h2>
+    <form onSubmit={(event) => {
+      event.preventDefault();
+      save.reset();
+      review.mutate();
+    }}>
+      <TextField label="Jira issue key" value={issueKey} required maxLength={128} disabled={busy}
+        onChange={(event) => { setIssueKey(event.target.value); review.reset(); save.reset(); }} />
+      <label>Confirmed fact
+        <select value={factType} disabled={busy} onChange={(event) => {
+          setFactType(event.target.value === "project.forecast" ? "project.forecast" : "project.status");
+          review.reset();
+          save.reset();
+        }}>
+          <option value="project.status">Project status</option>
+          <option value="project.forecast">Forecast finish</option>
+        </select>
+      </label>
+      <Button type="submit" disabled={busy || !issueKey.trim()}>Load review</Button>
+    </form>
+    {review.isError && <Message error>Could not load the Jira review.</Message>}
+    {review.isSuccess && !review.data && <Message>No review is available for this issue and confirmed fact.</Message>}
+    {comparison && !visible && <Message>The review has expired. Load a new review to check for newer evidence.</Message>}
+    {visible && <div>
+      <h3>{comparison.issueKey} · {comparison.origin}</h3>
+      <p>Jira status at the locally synced revision {comparison.sourceRevision} · {comparison.currentStatus}</p>
+      <p>Proposed comment</p>
+      <blockquote>{comparison.proposedComment}</blockquote>
+      <p>Based on reply {comparison.responseId} and evidence {comparison.evidenceId}, confirmed by {comparison.confirmedBy}.</p>
+      <p>Project manager {comparison.approver} · Expires {comparison.expiresAt}</p>
+      <p>Shadow mode records the decision here. Posting to Jira is disabled.</p>
+      {comparison.decision
+        ? <p>Recorded {comparison.decision.choice.toLowerCase()} · {comparison.decision.decidedAt}</p>
+        : <><Button className="primary" disabled={busy || save.isError} onClick={() => save.mutate("APPROVED")}>
+          Approve in shadow mode
+        </Button>
+        <Button disabled={busy || save.isError} onClick={() => save.mutate("REJECTED")}>Reject</Button></>}
+      {save.isError && <Message error>Could not record the decision. Load the review again before deciding.</Message>}
+    </div>}
+  </section>;
+}

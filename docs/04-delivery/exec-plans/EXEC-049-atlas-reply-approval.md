@@ -425,3 +425,26 @@ rehearsal still uses the existing simulated Jira, owner reply, and leadership
 paths. The hosted browser step supplies invalid external settings to its
 parent process and runs the existing walkthrough against the isolated child.
 Revert the harness and workflow changes together to roll back.
+
+## Jira comment review in shadow mode
+
+Issue #10, STORY-022 and STORY-024. Reuse the assigned PM check, retained
+reply lifecycle, confirmed fact versions, signed Jira sync receipts and
+append-only audit. The PM opens a review for one Jira issue using the latest
+confirmation of the selected fact type. Require the current project,
+confirmation evidence and ingestion reader grants before returning the
+comparison. Show the issue status from the latest verified local Jira
+revision and draft a comment from the confirmed fact.
+
+Bind the decision to the issue, mapping and source revision, confirmed fact
+version, expiry and assigned PM. Reload these inputs in the decision
+transaction. A changed input requires a new review. Use the earliest expiry
+from the existing evidence and ingestion retention windows. Persist the
+decision and evidence references with the comparison digest in the existing
+audit log.
+
+Verify the exact path from signed sync and captured confirmation through
+review, decision, retry, scope denial and source change. OD-013 and OD-014
+still gate live onboarding, remote comment comparisons and dispatch. Editing
+and retention of customer comment drafts require a subsequent increment
+before AC-APP-003 can be accepted. Revert the review route and UI to roll back.

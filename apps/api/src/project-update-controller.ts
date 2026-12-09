@@ -82,6 +82,8 @@ export const unavailableProjectUpdateRepository: ProjectUpdateRepository = {
   async requestCapturedStatusClarification() { throw new ProjectUpdateError("DENIED"); },
   async confirmCapturedStatus() { throw new ProjectUpdateError("DENIED"); },
   async confirmCapturedFacts() { throw new ProjectUpdateError("DENIED"); },
+  async jiraCommentReview() { throw new ProjectUpdateError("DENIED"); },
+  async decideJiraCommentReview() { throw new ProjectUpdateError("DENIED"); },
   async interpretCapturedReply() { throw new ProjectUpdateError("DENIED"); },
   async confirmAtlasReply() { throw new ProjectUpdateError("DENIED"); },
   async atlasApproval() { throw new ProjectUpdateError("DENIED"); },
@@ -227,6 +229,19 @@ export class ProjectUpdateController {
     const actor = await this.actor(req);
     const id = this.projectId(rawId);
     return this.run(() => this.repository.policy(actor, id));
+  }
+
+  @Get("jira-comment-review")
+  async jiraCommentReview(@Req() req: Request, @Param("id") rawId: string, @Query() target: unknown) {
+    const actor = await this.actor(req);
+    return this.run(() => this.repository.jiraCommentReview(actor, this.projectId(rawId), target));
+  }
+
+  @Post("jira-comment-review")
+  @HttpCode(200)
+  async decideJiraCommentReview(@Req() req: Request, @Param("id") rawId: string, @Body() body: unknown) {
+    const actor = await this.actor(req);
+    return this.run(() => this.repository.decideJiraCommentReview(actor, this.projectId(rawId), body, req.correlationId));
   }
 
   @Get("atlas-approval")
