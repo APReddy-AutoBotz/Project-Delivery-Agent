@@ -96,6 +96,7 @@ type OutcomeInput = {
   projectId: string | null;
   recordKey: string | null;
   recordId: string | null;
+  externalRecordId?: string;
   sourceRevisionId: string | null;
   projectionId: string | null;
 };
@@ -1112,13 +1113,14 @@ export class DatabaseIngestionRepository implements IngestionRepository {
         projectId: outcome.projectId,
         recordKey: outcome.recordKey,
         recordId: outcome.recordId,
+        externalRecordId: outcome.externalRecordId ?? null,
         sourceRevisionId: outcome.sourceRevisionId,
         projectionId: outcome.projectionId,
       }));
       await tx.$executeRaw`
-        INSERT INTO public."IngestionRowOutcome" ("customerId","sourceId","receiptId",ordinal,state,operation,"errorCodes","projectId","recordKey","recordId","sourceRevisionId","projectionId")
-        SELECT x."customerId",x."sourceId",x."receiptId",x.ordinal+1,x.state,x.operation,x."errorCodes",x."projectId",x."recordKey",x."recordId",x."sourceRevisionId",x."projectionId"
-        FROM jsonb_to_recordset(${canonical(rows)}::jsonb) AS x("customerId" uuid,"sourceId" uuid,"receiptId" uuid,ordinal integer,state text,operation text,"errorCodes" text[],"projectId" uuid,"recordKey" text,"recordId" uuid,"sourceRevisionId" uuid,"projectionId" uuid)
+        INSERT INTO public."IngestionRowOutcome" ("customerId","sourceId","receiptId",ordinal,state,operation,"errorCodes","projectId","recordKey","recordId","externalRecordId","sourceRevisionId","projectionId")
+        SELECT x."customerId",x."sourceId",x."receiptId",x.ordinal+1,x.state,x.operation,x."errorCodes",x."projectId",x."recordKey",x."recordId",x."externalRecordId",x."sourceRevisionId",x."projectionId"
+        FROM jsonb_to_recordset(${canonical(rows)}::jsonb) AS x("customerId" uuid,"sourceId" uuid,"receiptId" uuid,ordinal integer,state text,operation text,"errorCodes" text[],"projectId" uuid,"recordKey" text,"recordId" uuid,"externalRecordId" text,"sourceRevisionId" uuid,"projectionId" uuid)
         ORDER BY x."receiptId",x.ordinal`;
     }
     return id;
@@ -1305,6 +1307,8 @@ export class DatabaseIngestionRepository implements IngestionRepository {
           projectId: saved.projectId,
           recordKey: saved.recordKey,
           recordId: saved.recordId,
+          externalRecordId: source.sourceType === "jira" && record.ref.recordType === "jira.issue"
+            ? record.externalRecordId : undefined,
           sourceRevisionId: saved.sourceRevisionId,
           projectionId: saved.projectionId,
         };
@@ -2628,6 +2632,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
     if (statusFields.length !== 1) return null;
     const [base] = await tx.$queryRaw<{
       revisionId: string; revision: string; effectiveAt: Date; sourceHash: string; receiptId: string;
+      externalRecordId: string | null;
       availableUntil: Date; proposals: unknown; projectionIntact: boolean;
     }[]>`
       WITH latest AS (
@@ -2639,7 +2644,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
         ORDER BY v."remoteEffectiveAt" DESC NULLS FIRST,v."receivedAt" DESC,v.id LIMIT 1
       )
       SELECT v.id AS "revisionId",v.revision,v."remoteEffectiveAt" AS "effectiveAt",
-        v."sourceContentHash" AS "sourceHash",r.id AS "receiptId",v."availableUntil",c.proposals,
+        v."sourceContentHash" AS "sourceHash",r.id AS "receiptId",o."externalRecordId",v."availableUntil",c.proposals,
         encode(sha256(convert_to(c.proposals::text,'UTF8')),'hex')=p."proposalHash" AS "projectionIntact"
       FROM latest v
       JOIN public."IngestionRowOutcome" o ON o."sourceRevisionId"=v.id
@@ -2670,6 +2675,7 @@ export class DatabaseIngestionRepository implements IngestionRepository {
     if (status?.type !== "text") return null;
     return { sourceId, recordId, origin: source.origin, revisionId: base.revisionId, revision: base.revision,
       sourceHash: base.sourceHash, configRevision: source.currentConfigRevision, mappingRevision: source.mappingRevision,
+      ...(base.externalRecordId === null ? {} : { externalRecordId: base.externalRecordId }),
       currentStatus: status.value, availableUntil: base.availableUntil };
   }
 

@@ -1306,6 +1306,7 @@ model IngestionRowOutcome {
   projectId String? @db.Uuid
   recordKey String? @db.VarChar(256)
   recordId String? @db.Uuid
+  externalRecordId String? @db.VarChar(128)
   sourceRevisionId String? @db.Uuid
   projectionId String? @db.Uuid
   @@id([receiptId, ordinal], map: "IngestionRowOutcome_pkey")

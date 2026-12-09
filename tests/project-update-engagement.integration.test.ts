@@ -308,6 +308,7 @@ it("AC-APP-002 / AC-APP-006: only the assigned PM can record a decision on the e
   const pm: Actor = { customerId: admin.customerId, subject: f.change.escalationRecipientSubject, roles: ["project_manager"] };
   const base = {
     sourceId: randomUUID(), recordId: randomUUID(), revisionId: randomUUID(),
+    externalRecordId: "95001",
     revision: "2026-11-29T01:22:34.000Z", currentStatus: "To Do", origin: "https://tenant.atlassian.net",
     sourceHash: "a".repeat(64), availableUntil: new Date(f.now.getTime() + 3600000),
     configRevision: 1, mappingRevision: 1,
@@ -358,7 +359,8 @@ it("AC-APP-002 / AC-APP-006: only the assigned PM can record a decision on the e
     event: "jira_comment.shadow_review.decided", detail: { path: ["projectId"], equals: projectId } } });
   expect(audits).toHaveLength(1);
   expect(audits[0]).toMatchObject({ id: approved.decision?.id, actor: pm.subject,
-    detail: { comparisonDigest: refreshed.comparisonDigest, factVersionId: fact.id, decision: "APPROVED" } });
+    detail: { comparisonDigest: refreshed.comparisonDigest, factVersionId: fact.id, decision: "APPROVED",
+      externalRecordId: base.externalRecordId } });
   expect(JSON.stringify(audits[0])).not.toContain(status);
 });
 

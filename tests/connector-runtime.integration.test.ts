@@ -904,7 +904,7 @@ describe("durable Jira connector runtime", () => {
     });
     await expect(reviewBase(manager, projectId)).resolves.toMatchObject({
       sourceId, recordId: record.id, revisionId: revision.id, revision: initialObservedAt,
-      currentStatus: "To Do", origin: binding.origin,
+      currentStatus: "To Do", externalRecordId: "95001", origin: binding.origin,
     });
     await expect(reviewBase(systemAdmin, projectId)).resolves.toBeNull();
     await expect(reviewBase(manager, randomUUID())).resolves.toBeNull();
@@ -1297,7 +1297,8 @@ describe("durable Jira connector runtime", () => {
     })).toBe(true);
     await expect(service.runOne(recoveredNonce, randomUUID())).resolves.toEqual({ status: "page_committed" });
     await expect(reviewBase(manager, projectId)).resolves.toMatchObject({
-      sourceId, recordId: record.id, revision: recoveredObservedAt, currentStatus: "In Progress",
+      sourceId, recordId: record.id, revision: recoveredObservedAt,
+      currentStatus: "In Progress", externalRecordId: "95001",
     });
     expect(searchCalls).toHaveLength(2);
     expect(await db.connectorWebhookReceipt.count({ where: { customerId: isolatedCustomerId, sourceId } })).toBe(0);

@@ -266,6 +266,7 @@ describe("Jira read adapter synthetic contract (AC-CON-001/002/003, AC-MNT-003, 
     expect(result.value.nextCursor).toBe("next-1");
     expect(result.value.records).toHaveLength(1);
     expect(result.value.records[0]).toMatchObject({
+      externalRecordId: "501",
       ref: { projectId, recordType: "jira.issue", recordId: "SAFE-1" },
       effectiveAt: "2026-09-23T10:20:30.000Z",
       observedAt: "2026-09-24T00:00:00.000Z",

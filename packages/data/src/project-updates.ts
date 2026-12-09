@@ -2976,6 +2976,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     };
     const references = {
       projectId, sourceId: base.sourceId, recordId: base.recordId, sourceRevisionId: base.revisionId,
+      ...(base.externalRecordId === undefined ? {} : { externalRecordId: base.externalRecordId }),
       sourceHash: base.sourceHash, configRevision: base.configRevision, mappingRevision: base.mappingRevision,
       requestId: detail.requestId, responseId: detail.responseId, confirmationId: confirmation.id,
       factVersionId: version.id, evidenceId: detail.evidenceId,
