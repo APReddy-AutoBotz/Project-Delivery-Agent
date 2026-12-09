@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { measurePilot } from "../scripts/measure-pilot.mjs";
 import example from "./fixtures/pilot-measurement.json";
@@ -38,6 +42,16 @@ describe("PILOT-001 aggregate measurement fixture", () => {
     expect(baseline.projectsWithCurrentVerifiedUpdates.value).toBeNull();
     expect(baseline.risksDetectedBeforeReport.value).toBeNull();
     expect(baseline.medianRiskLeadMinutes).toEqual({ observations: 0, value: null });
+  });
+
+  it("binds the CLI result to the exact input without exporting the measurement plan", () => {
+    const script = fileURLToPath(new URL("../scripts/measure-pilot.mjs", import.meta.url));
+    const input = fileURLToPath(new URL("./fixtures/pilot-measurement.json", import.meta.url));
+    const result = JSON.parse(execFileSync(process.execPath, [script, input], { encoding: "utf8" }));
+    expect(result).toEqual({
+      ...measurePilot(example),
+      inputSha256: createHash("sha256").update(readFileSync(input)).digest("hex"),
+    });
   });
 
   it("rejects overlapping windows, inconsistent counts and risks outside their window", () => {
