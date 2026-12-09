@@ -19,7 +19,9 @@ const retentionFunctions = [
   "public.purge_expired_ingestion_proposal_content(uuid,text)",
   "public.purge_expired_health_retention(uuid,text)",
 ];
-const healthDeadlineFunctions = [
+const ingestionPolicyHook = "public.shorten_ingestion_proposal_retention()";
+const retentionPolicyFunctions = [
+  ingestionPolicyHook,
   "public.apply_health_retention_policy_deadlines()",
   "public.shorten_health_retention_deadlines(uuid,timestamptz,integer,integer,integer)",
 ];
@@ -73,6 +75,7 @@ async function currentRoles(pool) {
   return (await pool.query("SELECT rolname FROM pg_roles WHERE rolname=ANY($1) ORDER BY rolname", [roles])).rows.map((row) => row.rolname);
 }
 async function privateBoundary(pool, presentRoles) {
+  const retentionDefiners = [...retentionFunctions, ingestionPolicyHook];
   const retention = (await pool.query(`
     SELECT p.prosecdef AS definer,
       p.proowner=CASE WHEN $2 THEN to_regrole('pdaa_migrate') ELSE current_user::regrole END AS owner,
@@ -80,8 +83,8 @@ async function privateBoundary(pool, presentRoles) {
         WHERE a.grantee=0 AND a.privilege_type='EXECUTE') AS "publicExecute"
     FROM pg_catalog.pg_proc p
     WHERE p.oid=ANY(SELECT to_regprocedure(name) FROM unnest($1::text[]) AS entries(name))`,
-  [retentionFunctions, presentRoles.includes("pdaa_worker")])).rows;
-  assert.deepEqual(retention, retentionFunctions.map(() => ({ definer: true, owner: true, publicExecute: false })));
+  [retentionDefiners, presentRoles.includes("pdaa_worker")])).rows;
+  assert.deepEqual(retention, retentionDefiners.map(() => ({ definer: true, owner: true, publicExecute: false })));
   await verifyCsvComparisonPrivileges(pool,presentRoles);
   await verifyXlsxReceiptCodec(pool,{roles:presentRoles});
   assert.equal((await pool.query("SELECT to_regprocedure('public.guard_ingestion_reconfiguration_scope()') IS NOT NULL AS present")).rows[0].present, true);
@@ -97,7 +100,7 @@ async function privateBoundary(pool, presentRoles) {
     for (const signature of retentionFunctions)
       assert.equal((await pool.query("SELECT has_function_privilege($1,$2,'EXECUTE') AS allowed",
         [role, signature])).rows[0].allowed, role === "pdaa_worker", role + "/" + signature);
-    for (const signature of healthDeadlineFunctions)
+    for (const signature of retentionPolicyFunctions)
       assert.equal((await pool.query("SELECT has_function_privilege($1,$2,'EXECUTE') AS allowed",
         [role, signature])).rows[0].allowed, false, role + "/" + signature);
     for (const name of functions)
@@ -208,13 +211,13 @@ export async function verifyIngestionRoleBootstrap(sourceUrl) {
         await pool.query("ALTER FUNCTION " + xlsxReviewDetailsApi + " OWNER TO pdaa_migrate");
         for (const signature of dispatchFunctions) await pool.query("ALTER FUNCTION " + signature + " OWNER TO pdaa_migrate");
         for (const signature of retentionFunctions) await pool.query("ALTER FUNCTION " + signature + " OWNER TO pdaa_migrate");
-        for (const signature of healthDeadlineFunctions) await pool.query("ALTER FUNCTION " + signature + " OWNER TO pdaa_migrate");
+        for (const signature of retentionPolicyFunctions) await pool.query("ALTER FUNCTION " + signature + " OWNER TO pdaa_migrate");
         await pool.query("ALTER FUNCTION public.valid_canonical_state_binding(uuid) OWNER TO pdaa_migrate");
         await pool.query("GRANT EXECUTE ON FUNCTION " + dispatchFunctions.join(",") + " TO PUBLIC,pdaa_worker,pdaa_backup");
         // Simulate the default function EXECUTE grant introduced by --no-acl
         // restore, plus explicit role grants, before reconstructing the ACL.
         await pool.query("GRANT EXECUTE ON FUNCTION " + retentionFunctions.join(",") + " TO PUBLIC,pdaa_api,pdaa_backup");
-        await pool.query("GRANT EXECUTE ON FUNCTION " + healthDeadlineFunctions.join(",") + " TO PUBLIC,pdaa_api,pdaa_worker,pdaa_backup");
+        await pool.query("GRANT EXECUTE ON FUNCTION " + retentionPolicyFunctions.join(",") + " TO PUBLIC,pdaa_api,pdaa_worker,pdaa_backup");
         await pool.query("GRANT EXECUTE ON FUNCTION public.guard_ingestion_reconfiguration_scope(),public.guard_ingestion_retention() TO PUBLIC,pdaa_api,pdaa_worker,pdaa_backup");
         await pool.query("GRANT EXECUTE ON FUNCTION "+csvComparisonFunctions.map((name) => "public."+name).join(",")+" TO PUBLIC,pdaa_api,pdaa_worker,pdaa_backup");
         await pool.query("GRANT EXECUTE ON FUNCTION " + xlsxReceiptCodecFunctions.join(",") + " TO PUBLIC,pdaa_api,pdaa_worker,pdaa_backup");

@@ -199,7 +199,7 @@ it("rebuilds finite released and ingestion function boundaries before granting o
     "public.apply_health_retention_policy_deadlines()",
     "public.shorten_health_retention_deadlines(uuid,timestamptz,integer,integer,integer)",
   ];
-  expect(revoked).toHaveLength(25);
+  expect(revoked).toHaveLength(26);
   expect(
     revoked
       .flatMap((match) => splitFunctionSignatures(match[1]!))
@@ -214,6 +214,7 @@ it("rebuilds finite released and ingestion function boundaries before granting o
       "public.guard_ingestion_reconfiguration_scope()",
       "public.guard_ingestion_retention()",
       ingestionRetentionFunction,
+      "public.shorten_ingestion_proposal_retention()",
       ...healthRetentionFunctions,
       ...healthDeadlineFunctions,
       ...updateValidators,
@@ -287,7 +288,7 @@ it("rebuilds finite released and ingestion function boundaries before granting o
     }
   expect([
     ...sql.matchAll(/^\s*(?:GRANT|REVOKE) [^;]*ON FUNCTION [^;]+;/gm),
-  ]).toHaveLength(45);
+  ]).toHaveLength(46);
   expect(sql).toContain(
     "REVOKE ALL ON FUNCTION public.admit_source_observation(uuid,uuid,uuid,uuid,integer,text,uuid) FROM pdaa_source_acceptance;",
   );
