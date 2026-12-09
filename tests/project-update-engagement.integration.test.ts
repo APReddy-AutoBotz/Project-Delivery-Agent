@@ -15,7 +15,7 @@ import {
 } from "../packages/data/dist/index.js";
 import type { DatabaseProjectUpdateRepository as ProjectUpdateRepositorySource } from "../packages/data/src/project-updates.js";
 import { CredentialKeyRingVault, loadConfig, loadReplyProviderCatalog } from "../packages/platform/dist/index.js";
-import { atlasApprovalProjectCode, atlasCommentAuditEvents, atlasCommentTemplate, planProjectUpdateRecipientStage,
+import { atlasApprovalProjectCode, atlasCommentAuditEvents, atlasCommentTemplate, jiraCommentDecisionEvent, planProjectUpdateRecipientStage,
   type Actor, type CapturedReplyInterpreter, type ProjectUpdateZoneConfiguration } from "../packages/domain/src/index.js";
 import { replyInterpretationAuditEvents } from "../packages/domain/src/project-workflow-audit.js";
 import { createApp } from "../apps/api/dist/app.js";
@@ -359,7 +359,8 @@ it("AC-APP-002 / AC-APP-003 / AC-APP-006: only the assigned PM can approve the e
     .rejects.toMatchObject({ code: "INVALID_REQUEST" });
   await expect(updates.decideJiraCommentReview(pm, projectId, { ...updated, editedCommentDigest: first.datedComment!.payloadDigest }, randomUUID()))
     .rejects.toMatchObject({ code: "CONFLICT" });
-  const approved = await updates.decideJiraCommentReview(pm, projectId, updated, randomUUID());
+  const approvalRequest = randomUUID();
+  const approved = await updates.decideJiraCommentReview(pm, projectId, updated, approvalRequest);
   expect(approved.decision).toMatchObject({ choice: "APPROVED", reason: "SOURCE_EVIDENCE" });
   expect(approved.proposedComment).toBe(refreshed.datedComment!.text);
   expect(approved.datedComment).toBeUndefined();
@@ -372,7 +373,7 @@ it("AC-APP-002 / AC-APP-003 / AC-APP-006: only the assigned PM can approve the e
   await expect(updates.decideJiraCommentReview(pm, projectId, { ...refreshedCommand, decision: "REJECTED" }, randomUUID()))
     .rejects.toMatchObject({ code: "CONFLICT" });
   const audits = await db.auditEvent.findMany({ where: { customerId: admin.customerId,
-    event: "jira_comment.shadow_review.decided", detail: { path: ["projectId"], equals: projectId } } });
+    event: jiraCommentDecisionEvent, detail: { path: ["projectId"], equals: projectId } } });
   expect(audits).toHaveLength(1);
   expect(audits[0]).toMatchObject({ id: approved.decision?.id, actor: pm.subject,
     detail: { comparisonDigest: refreshed.comparisonDigest, factVersionId: fact.id, decision: "APPROVED",
@@ -384,13 +385,25 @@ it("AC-APP-002 / AC-APP-003 / AC-APP-006: only the assigned PM can approve the e
   const replacement = (await updates.jiraCommentReview(pm, projectId, target))!;
   const rejection = { ...target, comparisonDigest: replacement.comparisonDigest, decision: "REJECTED",
     reason: "NEED_FOR_COMMENT" };
-  const rejected = await updates.decideJiraCommentReview(pm, projectId, rejection, randomUUID());
+  const rejectionRequest = randomUUID();
+  const rejected = await updates.decideJiraCommentReview(pm, projectId, rejection, rejectionRequest);
   expect(rejected.decision).toMatchObject({ choice: "REJECTED", reason: "NEED_FOR_COMMENT" });
   await expect(updates.jiraCommentReview(pm, projectId, target)).resolves.toEqual(rejected);
   readJiraCommentBase.mockResolvedValue({ ...newBase, availableUntil: new Date(0) });
   await expect(updates.jiraCommentReview(pm, projectId, target)).resolves.toBeNull();
   await expect(updates.decideJiraCommentReview(pm, projectId, rejection, randomUUID()))
     .rejects.toMatchObject({ code: "CONFLICT" });
+  const auditSearch = { event: jiraCommentDecisionEvent, actor: pm.subject };
+  const reviewAudit = await updates.projectWorkflowAudit(admin, projectId, auditSearch);
+  const auditEntry = { event: jiraCommentDecisionEvent, actor: pm.subject, actorKind: "human" };
+  expect(reviewAudit.entries).toHaveLength(2);
+  expect(reviewAudit.entries).toEqual(expect.arrayContaining([
+    { ...auditEntry, id: approved.decision!.id, occurredAt: approved.decision!.decidedAt, correlationId: approvalRequest,
+      jiraDecision: { choice: "APPROVED", reason: updated.reason } },
+    { ...auditEntry, id: rejected.decision!.id, occurredAt: rejected.decision!.decidedAt, correlationId: rejectionRequest,
+      jiraDecision: { choice: "REJECTED", reason: rejection.reason } },
+  ]));
+  await expect(updates.projectWorkflowAudit(pm, projectId, auditSearch)).rejects.toMatchObject({ code: "DENIED" });
 });
 
 it.each(["service-readable", "reviewer-private"] as const)("AC-EVD-006 / AC-UPD-006: records a %s status", async (visibility) => {

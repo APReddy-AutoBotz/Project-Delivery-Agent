@@ -54314,6 +54314,31 @@
                               }
                             ]
                           },
+                          "jiraDecision": {
+                            "type": "object",
+                            "properties": {
+                              "choice": {
+                                "type": "string",
+                                "enum": [
+                                  "APPROVED",
+                                  "REJECTED"
+                                ]
+                              },
+                              "reason": {
+                                "type": "string",
+                                "enum": [
+                                  "SOURCE_EVIDENCE",
+                                  "ISSUE_RELEVANCE",
+                                  "COMMENT_TIMING",
+                                  "NEED_FOR_COMMENT"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "choice"
+                            ],
+                            "additionalProperties": false
+                          },
                           "connectorJob": {
                             "type": "object",
                             "properties": {

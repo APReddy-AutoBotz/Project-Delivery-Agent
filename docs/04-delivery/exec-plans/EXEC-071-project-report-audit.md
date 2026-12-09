@@ -116,6 +116,16 @@ Use the existing Atlas and signed worker cases to check an actual reply and
 dispatch attempt, exact correlation, and current project isolation. A code
 revert removes the workflow search without changing the stored ledger.
 
+For FR-AUD-006 and Issue #14, the workflow audit action **Jira shadow review
+decided** shows whether the assigned PM approved or rejected the proposal
+and displays any saved reason category, for example **Approved in shadow
+mode · Source evidence**. The audit includes the actor, time and request ID.
+The projection uses the existing current PMO project scope and two
+allowlisted fields from the decision event. Comment text, reply text,
+source reference IDs and comparison digests stay outside this view.
+Earlier decisions show their outcome even when they have no reason.
+Revert the audit projection and web display to roll back.
+
 ## Scheduled workflow job correlation
 
 Issue #14, STORY-034, FR-AUD-003 and AC-AUD-001. The scheduled scan and
