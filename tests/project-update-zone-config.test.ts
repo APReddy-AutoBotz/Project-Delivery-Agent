@@ -56,7 +56,10 @@ it("NFR-SCL-001: uses a customer-bound SMTP file for up to 200 unique approved r
     const serialized = JSON.stringify(configuration);
     expect(Buffer.byteLength(serialized, "utf8")).toBeGreaterThan(16384);
     writeFileSync(smtp, serialized);
-    expect(loadConfig(settings).projectUpdateMail?.recipients).toEqual(recipients);
+    const loaded = loadConfig({ ...settings, CONNECTOR_TASK_KEYS_FILE: undefined });
+    expect(loaded.projectUpdateMail?.recipients).toEqual(recipients);
+    expect(loaded.connectorTaskKeys).toBeNull();
+    expect(loaded.projectUpdateTaskKeys?.currentKeyId).toBe("test");
     writeFileSync(smtp, JSON.stringify({ ...configuration, customerId: "20000000-0000-4000-8000-000000000001" }));
     expect(() => loadConfig(settings)).toThrow(/^SMTP requires approved customer routing/);
   } finally {

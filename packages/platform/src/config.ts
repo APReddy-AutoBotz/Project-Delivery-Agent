@@ -203,9 +203,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       if (Buffer.from(key, "base64url").length < 32)
         throw new Error("Invalid connector task key");
   }
-  if ((connectorTaskKeys && !c.INTERNAL_API_URL) ||
-      (c.INTERNAL_API_URL && !connectorTaskKeys && !c.PROJECT_REPORT_TASK_KEYS_FILE))
-    throw new Error("Connector task API URL and key file must be configured together");
   const projectUpdateKeyFile = c.PROJECT_UPDATE_TASK_KEYS_FILE
     ? taskKeySchema.safeParse(secretJson(c.PROJECT_UPDATE_TASK_KEYS_FILE, "PROJECT_UPDATE_TASK_KEYS"))
     : null;
@@ -214,6 +211,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const projectUpdateTaskKeys = projectUpdateKeyFile?.success
     ? projectUpdateKeyFile.data
     : null;
+  if ((connectorTaskKeys && !c.INTERNAL_API_URL) ||
+      (c.INTERNAL_API_URL && !connectorTaskKeys && !projectUpdateTaskKeys && !c.PROJECT_REPORT_TASK_KEYS_FILE))
+    throw new Error("Connector task API URL and key file must be configured together");
   if (!!projectUpdateTaskKeys !== !!c.PROJECT_UPDATE_SERVICE_SUBJECT)
     throw new Error("Project update service subject and task key file must be configured together");
   if (projectUpdateTaskKeys) {

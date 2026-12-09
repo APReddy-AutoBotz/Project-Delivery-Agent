@@ -73,8 +73,21 @@ Use the maintenance operations image with the same explicit customer target and
 mounted credentials as provisioning. Run `update-issuance-status` to obtain the
 current revision and epoch. Prepare an operator-controlled JSON file outside Git,
 mounted read-only at `PROJECT_UPDATE_CAPTURE_FILE` in both API and operations.
-Add `-f deploy/customer/update-capture.yaml` to the composition, and set
-`PDAA_UPDATE_CAPTURE_FILE` to the absolute host path of this file:
+Add `-f deploy/customer/update-capture.yaml` to the composition. Set
+`PDAA_INTERNAL_API_URL` to the private HTTPS gateway that forwards the signed
+`/internal/project-updates/scan`, `/internal/project-updates/process` and
+`/internal/project-updates/purge` requests to the API. The worker must trust
+its certificate and hostname. Set `PDAA_UPDATE_SERVICE_SUBJECT` to the scoped
+service identity used for project reads and source access. Set
+`PDAA_UPDATE_TASK_KEYS_FILE` and `PDAA_UPDATE_ZONES_FILE` to absolute paths of
+operator-owned JSON files. The key ring contains `currentKeyId` and `keys`.
+Use a dedicated random key of at least 32 bytes, encoded as base64url, for
+signed update tasks. The zones file contains `customerId`,
+`customerTimeZone` and `recipientTimeZones` entries with `subject` and
+`timeZone`. Use named IANA zones and an empty array when no individual time
+zones are configured.
+
+Set `PDAA_UPDATE_CAPTURE_FILE` to the absolute host path of this file:
 
 ```json
 {

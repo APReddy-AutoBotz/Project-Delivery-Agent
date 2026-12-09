@@ -139,6 +139,11 @@ during recovery.
 - Added a database guard that requires the handoff, invitation, content
   and dispatch receipt to commit together. It reuses the original capture
   storage and its existing trigger.
+- The shipped capture overlay configures signed update tasks for the API and
+  worker through the customer's private HTTPS ingress. The update key ring
+  is sufficient on its own. The email overlay mounts relay configuration
+  only in the API. The packaged recovery check loads both configurations
+  with shadow enabled before any runtime network activity.
 
 ## Decisions made
 

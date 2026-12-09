@@ -3,9 +3,19 @@
 services:
   api:
     environment:
+      INTERNAL_API_URL: ${PDAA_INTERNAL_API_URL:?}
+      PROJECT_UPDATE_SERVICE_SUBJECT: ${PDAA_UPDATE_SERVICE_SUBJECT:?}
+      PROJECT_UPDATE_TASK_KEYS_FILE: /run/secrets/project-update-task-keys
+      PROJECT_UPDATE_ZONES_FILE: /run/secrets/project-update-zones
       PROJECT_UPDATE_CAPTURE_FILE: /run/secrets/project-update-capture
       SHADOW_MODE: ${SHADOW_MODE:-true}
-    secrets: [project-update-capture]
+    secrets: [project-update-task-keys, project-update-zones, project-update-capture]
+  worker:
+    environment:
+      INTERNAL_API_URL: ${PDAA_INTERNAL_API_URL:?}
+      PROJECT_UPDATE_SERVICE_SUBJECT: ${PDAA_UPDATE_SERVICE_SUBJECT:?}
+      PROJECT_UPDATE_TASK_KEYS_FILE: /run/secrets/project-update-task-keys
+    secrets: [project-update-task-keys]
   operations:
     environment:
       PROJECT_UPDATE_CAPTURE_FILE: /run/secrets/project-update-capture
@@ -13,5 +23,9 @@ services:
       PDAA_UPDATE_ISSUANCE_EXPECTED_EPOCH: ${PDAA_UPDATE_ISSUANCE_EXPECTED_EPOCH:-}
     secrets: [project-update-capture]
 secrets:
+  project-update-task-keys:
+    file: ${PDAA_UPDATE_TASK_KEYS_FILE:?}
+  project-update-zones:
+    file: ${PDAA_UPDATE_ZONES_FILE:?}
   project-update-capture:
     file: ${PDAA_UPDATE_CAPTURE_FILE:?}
