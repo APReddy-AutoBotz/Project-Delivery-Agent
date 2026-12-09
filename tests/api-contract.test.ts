@@ -1311,7 +1311,9 @@ it("CI-FND-001: every actual serialized success matches its published schema and
   await request(`/api/projects/${project.id}/management-report-approval/delivery`, 200, manager, "POST",
     { snapshotId: project.id, requestId: project.id });
   const reportAudit = `/api/projects/${project.id}/management-report-audit`;
-  await request(`${reportAudit}?actor=pm-atlas&event=project_report.delivered`, 200, pmoPortfolio);
+  const reportSearch = { actor: "pm-atlas", event: "project_report.delivered", correlationId: project.id };
+  await request(`${reportAudit}?${new URLSearchParams(reportSearch)}`, 200, pmoPortfolio);
+  expect(projectUpdateRepository.projectReportAudit).toHaveBeenCalledWith(expect.anything(), project.id, reportSearch);
   await request(reportAudit, 404, manager);
   await request(`${reportAudit}?from=2026-10-22T00:00:00.000Z&until=2026-10-21T00:00:00.000Z`, 400, pmoPortfolio);
   const workflowAudit = `/api/projects/${project.id}/workflow-audit`;
@@ -1323,7 +1325,7 @@ it("CI-FND-001: every actual serialized success matches its published schema and
   await request(`${workflowAudit}?correlationId=malformed`, 400, pmoPortfolio);
   await request(`${workflowAudit}?event=identity.signed_in`, 400, pmoPortfolio);
   const commentAudit = `/api/projects/${project.id}/atlas-comment-audit`;
-  const commentSearch = { actor: "pm-atlas", event: "atlas_demo.comment.recorded", approvalId: project.id };
+  const commentSearch = { actor: "pm-atlas", event: "atlas_demo.comment.recorded", approvalId: project.id, correlationId: project.id };
   await request(`${commentAudit}?${new URLSearchParams(commentSearch)}`, 200, pmoPortfolio);
   expect(projectUpdateRepository.atlasCommentAudit).toHaveBeenCalledWith(expect.anything(), project.id, commentSearch);
   await request(commentAudit, 404, manager);

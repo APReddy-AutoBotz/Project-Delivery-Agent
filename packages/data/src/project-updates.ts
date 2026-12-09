@@ -3978,7 +3978,6 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     if (!parsed.success) throw new ProjectUpdateError("INVALID_REQUEST");
     return this.transaction(async (tx) => {
       await this.authorize(tx, current, projectId, false);
-      const correlation = parsed.data.correlationId?.toLowerCase();
       const { workerJobId } = parsed.data;
       const connectorJobId = parsed.data.connectorJobId?.toLowerCase();
       const reportEvents = Object.values(scheduledReportAuditEvents);
@@ -3988,7 +3987,6 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         ${Prisma.join([...projectDispatchAuditEvents, ...scheduledReassessmentAuditEvents, ...reportEvents])})
         AND (${hasWorkerJob}) THEN detail->>'jobId' END`;
       const filter = Prisma.sql`
-        ${correlation ? Prisma.sql`AND lower(audit."correlationId")=${correlation}` : Prisma.empty}
         ${workerJobId ? Prisma.sql`AND (${workerJob})=${workerJobId}` : Prisma.empty}
         ${connectorJobId ? Prisma.sql`AND event=${connectorJobOutcomeAuditEvent} AND detail->>'jobId'=${connectorJobId}` : Prisma.empty}`;
       const projectScope = Prisma.sql`
@@ -4111,6 +4109,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     }: { projection?: Prisma.Sql; filter?: Prisma.Sql; projectScope?: Prisma.Sql } = {},
   ) {
     const { actor = null, event = null, after = null, from = null, until = null } = search;
+    const correlation = search.correlationId?.toLowerCase();
     const rows = await tx.$queryRaw<Row[]>`
       WITH matching AS (
         SELECT id, actor, event, "occurredAt", "correlationId" ${projection ? Prisma.sql`, ${projection}` : Prisma.empty}
@@ -4118,6 +4117,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         WHERE "customerId"=${customerId}::uuid AND (${projectScope})
           AND event IN (${Prisma.join(events)})
           AND (${actor}::text IS NULL OR actor=${actor}) AND (${event}::text IS NULL OR event=${event})
+          ${correlation ? Prisma.sql`AND lower(audit."correlationId")=${correlation}` : Prisma.empty}
           AND (${from}::timestamptz IS NULL OR "occurredAt">=(${from}::timestamptz AT TIME ZONE 'UTC'))
           AND (${until}::timestamptz IS NULL OR "occurredAt"<(${until}::timestamptz AT TIME ZONE 'UTC')) ${filter}
       )

@@ -201,8 +201,8 @@ function ProjectAuditSearch({ kind, projectId, request, isCurrent }: AuditScope 
           {Object.entries(events).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </SelectField>
         {kind === "comment" && <TextField label="Approval ID" name="approvalId" maxLength={36} />}
+        <TextField label="Request ID" name="correlationId" maxLength={36} />
         {kind === "workflow" && <>
-          <TextField label="Request ID" name="correlationId" maxLength={36} />
           <TextField label="Worker job ID" name="workerJobId" inputMode="numeric" pattern={workerJobIdPattern.source} maxLength={19} />
           <TextField label="Connector job ID" name="connectorJobId" maxLength={36} />
         </>}

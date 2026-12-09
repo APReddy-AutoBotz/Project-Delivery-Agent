@@ -39,6 +39,7 @@ export const projectReportEvents = {
 const reportAuditEvent = z.enum(projectReportEvents);
 export const projectAuditFilters = {
   after: z.uuid().optional(),
+  correlationId: z.uuid().optional(),
   from: z.iso.datetime({ precision: 3 }).optional(), until: z.iso.datetime({ precision: 3 }).optional(),
 };
 export const validProjectAuditWindow = ({ from, until }: { from?: string; until?: string }) =>
