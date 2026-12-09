@@ -129,6 +129,9 @@ during recovery.
   selected channels. Materializing and sending email stages is pending.
 - Added installation configuration and the bounded SMTP transport on the
   local branch. The signed worker is pending.
+- Added a database guard that requires the handoff, invitation, content
+  and dispatch receipt to commit together. It reuses the original capture
+  storage and its existing trigger.
 
 ## Decisions made
 
@@ -163,7 +166,10 @@ selected channels. Web type checking, OpenAPI comparison, architecture
 and documentation checks passed. The SMTP wire check passed with a
 loopback TLS relay. It verified the exact named envelope, secure link,
 stable Message-ID and an unknown outcome when the relay disconnected
-without acknowledging the message. Worker delivery validation is pending.
+without acknowledging the message. The existing native engagement storage
+rehearsal passed on a fresh schema. It rejected handoff without an invitation
+and recorded a completed handoff that could be quarantined on ambiguity.
+Worker delivery validation is pending.
 
 ## Completion summary
 

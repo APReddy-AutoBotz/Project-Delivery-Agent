@@ -186,7 +186,7 @@ export async function completeCapturedFixture(pool, { customerId, projectId, out
       JOIN "ProjectUpdateOutbox" o ON o."stageId"=s.id
       JOIN "ProjectUpdateAssessment" a ON a.id=s."assessmentId" AND a."customerId"=s."customerId" AND a."projectId"=s."projectId"
       WHERE o.id=$1 AND s."customerId"=$2 AND s."projectId"=$3`, [outboxId, customerId, projectId])).rows[0];
-    assert(stage?.mode === "CAPTURE");
+    assert(stage?.mode === "CAPTURE" || stage?.mode === "EMAIL");
     const capturedAt = (await connection.query("SELECT date_trunc('milliseconds',clock_timestamp()) AS now")).rows[0].now;
     const auditId = await audit(connection);
     await connection.query(`INSERT INTO "ProjectUpdateCapturedRequest"(id,"customerId","projectId","stageId",
@@ -200,8 +200,12 @@ export async function completeCapturedFixture(pool, { customerId, projectId, out
       [invitationId, locator, customerId, projectId, requestId, stage.recipientSubject, gate.issuanceEpoch, capturedAt]);
     await connection.query('INSERT INTO "ProjectUpdateRequestContent"("requestId","customerId","projectId",body) VALUES($1,$2,$3,$4)',
       [requestId, customerId, projectId, body]);
-    await connection.query(`UPDATE "ProjectUpdateOutbox" SET state='CAPTURED',"leaseUntil"=NULL,
-      "completedAt"=date_trunc('milliseconds',clock_timestamp()),"auditEventId"=$2 WHERE id=$1`, [outboxId, auditId]);
+    const completion = stage.mode === "EMAIL"
+      ? `UPDATE "ProjectUpdateOutbox" SET state='HANDED_OFF',"handoffAt"=date_trunc('milliseconds',clock_timestamp()),
+        "auditEventId"=$2 WHERE id=$1`
+      : `UPDATE "ProjectUpdateOutbox" SET state='CAPTURED',"leaseUntil"=NULL,
+        "completedAt"=date_trunc('milliseconds',clock_timestamp()),"auditEventId"=$2 WHERE id=$1`;
+    await connection.query(completion, [outboxId, auditId]);
     await connection.query(`INSERT INTO "ProjectUpdateResponse"(id,"customerId","projectId","requestId","invitationId",
       "submittedBy","idempotencyKey","payloadDigest","contentDigest","receivedAt","contentRetentionSeconds","purgeAfter","auditEventId")
       VALUES($1,$2,$3,$4,$5,$6,'storage-response',$7,$7,$8,86400,$8::timestamptz+interval '1 day',$9)`,

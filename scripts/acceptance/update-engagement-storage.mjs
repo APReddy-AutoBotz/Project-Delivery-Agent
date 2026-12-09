@@ -225,8 +225,9 @@ export async function verifyUpdateEngagementStorage(databaseConnection) {
       "leaseUntil"=NULL,"completedAt"=date_trunc('milliseconds',clock_timestamp()),"auditEventId"=$2 WHERE id=$1`,
       [lease,await audit()],"55000","Invalid engagement outbox transition");
     await claim(unknown);
-    await pool.query(`UPDATE "ProjectUpdateOutbox" SET state='HANDED_OFF',"handoffAt"=date_trunc('milliseconds',clock_timestamp()),
-      "auditEventId"=$2 WHERE id=$1`, [unknown,await audit()]);
+    await rejected(pool,`UPDATE "ProjectUpdateOutbox" SET state='HANDED_OFF',"handoffAt"=date_trunc('milliseconds',clock_timestamp()),
+      "auditEventId"=$2 WHERE id=$1`, [unknown,await audit()],"55000","Capture requires committed invitation, content and receipt");
+    await completeCapturedFixture(pool, { customerId, projectId, outboxId: unknown, audit });
     await pool.query(`UPDATE "ProjectUpdateOutbox" SET state='UNKNOWN',"leaseUntil"=NULL,
       "completedAt"=date_trunc('milliseconds',clock_timestamp()),reason='HANDOFF_UNCERTAIN',"auditEventId"=$2 WHERE id=$1`,
       [unknown,await audit()]);
