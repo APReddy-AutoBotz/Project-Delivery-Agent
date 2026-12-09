@@ -453,11 +453,16 @@ Revert the review route and UI to roll back.
 
 For FR-APP-003, FR-APP-004 and AC-APP-003, the PM can include the date of
 the confirmed owner reply in the comment. Use the UTC date from the
-existing reply receipt. Preview the complete wording before approval.
+existing reply receipt. The server renders the full edited text before
+approval and requires its exact digest when the PM selects that version.
 The decision retains the selected variant and exact payload digest. On
 reopen, render the approved wording from the same evidence while the
 comparison is authorized and current. An approval retry with a different
 selection conflicts. Older decisions retain the original wording.
+
+Keep the edit-aware Jira review API when rolling back the UI. Block the
+Jira review route if rolling back to an API older than this reader, until
+an edit-aware API is available.
 
 Run the existing Jira shadow decision and project browser cases for
 revision changes, edit approval, reload and repeat approval. The retained

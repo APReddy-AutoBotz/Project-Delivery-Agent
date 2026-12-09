@@ -533,13 +533,14 @@ const jiraReviewFixture = {
   issueKey: "SAFE-77", factType: "project.status" as const, origin: "https://tenant.atlassian.net",
   sourceRevision: "2026-10-19T01:00:00.000Z", currentStatus: "In Progress",
   proposedComment: "Confirmed project status: Integration testing is blocked.",
-  replyDate: "2026-10-19",
   requestId: project.id, responseId: project.id, confirmationId: project.id, evidenceId: project.id,
   confirmedBy: "pmo-portfolio", approver: "pm-atlas", expiresAt: "2026-10-22T11:00:00.000Z",
   comparisonDigest: "a".repeat(64), decision: null,
 };
 const projectUpdateRepository: ProjectUpdateRepository = {
-  jiraCommentReview: vi.fn(async () => jiraReviewFixture),
+  jiraCommentReview: vi.fn(async () => ({ ...jiraReviewFixture, datedComment: {
+    text: `${jiraReviewFixture.proposedComment}\nOwner reply received: 2026-10-19 (UTC).`, payloadDigest: "b".repeat(64),
+  } })),
   decideJiraCommentReview: vi.fn(async () => ({ ...jiraReviewFixture,
     decision: { id: project.id, choice: "APPROVED", decidedAt: projectAnswerFixture.asOf } })),
   projectLeadershipAnswer: vi.fn(async (_actor, _projectId, body) => {

@@ -322,7 +322,7 @@ it("AC-APP-002 / AC-APP-003 / AC-APP-006: only the assigned PM can approve the e
   const request = (await updates.captureHistory(owner, projectId)).entries[0]!;
   const locator = request.recipientPath!.split("/").at(-1)!;
   const original = "Raw working notes with a private detail.";
-  const { responseId } = await updates.submitResponse(owner, locator, { text: original, idempotencyKey: randomUUID() }, randomUUID());
+  const { responseId, receivedAt } = await updates.submitResponse(owner, locator, { text: original, idempotencyKey: randomUUID() }, randomUUID());
   const status = "Integration testing is blocked.";
   const confirmation = await updates.confirmCapturedStatus(admin, projectId,
     { requestId: request.requestId, responseId, expectedRevision: 0, status }, randomUUID());
@@ -349,24 +349,29 @@ it("AC-APP-002 / AC-APP-003 / AC-APP-006: only the assigned PM can approve the e
   await expect(updates.decideJiraCommentReview(pm, projectId, command, randomUUID())).rejects.toMatchObject({ code: "CONFLICT" });
   const refreshed = (await updates.jiraCommentReview(pm, projectId, target))!;
   expect(refreshed.currentStatus).toBe("In Progress");
-  const updated = { ...command, comparisonDigest: refreshed.comparisonDigest, includeReplyDate: true };
+  expect(refreshed.datedComment?.text).toBe(`${refreshed.proposedComment}\nOwner reply received: ${receivedAt.slice(0, 10)} (UTC).`);
+  const refreshedCommand = { ...command, comparisonDigest: refreshed.comparisonDigest };
+  const updated = { ...refreshedCommand, editedCommentDigest: refreshed.datedComment!.payloadDigest };
   await expect(updates.decideJiraCommentReview(owner, projectId, updated, randomUUID()))
     .rejects.toMatchObject({ code: "DENIED" });
+  await expect(updates.decideJiraCommentReview(pm, projectId, { ...updated, editedCommentDigest: first.datedComment!.payloadDigest }, randomUUID()))
+    .rejects.toMatchObject({ code: "CONFLICT" });
   const approved = await updates.decideJiraCommentReview(pm, projectId, updated, randomUUID());
   expect(approved.decision).toMatchObject({ choice: "APPROVED" });
-  expect(approved.proposedComment).toBe(`${refreshed.proposedComment}\nOwner reply received: ${refreshed.replyDate} (UTC).`);
+  expect(approved.proposedComment).toBe(refreshed.datedComment!.text);
+  expect(approved.datedComment).toBeUndefined();
   await expect(updates.jiraCommentReview(pm, projectId, target)).resolves.toEqual(approved);
   await expect(updates.decideJiraCommentReview(pm, projectId, updated, randomUUID())).resolves.toEqual(approved);
-  await expect(updates.decideJiraCommentReview(pm, projectId, { ...updated, includeReplyDate: false }, randomUUID()))
+  await expect(updates.decideJiraCommentReview(pm, projectId, refreshedCommand, randomUUID()))
     .rejects.toMatchObject({ code: "CONFLICT" });
-  await expect(updates.decideJiraCommentReview(pm, projectId, { ...updated, includeReplyDate: false, decision: "REJECTED" }, randomUUID()))
+  await expect(updates.decideJiraCommentReview(pm, projectId, { ...refreshedCommand, decision: "REJECTED" }, randomUUID()))
     .rejects.toMatchObject({ code: "CONFLICT" });
   const audits = await db.auditEvent.findMany({ where: { customerId: admin.customerId,
     event: "jira_comment.shadow_review.decided", detail: { path: ["projectId"], equals: projectId } } });
   expect(audits).toHaveLength(1);
   expect(audits[0]).toMatchObject({ id: approved.decision?.id, actor: pm.subject,
     detail: { comparisonDigest: refreshed.comparisonDigest, factVersionId: fact.id, decision: "APPROVED",
-      includeReplyDate: true, payloadDigest: expect.stringMatching(/^[a-f0-9]{64}$/u),
+      includeReplyDate: true, payloadDigest: updated.editedCommentDigest,
       externalRecordId: base.externalRecordId } });
   expect(JSON.stringify(audits[0])).not.toContain(status);
 });

@@ -28,18 +28,21 @@ const stage = (value: unknown) => value === "REQUEST" || value === "REMINDER" ||
 const accessStatus = (value: unknown) => value === "ACCESS_PENDING" || value === "ACCESS_RESTORED";
 export function decodeJiraCommentReview(value: unknown): JiraCommentReview | null {
   if (!object(value) || !keys(value, ["issueKey", "factType", "origin", "sourceRevision", "currentStatus",
-    "proposedComment", "replyDate", "requestId", "responseId", "confirmationId", "confirmedBy", "evidenceId", "approver",
-    "expiresAt", "comparisonDigest", "decision"]) ||
+    "proposedComment", "requestId", "responseId", "confirmationId", "confirmedBy", "evidenceId", "approver",
+    "expiresAt", "comparisonDigest", "decision"], ["datedComment"]) ||
     typeof value.issueKey !== "string" || value.issueKey.length > 128 || !/^[A-Z][A-Z0-9_]{0,49}-[0-9]+$/u.test(value.issueKey) ||
     (value.factType !== "project.status" && value.factType !== "project.forecast") ||
     typeof value.origin !== "string" || !value.origin.startsWith("https://") || value.origin.length > 2048 ||
     !instant(value.sourceRevision) || typeof value.currentStatus !== "string" || !value.currentStatus || value.currentStatus.length > 8192 ||
     typeof value.proposedComment !== "string" || !value.proposedComment || value.proposedComment.length > 600 ||
-    !date(value.replyDate) ||
     !uuid(value.requestId) || !uuid(value.responseId) || !uuid(value.confirmationId) || !uuid(value.evidenceId) ||
     !subject(value.confirmedBy) || !subject(value.approver) || !instant(value.expiresAt) ||
     typeof value.comparisonDigest !== "string" || !/^[0-9a-f]{64}$/u.test(value.comparisonDigest)) return null;
   const decision = value.decision;
+  const dated = value.datedComment;
+  if (dated !== undefined && (decision !== null || !object(dated) || !keys(dated, ["text", "payloadDigest"]) ||
+      typeof dated.text !== "string" || !dated.text || dated.text.length > 600 ||
+      typeof dated.payloadDigest !== "string" || !/^[0-9a-f]{64}$/u.test(dated.payloadDigest))) return null;
   if (decision !== null && (!object(decision) || !keys(decision, ["id", "choice", "decidedAt"]) ||
       !uuid(decision.id) || (decision.choice !== "APPROVED" && decision.choice !== "REJECTED") ||
       !instant(decision.decidedAt) || Date.parse(decision.decidedAt) >= Date.parse(value.expiresAt))) return null;
