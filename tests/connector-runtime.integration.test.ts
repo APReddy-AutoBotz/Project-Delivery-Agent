@@ -1287,7 +1287,15 @@ describe("durable Jira connector runtime", () => {
     currentStatus = "In Progress";
     await expect(service.runOne()).resolves.toEqual({ status: "cursor_reset" });
     await expect(reviewBase(manager, projectId)).resolves.toBeNull();
-    await expect(service.runOne()).resolves.toEqual({ status: "page_committed" });
+    const recoveredNonce = randomUUID();
+    expect(await runtime.acceptTaskNonce({
+      nonce: recoveredNonce,
+      keyId: keyRing.currentKeyId,
+      timestampSeconds: String(Math.floor(Date.now() / 1000)),
+      body: Buffer.from("{}"),
+      dispatchCustomerId: isolatedCustomerId,
+    })).toBe(true);
+    await expect(service.runOne(recoveredNonce, randomUUID())).resolves.toEqual({ status: "page_committed" });
     await expect(reviewBase(manager, projectId)).resolves.toMatchObject({
       sourceId, recordId: record.id, revision: recoveredObservedAt, currentStatus: "In Progress",
     });
