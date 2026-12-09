@@ -11,6 +11,12 @@ const evidencePaths = new Set([
 // Neither standalone decoder runner stages application code or these supporting edits.
 const applicationSource = /^(?:apps\/(?:api|web)|packages\/(?:data|domain))\/src\/.+\.(?:ts|tsx|css)$/u;
 const applicationTest = /^tests\/(?!fixtures\/).+\.(?:test|spec)\.ts$/u;
+// These suites run in test-database.mjs and are outside both packaged harnesses.
+const nativeEngagementTests = new Set([
+  "tests/project-update-engagement.integration.test.ts",
+  "tests/project-update-escalation.integration.test.ts",
+  "tests/update-invitation-http.integration.test.ts",
+]);
 const executionPlan = /^docs\/04-delivery\/exec-plans\/[^/]+\.md$/u;
 function isEvidencePath(path) {
   return evidencePaths.has(path) || executionPlan.test(path);
@@ -37,6 +43,7 @@ function classify(event, base, head) {
       paths.push(entries[index + 1]);
     }
     if (paths.every(isEvidencePath)) return "evidence-only";
+    if (paths.every((path) => nativeEngagementTests.has(path) || isEvidencePath(path))) return "native-test";
     return paths.every(isApplicationPath) ? "application" : "full";
   } catch {
     return "full";
