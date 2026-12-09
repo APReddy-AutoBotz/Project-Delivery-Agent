@@ -160,7 +160,8 @@ export async function provisionXlsxSource(
       await client.query(
         `INSERT INTO public."AuditEvent" (id,"customerId",actor,event,"correlationId",detail)
          VALUES ($1,$2,$3,'ingestion.configuration.changed',$4,
-           jsonb_build_object('sourceId',$5::uuid,'configRevision',1,'mappingRevision',1))`,
+           jsonb_build_object('sourceId',$5::uuid,'configRevision',1,'mappingRevision',1,
+             'actorKind','human','actorSource','operator_manifest'))`,
         [auditId, customerId, changedBy, randomUUID(), sourceId],
       );
       await client.query(

@@ -219,6 +219,19 @@ export async function proveXlsxSourceProvisioning(
     );
   }
   assert.deepEqual(await evidence(pool, sourceId), once);
+  const { rows: auditRows } = await pool.query(
+    `SELECT a.actor, a."correlationId", a.detail
+     FROM public."IngestionConfigurationRevision" c
+     JOIN public."AuditEvent" a ON a."customerId"=c."customerId" AND a.id=c."auditEventId"
+     WHERE c."customerId"=$1 AND c."sourceId"=$2 AND c.revision=1`,
+    [customerId, sourceId],
+  );
+  assert.equal(auditRows.length, 1);
+  assert.equal(auditRows[0].actor, input.changedBy);
+  assert.match(auditRows[0].correlationId, /^[0-9a-f-]{36}$/u);
+  assert.deepEqual(auditRows[0].detail, {
+    sourceId, configRevision: 1, mappingRevision: 1, actorKind: "human", actorSource: "operator_manifest",
+  });
   const db = createDatabase(apiConnection);
   try {
     assert.deepEqual(await db.$queryRaw`SELECT session_user::text AS name`, [

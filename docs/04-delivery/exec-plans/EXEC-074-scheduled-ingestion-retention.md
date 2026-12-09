@@ -54,6 +54,24 @@ Shortening the window can make existing proposal content eligible for
 permanent cleanup. The web and API changes can be reverted together.
 Previously saved settings continue to drive the established cleanup worker.
 
+## Configuration audit actors
+
+For Issue #14, FR-AUD-001, FR-AUD-003 and AC-AUD-001, ingestion retention,
+source mapping, connector sync scope and managed reply-provider selections
+record the authenticated administrator as a human actor. Each event retains
+its existing correlation ID and bounded configuration details.
+
+XLSX source provisioning records the grant-checked PMO subject declared in
+the operator manifest. Its audit labels that identity source explicitly,
+and the database accepts that label only from the maintenance session.
+
+Apply the additive guard migration before starting the matching API.
+Existing ingestion audit detail remains valid, and the API reads earlier
+provider selections without an actor kind. Preserve the audit ledger during
+recovery. If the provider selection changed on the new build, keep the
+updated reader in a forward fix or use the existing quarantined restore
+procedure with a matching application and database backup.
+
 ## Preserve ingestion proposal deadlines
 
 For Issue #14, FR-ADM-008, FR-AUD-007 and NFR-PRV-004, each source revision

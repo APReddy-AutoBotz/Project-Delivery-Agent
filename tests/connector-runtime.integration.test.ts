@@ -195,6 +195,18 @@ describe("durable Jira connector runtime", () => {
       },
       "connector-runtime-configure",
     );
+    expect(await db.auditEvent.findMany({
+      where: { customerId, correlationId: "connector-runtime-configure", event: {
+        in: ["ingestion.configuration.changed", "ingestion.sync_scope.granted"],
+      } },
+      select: { actor: true, event: true, detail: true },
+      orderBy: { event: "asc" },
+    })).toEqual([
+      { actor: pmo.subject, event: "ingestion.configuration.changed",
+        detail: { sourceId, configRevision: 1, mappingRevision: 1, actorKind: "human" } },
+      { actor: pmo.subject, event: "ingestion.sync_scope.granted",
+        detail: { sourceId, projectId, configRevision: 1, revision: 1, active: true, actorKind: "human" } },
+    ]);
 
     const now = new Date();
     const shortExpiry = new Date(now.getTime() + 30_000).toISOString();
@@ -1503,7 +1515,7 @@ describe("durable Jira connector runtime", () => {
       const audit = await tx.auditEvent.create({ data: {
         customerId: isolatedCustomerId, actor: pmo.subject, event: "ingestion.sync_scope.revoked",
         correlationId: randomUUID(), occurredAt: changedAt,
-        detail: { sourceId, projectId, configRevision: grant.configRevision, revision, active: false },
+        detail: { sourceId, projectId, configRevision: grant.configRevision, revision, active: false, actorKind: "human" },
       } });
       await tx.connectorSyncGrant.update({ where: { id: grant.id }, data: {
         active: false, revision, changedAt, changedBy: pmo.subject, auditEventId: audit.id,

@@ -24,7 +24,7 @@ export async function verifyIngestionAssuranceUpgrade(sourceUrl) {
   const config = { host: locator.hostname, port: Number(locator.port), database: name,
     user: decodeURIComponent(locator.username), password: decodeURIComponent(locator.password), ssl: false };
   const migrations = readMigrations("packages/data/prisma/migrations");
-  assert.equal(migrations.length, 49);
+  assert.equal(migrations.length, 50);
   assert.equal(migrations[28].name, "202611180001_csv_comparison_validation_cost");
   assert.equal(migrations[29].name, "202611190001_xlsx_receipt_codec");
   assert.equal(migrations[30].name, "202611190002_xlsx_source_genesis");
@@ -82,6 +82,16 @@ export async function verifyIngestionAssuranceUpgrade(sourceUrl) {
     await migrateDatabase(config, migrations.slice(0, 25));
     const legacySourceId = randomUUID();
     const legacyIngestion = new DatabaseIngestionRepository(db, new CredentialVault(Buffer.alloc(32, 60).toString("base64")));
+    // The released guards require the original detail for these two fixture writes.
+    const recordAudit = legacyIngestion.audit.bind(legacyIngestion);
+    legacyIngestion.audit = (tx, actor, correlationId, event, detail, occurredAt) => {
+      if (event === "ingestion.configuration.changed" || event === "ingestion.retention.changed") {
+        const originalDetail = { ...detail };
+        delete originalDetail.actorKind;
+        return recordAudit(tx, actor, correlationId, event, originalDetail, occurredAt);
+      }
+      return recordAudit(tx, actor, correlationId, event, detail, occurredAt);
+    };
     const legacyConfiguration = { binding: { customerId, sourceId: legacySourceId, sourceType: "test.tracker", origin: "https://legacy.example" },
       projects: [{ projectId, readers: [admin.subject] }], mapping: { kind: "CONNECTOR", factTypes: ["project.forecast"] } };
     await legacyIngestion.configure(admin, legacyConfiguration, randomUUID());
