@@ -134,3 +134,24 @@ installed versions, database and decoder acceptance, and both distribution
 scan scopes on the rebuilt core images. Rollback selects the prior reviewed
 image references and preserves the database volume. See Issue #5 and
 requirements NFR-SEC-010, AC-MNT-004 and TR-DEP-001.
+
+### Bookworm glibc follow-up
+
+The December 9 distribution evidence matches CVE-2026-136270 to Bookworm
+glibc `2.36-9+deb12u14` in the API, worker, operations and bundled database.
+Both the runtime and distributed layer scans report the finding. Debian
+advisory DLA-4975-1 identifies `2.36-9+deb12u15` as the fixed version.
+[Baseline distribution evidence](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/48304733098/artifacts/16290958019) ·
+[Debian advisory](https://security-tracker.debian.org/tracker/DLA-4975-1)
+
+Install the signed-index pins for `libc6` and `libc-bin` through the existing
+offline package installation in the shared runtime and the isolated XLSX
+decoder. Update the installed `libc-l10n` and `locales` copies in the
+PostgreSQL base alongside them for the operations and bundled database
+images. Verify the package versions and CVE match in both scan scopes on the
+rebuilt images. Run the existing packaged customer profiles and XLSX proof
+to exercise database startup, backup and restore, and the decoder.
+
+Rollback selects the prior reviewed image references and preserves the
+database volume. Track the outstanding glibc and database libxml2 findings
+in Issue #5. See NFR-SEC-010, AC-MNT-004 and TR-DEP-001.

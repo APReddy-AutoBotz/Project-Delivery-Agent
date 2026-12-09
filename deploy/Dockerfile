@@ -37,6 +37,8 @@ COPY --from=node-notice-build /out-node-notices/ /
 
 # Bookworm security updates for the shipped Linux amd64 application images.
 FROM scratch AS bookworm-security-packages
+ADD --checksum=sha256:292f3899f35d62b04d97a519d099ed474bcf8208b4c2a367a80ed577810c2064 https://deb.debian.org/debian-security/pool/updates/main/g/glibc/libc6_2.36-9+deb12u15_amd64.deb /packages/
+ADD --checksum=sha256:3459e7cff90df2252857d38839cd19260b770e92dacca5696a8be4833a726a5f https://deb.debian.org/debian-security/pool/updates/main/g/glibc/libc-bin_2.36-9+deb12u15_amd64.deb /packages/
 ADD --checksum=sha256:2cc3411d70739d7f09ee8f1dd145903320294e36bf6bda3cb56dd25eb9a8505f https://deb.debian.org/debian-security/pool/updates/main/p/pam/libpam0g_1.5.2-6+deb12u3_amd64.deb /packages/
 ADD --checksum=sha256:70df6c0f65623896680c3b1199b980fdac9f2274bdfcb24685eca1100644db1d https://deb.debian.org/debian-security/pool/updates/main/p/pam/libpam-modules_1.5.2-6+deb12u3_amd64.deb /packages/
 ADD --checksum=sha256:085074025fc11242d320d0aea861f614e075cf80a273024666b950ffe0411f51 https://deb.debian.org/debian-security/pool/updates/main/p/pam/libpam-modules-bin_1.5.2-6+deb12u3_amd64.deb /packages/
@@ -53,6 +55,8 @@ ADD --checksum=sha256:21b3b3e3cab69fa0eb0a0d7ff77845b66e0fc3aa7a685c289ad003e807
 
 # The PostgreSQL base also ships libfdisk1.
 FROM bookworm-security-packages AS bookworm-database-security-packages
+ADD --checksum=sha256:ac1ae9f844ef59bd7de6ff69713a470cd4302fcc1d81f4627b67ef5f49c1239c https://deb.debian.org/debian-security/pool/updates/main/g/glibc/libc-l10n_2.36-9+deb12u15_all.deb /packages/
+ADD --checksum=sha256:f24a52d8e6332061c23b5205442b42273a986720ca47edbefa782ffde715496f https://deb.debian.org/debian-security/pool/updates/main/g/glibc/locales_2.36-9+deb12u15_all.deb /packages/
 ADD --checksum=sha256:e521ed34cab199714db48d40b9bd208adc30aa7812f0d1d1f19738f8ff5444e9 https://deb.debian.org/debian-security/pool/updates/main/u/util-linux/libfdisk1_2.38.1-5+deb12u4_amd64.deb /packages/
 
 FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS runtime-files
