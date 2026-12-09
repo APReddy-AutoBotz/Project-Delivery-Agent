@@ -35,6 +35,13 @@ const httpsOrigin = (value: unknown): value is string => {
     return false;
   }
 };
+type JiraCommentDecisionReason = NonNullable<NonNullable<JiraCommentReview["decision"]>["reason"]>;
+export const jiraCommentDecisionReasonLabels: Record<JiraCommentDecisionReason, string> = {
+  SOURCE_EVIDENCE: "Source evidence",
+  ISSUE_RELEVANCE: "Relevance to this issue",
+  COMMENT_TIMING: "Timing of the comment",
+  NEED_FOR_COMMENT: "Need for a Jira comment",
+};
 export function decodeJiraCommentReview(value: unknown): JiraCommentReview | null {
   if (!object(value) || !keys(value, ["issueKey", "factType", "origin", "sourceRevision", "currentStatus",
     "proposedComment", "requestId", "responseId", "confirmationId", "confirmedBy", "evidenceId", "approver",
@@ -52,8 +59,10 @@ export function decodeJiraCommentReview(value: unknown): JiraCommentReview | nul
   if (dated !== undefined && (decision !== null || !object(dated) || !keys(dated, ["text", "payloadDigest"]) ||
       typeof dated.text !== "string" || !dated.text || dated.text.length > 600 ||
       typeof dated.payloadDigest !== "string" || !/^[0-9a-f]{64}$/u.test(dated.payloadDigest))) return null;
-  if (decision !== null && (!object(decision) || !keys(decision, ["id", "choice", "decidedAt"]) ||
+  if (decision !== null && (!object(decision) || !keys(decision, ["id", "choice", "decidedAt"], ["reason"]) ||
       !uuid(decision.id) || (decision.choice !== "APPROVED" && decision.choice !== "REJECTED") ||
+      (decision.reason !== undefined && (typeof decision.reason !== "string" ||
+        !Object.hasOwn(jiraCommentDecisionReasonLabels, decision.reason))) ||
       !instant(decision.decidedAt) || Date.parse(decision.decidedAt) >= Date.parse(value.expiresAt))) return null;
   return value as JiraCommentReview;
 }

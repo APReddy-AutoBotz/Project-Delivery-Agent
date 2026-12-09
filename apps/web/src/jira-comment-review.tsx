@@ -4,7 +4,7 @@ import type { JiraCommentReview } from "@pdaa/domain";
 import { Button, Message, TextField } from "./components.js";
 import type { RequestFn } from "./request-types.js";
 import { useExpiryClock } from "./use-expiry-clock.js";
-import { decodeJiraCommentReview } from "./project-update-invitation-decoder.js";
+import { decodeJiraCommentReview, jiraCommentDecisionReasonLabels } from "./project-update-invitation-decoder.js";
 
 export function JiraCommentReviewPanel({ projectId, request, isCurrent }: {
   projectId: string; request: RequestFn; isCurrent: () => boolean;
@@ -12,6 +12,7 @@ export function JiraCommentReviewPanel({ projectId, request, isCurrent }: {
   const [issueKey, setIssueKey] = useState("");
   const [factType, setFactType] = useState<JiraCommentReview["factType"]>("project.status");
   const [includeReplyDate, setIncludeReplyDate] = useState(false);
+  const [decisionReason, setDecisionReason] = useState("");
   const path = `/projects/${projectId}/jira-comment-review`;
   const review = useMutation({
     mutationFn: async () => {
@@ -33,12 +34,14 @@ export function JiraCommentReviewPanel({ projectId, request, isCurrent }: {
         throw new Error("Jira review expired");
       const { issueKey, factType, comparisonDigest } = current;
       const editedComment = decision === "APPROVED" && includeReplyDate ? current.datedComment : undefined;
+      const reason = decisionReason || undefined;
       const raw = await request<unknown>(path, {
         method: "POST", body: JSON.stringify({ issueKey, factType, comparisonDigest, decision,
-          ...(editedComment && { editedCommentDigest: editedComment.payloadDigest }) }),
+          ...(editedComment && { editedCommentDigest: editedComment.payloadDigest }), ...(reason && { reason }) }),
       }, 65536, undefined, undefined, isCurrent);
       const decided = decodeJiraCommentReview(raw);
       if (decided?.comparisonDigest !== comparisonDigest || decided.decision?.choice !== decision ||
+          decided.decision.reason !== reason ||
           decided.proposedComment !== (editedComment?.text ?? current.proposedComment))
         throw new Error("Jira decision did not match the reviewed comparison");
       return decided;
@@ -56,6 +59,7 @@ export function JiraCommentReviewPanel({ projectId, request, isCurrent }: {
       event.preventDefault();
       save.reset();
       setIncludeReplyDate(false);
+      setDecisionReason("");
       review.mutate();
     }}>
       <TextField label="Jira issue key" value={issueKey} required maxLength={128} disabled={busy}
@@ -105,8 +109,16 @@ export function JiraCommentReviewPanel({ projectId, request, isCurrent }: {
       <p>The proposed action adds one comment and leaves the Jira status and fields as they are.
         Shadow mode records the decision here. Posting to Jira is disabled.</p>
       {comparison.decision
-        ? <p>Recorded {comparison.decision.choice.toLowerCase()} · {comparison.decision.decidedAt}</p>
-        : <><Button className="primary" disabled={busy || save.isError} onClick={() => save.mutate("APPROVED")}>
+        ? <><p>Recorded {comparison.decision.choice.toLowerCase()} · {comparison.decision.decidedAt}</p>
+          {comparison.decision.reason && <p>Decision reason · {jiraCommentDecisionReasonLabels[comparison.decision.reason]}</p>}</>
+        : <><label>Decision reason (optional)
+          <select value={decisionReason} disabled={busy || save.isError} onChange={(event) => setDecisionReason(event.target.value)}>
+            <option value="">Choose a reason</option>
+            {Object.entries(jiraCommentDecisionReasonLabels).map(([reason, label]) =>
+              <option key={reason} value={reason}>{label}</option>)}
+          </select>
+        </label>
+        <Button className="primary" disabled={busy || save.isError} onClick={() => save.mutate("APPROVED")}>
           Approve in shadow mode
         </Button>
         <Button disabled={busy || save.isError} onClick={() => save.mutate("REJECTED")}>Reject</Button></>}

@@ -351,17 +351,22 @@ it("AC-APP-002 / AC-APP-003 / AC-APP-006: only the assigned PM can approve the e
   expect(refreshed.currentStatus).toBe("In Progress");
   expect(refreshed.datedComment?.text).toBe(`${refreshed.proposedComment}\nOwner reply received: ${receivedAt.slice(0, 10)} (UTC).`);
   const refreshedCommand = { ...command, comparisonDigest: refreshed.comparisonDigest };
-  const updated = { ...refreshedCommand, editedCommentDigest: refreshed.datedComment!.payloadDigest };
+  const updated = { ...refreshedCommand, editedCommentDigest: refreshed.datedComment!.payloadDigest,
+    reason: "SOURCE_EVIDENCE" };
   await expect(updates.decideJiraCommentReview(owner, projectId, updated, randomUUID()))
     .rejects.toMatchObject({ code: "DENIED" });
+  await expect(updates.decideJiraCommentReview(pm, projectId, { ...updated, reason: original }, randomUUID()))
+    .rejects.toMatchObject({ code: "INVALID_REQUEST" });
   await expect(updates.decideJiraCommentReview(pm, projectId, { ...updated, editedCommentDigest: first.datedComment!.payloadDigest }, randomUUID()))
     .rejects.toMatchObject({ code: "CONFLICT" });
   const approved = await updates.decideJiraCommentReview(pm, projectId, updated, randomUUID());
-  expect(approved.decision).toMatchObject({ choice: "APPROVED" });
+  expect(approved.decision).toMatchObject({ choice: "APPROVED", reason: "SOURCE_EVIDENCE" });
   expect(approved.proposedComment).toBe(refreshed.datedComment!.text);
   expect(approved.datedComment).toBeUndefined();
   await expect(updates.jiraCommentReview(pm, projectId, target)).resolves.toEqual(approved);
   await expect(updates.decideJiraCommentReview(pm, projectId, updated, randomUUID())).resolves.toEqual(approved);
+  await expect(updates.decideJiraCommentReview(pm, projectId, { ...updated, reason: "COMMENT_TIMING" }, randomUUID()))
+    .rejects.toMatchObject({ code: "CONFLICT" });
   await expect(updates.decideJiraCommentReview(pm, projectId, refreshedCommand, randomUUID()))
     .rejects.toMatchObject({ code: "CONFLICT" });
   await expect(updates.decideJiraCommentReview(pm, projectId, { ...refreshedCommand, decision: "REJECTED" }, randomUUID()))
@@ -371,9 +376,21 @@ it("AC-APP-002 / AC-APP-003 / AC-APP-006: only the assigned PM can approve the e
   expect(audits).toHaveLength(1);
   expect(audits[0]).toMatchObject({ id: approved.decision?.id, actor: pm.subject,
     detail: { comparisonDigest: refreshed.comparisonDigest, factVersionId: fact.id, decision: "APPROVED",
-      includeReplyDate: true, payloadDigest: updated.editedCommentDigest,
+      includeReplyDate: true, payloadDigest: updated.editedCommentDigest, reason: updated.reason,
       externalRecordId: base.externalRecordId } });
   expect(JSON.stringify(audits[0])).not.toContain(status);
+  const newBase = { ...base, revision: "2026-11-29T02:00:00.000Z", revisionId: randomUUID(), sourceHash: "c".repeat(64) };
+  readJiraCommentBase.mockResolvedValue(newBase);
+  const replacement = (await updates.jiraCommentReview(pm, projectId, target))!;
+  const rejection = { ...target, comparisonDigest: replacement.comparisonDigest, decision: "REJECTED",
+    reason: "NEED_FOR_COMMENT" };
+  const rejected = await updates.decideJiraCommentReview(pm, projectId, rejection, randomUUID());
+  expect(rejected.decision).toMatchObject({ choice: "REJECTED", reason: "NEED_FOR_COMMENT" });
+  await expect(updates.jiraCommentReview(pm, projectId, target)).resolves.toEqual(rejected);
+  readJiraCommentBase.mockResolvedValue({ ...newBase, availableUntil: new Date(0) });
+  await expect(updates.jiraCommentReview(pm, projectId, target)).resolves.toBeNull();
+  await expect(updates.decideJiraCommentReview(pm, projectId, rejection, randomUUID()))
+    .rejects.toMatchObject({ code: "CONFLICT" });
 });
 
 it.each(["service-readable", "reviewer-private"] as const)("AC-EVD-006 / AC-UPD-006: records a %s status", async (visibility) => {
