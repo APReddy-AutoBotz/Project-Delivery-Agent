@@ -67,6 +67,7 @@ import {
   projectUpdatePolicyChangeSchema,
   projectUpdateFactReferenceSchema,
   projectUpdateCadenceFieldsSchema,
+  projectUpdateEmailStageOptions,
   previewProjectUpdateSchedule,
   type ProjectUpdateSchedulePreview,
   projectUpdateKnownPositionSchema,
@@ -308,6 +309,7 @@ type PolicyRow = {
   escalationRecipientSubject: string | null;
   leadEscalationAfterBusinessDays: number | null;
   leadEscalationRecipientSubject: string | null;
+  emailStages: string[];
   quietHoursStartLocal: string | null;
   quietHoursEndLocal: string | null;
   changedBy: string;
@@ -348,6 +350,7 @@ type AssessmentRow = {
   escalationRecipientSubject: string | null;
   leadEscalationAfterBusinessDays: number | null;
   leadEscalationRecipientSubject: string | null;
+  emailStages: string[];
   quietHoursStartLocal: string | null;
   quietHoursEndLocal: string | null;
   requiredFacts: unknown;
@@ -453,7 +456,7 @@ function policyFacts(value: unknown) {
 function policyCadence(row: Pick<PolicyRow,
   "reminderBusinessDayOffsets" | "escalationAfterBusinessDays" |
   "escalationRecipientSubject" | "leadEscalationAfterBusinessDays" | "leadEscalationRecipientSubject" |
-  "quietHoursStartLocal" | "quietHoursEndLocal"
+  "quietHoursStartLocal" | "quietHoursEndLocal" | "emailStages"
 >) {
   try {
     return projectUpdateCadenceFieldsSchema.parse({
@@ -466,6 +469,7 @@ function policyCadence(row: Pick<PolicyRow,
       } }),
       quietHoursStartLocal: row.quietHoursStartLocal,
       quietHoursEndLocal: row.quietHoursEndLocal,
+      ...(row.emailStages.length > 0 && { emailStages: row.emailStages }),
     });
   } catch { throw new ProjectUpdateError("UNAVAILABLE"); }
 }
@@ -598,7 +602,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
 
   private async loadPolicy(tx: Tx, customerId: string, id: string, lock = false): Promise<PolicyRow | null> {
     const rows = await tx.$queryRawUnsafe<PolicyRow[]>(
-      'SELECT r.id AS "policyRevisionId",r."projectId",r.revision,r."freshnessWindowSeconds",r."timeZone",r."requiredFacts",r."responsibleSubject",r."scheduledScanEnabled",r."scheduledServiceSubject",r."reminderBusinessDayOffsets",r."escalationAfterBusinessDays",r."escalationRecipientSubject",r."leadEscalationAfterBusinessDays",r."leadEscalationRecipientSubject",r."quietHoursStartLocal",r."quietHoursEndLocal",r."changedBy",r."changedAt" FROM public."ProjectUpdatePolicy" p JOIN public."ProjectUpdatePolicyRevision" r ON r."customerId"=p."customerId" AND r."projectId"=p."projectId" AND r.revision=p.revision WHERE p."customerId"=$1::uuid AND p."projectId"=$2::uuid AND p.key=\'project-update\'' + (lock ? " FOR UPDATE OF p" : ""),
+      'SELECT r.id AS "policyRevisionId",r."projectId",r.revision,r."freshnessWindowSeconds",r."timeZone",r."requiredFacts",r."responsibleSubject",r."scheduledScanEnabled",r."scheduledServiceSubject",r."reminderBusinessDayOffsets",r."escalationAfterBusinessDays",r."escalationRecipientSubject",r."leadEscalationAfterBusinessDays",r."leadEscalationRecipientSubject",r."emailStages",r."quietHoursStartLocal",r."quietHoursEndLocal",r."changedBy",r."changedAt" FROM public."ProjectUpdatePolicy" p JOIN public."ProjectUpdatePolicyRevision" r ON r."customerId"=p."customerId" AND r."projectId"=p."projectId" AND r.revision=p.revision WHERE p."customerId"=$1::uuid AND p."projectId"=$2::uuid AND p.key=\'project-update\'' + (lock ? " FOR UPDATE OF p" : ""),
       customerId, id,
     );
     return rows[0] ?? null;
@@ -964,23 +968,25 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       );
       if (!heads[0] || heads[0].revision !== change.expectedRevision)
         throw new ProjectUpdateError("CONFLICT");
-      let leadEscalation = change.leadEscalation ?? undefined;
-      if (change.leadEscalation === undefined && change.expectedRevision > 0) {
-        const previous = await this.loadPolicy(tx, current.customerId, id);
-        if (!previous) throw new ProjectUpdateError("UNAVAILABLE");
-        leadEscalation = policyCadence(previous).leadEscalation;
-      }
+      const inheritCadence = change.expectedRevision > 0 &&
+        (change.leadEscalation === undefined || change.emailStages === undefined);
+      const previous = inheritCadence ? await this.loadPolicy(tx, current.customerId, id) : null;
+      if (inheritCadence && !previous) throw new ProjectUpdateError("UNAVAILABLE");
+      const leadEscalation = change.leadEscalation === undefined && previous
+        ? policyCadence(previous).leadEscalation : change.leadEscalation ?? undefined;
       if (leadEscalation) {
         if (!change.escalationAfterBusinessDays || leadEscalation.afterBusinessDays <= change.escalationAfterBusinessDays)
           throw new ProjectUpdateError("INVALID_REQUEST");
         await this.validateEscalationRecipient(tx, current.customerId, id, leadEscalation.recipientSubject, "TEAM_LEAD");
       }
+      const stages = new Set(projectUpdateEmailStageOptions({ ...change, leadEscalation }));
+      const emailStages = change.emailStages ?? (previous?.emailStages ?? []).filter((stage) => stages.has(stage));
       const revision = heads[0].revision + 1;
       const changedAt = await this.now(tx);
       const revisionId = randomUUID();
       const scheduledSubject = change.scheduledScanEnabled ? this.serviceSubject : null;
       await tx.$executeRawUnsafe(
-        'INSERT INTO public."ProjectUpdatePolicyRevision" (id,"customerId","projectId",revision,"freshnessWindowSeconds","timeZone","requiredFacts","responsibleSubject","scheduledScanEnabled","scheduledServiceSubject","changedBy","changedAt","reminderBusinessDayOffsets","escalationAfterBusinessDays","escalationRecipientSubject","quietHoursStartLocal","quietHoursEndLocal","leadEscalationAfterBusinessDays","leadEscalationRecipientSubject") VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13::smallint[],$14,$15,$16,$17,$18,$19)',
+        'INSERT INTO public."ProjectUpdatePolicyRevision" (id,"customerId","projectId",revision,"freshnessWindowSeconds","timeZone","requiredFacts","responsibleSubject","scheduledScanEnabled","scheduledServiceSubject","changedBy","changedAt","reminderBusinessDayOffsets","escalationAfterBusinessDays","escalationRecipientSubject","quietHoursStartLocal","quietHoursEndLocal","leadEscalationAfterBusinessDays","leadEscalationRecipientSubject","emailStages") VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13::smallint[],$14,$15,$16,$17,$18,$19,$20::text[])',
         revisionId, current.customerId, id, revision, change.freshnessWindowSeconds,
         change.timeZone, stringify(change.requiredFacts), change.responsibleSubject,
         change.scheduledScanEnabled, scheduledSubject, current.subject, changedAt,
@@ -988,6 +994,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         change.escalationRecipientSubject, change.quietHoursStartLocal,
         change.quietHoursEndLocal,
         leadEscalation?.afterBusinessDays ?? null, leadEscalation?.recipientSubject ?? null,
+        emailStages,
       );
       await tx.$executeRawUnsafe(
         'UPDATE public."ProjectUpdatePolicy" SET revision=$3,"changedBy"=$4,"changedAt"=$5 WHERE "customerId"=$1::uuid AND "projectId"=$2::uuid',
@@ -1010,6 +1017,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           escalationAfterBusinessDays: change.escalationAfterBusinessDays,
           escalationRecipientSubject: change.escalationRecipientSubject,
           leadEscalation: leadEscalation ?? null,
+          ...((change.emailStages !== undefined || previous?.emailStages.length) && { emailStages }),
           quietHoursStartLocal: change.quietHoursStartLocal,
           quietHoursEndLocal: change.quietHoursEndLocal,
         }), changedAt,
@@ -1029,6 +1037,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         escalationRecipientSubject: change.escalationRecipientSubject,
         leadEscalationAfterBusinessDays: leadEscalation?.afterBusinessDays ?? null,
         leadEscalationRecipientSubject: leadEscalation?.recipientSubject ?? null,
+        emailStages,
         quietHoursStartLocal: change.quietHoursStartLocal,
         quietHoursEndLocal: change.quietHoursEndLocal,
         changedBy: current.subject,
@@ -5143,6 +5152,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         escalationRecipientSubject: row.escalationRecipientSubject,
         leadEscalationAfterBusinessDays: row.leadEscalationAfterBusinessDays,
         leadEscalationRecipientSubject: row.leadEscalationRecipientSubject,
+        emailStages: row.emailStages,
         quietHoursStartLocal: row.quietHoursStartLocal,
         quietHoursEndLocal: row.quietHoursEndLocal,
         requiredFacts: row.requiredFacts,
@@ -5169,7 +5179,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     policyRevisionId?: string,
   ) {
     const query = [
-      'SELECT a.id,a."customerId",a."projectId",a."policyRevisionId",a."policyRevision",a."assessedAt",a.input,a.result,a.dependencies,a."envelopeHash",a."auditEventId",p.code,p.name,p."reportedStatus",c."createdAt",r."responsibleSubject",r."freshnessWindowSeconds",r."timeZone",r."reminderBusinessDayOffsets",r."escalationAfterBusinessDays",r."escalationRecipientSubject",r."leadEscalationAfterBusinessDays",r."leadEscalationRecipientSubject",r."quietHoursStartLocal",r."quietHoursEndLocal",r."requiredFacts",r."scheduledScanEnabled",r."changedBy",r."changedAt",o.id AS "obligationId",o.state AS "obligationState",o."freshnessThresholdAt" AS "dueAt",v.id AS "previewId",v.revision AS "previewRevision",v.preview',
+      'SELECT a.id,a."customerId",a."projectId",a."policyRevisionId",a."policyRevision",a."assessedAt",a.input,a.result,a.dependencies,a."envelopeHash",a."auditEventId",p.code,p.name,p."reportedStatus",c."createdAt",r."responsibleSubject",r."freshnessWindowSeconds",r."timeZone",r."reminderBusinessDayOffsets",r."escalationAfterBusinessDays",r."escalationRecipientSubject",r."leadEscalationAfterBusinessDays",r."leadEscalationRecipientSubject",r."emailStages",r."quietHoursStartLocal",r."quietHoursEndLocal",r."requiredFacts",r."scheduledScanEnabled",r."changedBy",r."changedAt",o.id AS "obligationId",o.state AS "obligationState",o."freshnessThresholdAt" AS "dueAt",v.id AS "previewId",v.revision AS "previewRevision",v.preview',
       'FROM public."ProjectUpdateAssessment" a JOIN public."ProjectUpdatePolicyRevision" r ON r."customerId"=a."customerId" AND r."projectId"=a."projectId" AND r.id=a."policyRevisionId" JOIN public."Project" p ON p."customerId"=a."customerId" AND p.id=a."projectId" JOIN public."CanonicalProject" c ON c."customerId"=p."customerId" AND c.id=p.id LEFT JOIN public."ProjectUpdateObligation" o ON o."customerId"=a."customerId" AND o."projectId"=a."projectId" AND o.state=\'OPEN\'',
       `AND NOT EXISTS (
         SELECT 1 FROM public."ProjectUpdateEngagement" closed

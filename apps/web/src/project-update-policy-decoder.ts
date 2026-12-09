@@ -12,6 +12,7 @@ export type Policy = {
   escalationAfterBusinessDays: number;
   escalationRecipientSubject: string | null;
   leadEscalation?: { afterBusinessDays: number; recipientSubject: string };
+  emailStages?: string[];
   quietHoursStartLocal: string | null;
   quietHoursEndLocal: string | null;
   changedBy: string;
@@ -37,6 +38,7 @@ export function decodePolicy(value: unknown, projectId: string): Policy | null {
     "scheduledScanEnabled", "reminderBusinessDayOffsets", "escalationAfterBusinessDays", "escalationRecipientSubject",
     "quietHoursStartLocal", "quietHoursEndLocal", "changedBy", "changedAt"];
   if (Object.hasOwn(policy, "leadEscalation")) expected.push("leadEscalation");
+  if (Object.hasOwn(policy, "emailStages")) expected.push("emailStages");
   const integer = (item: unknown, min: number, max: number) => typeof item === "number" && Number.isSafeInteger(item) && item >= min && item <= max;
   const text = (item: unknown) => typeof item === "string" && item.length > 0 && item.length <= 200 &&
     // eslint-disable-next-line no-control-regex -- Match the wire subject contract.
@@ -81,6 +83,14 @@ export function decodePolicy(value: unknown, projectId: string): Policy | null {
         Object.keys(lead).sort().join(",") !== "afterBusinessDays,recipientSubject" ||
         pmOffset === 0 || !integer(lead.afterBusinessDays, pmOffset + 1, 90) ||
         !text(lead.recipientSubject)) throw new Error("Reporting policy is unavailable.");
+  }
+  if (Object.hasOwn(policy, "emailStages")) {
+    const allowed = new Set(["REQUEST", ...offsets.map((days) => "REMINDER:" + days)]);
+    if (policy.escalationAfterBusinessDays !== 0) allowed.add("PM_ESCALATION");
+    if (policy.leadEscalation) allowed.add("LEAD_ESCALATION");
+    if (!Array.isArray(policy.emailStages) || policy.emailStages.length > allowed.size ||
+        policy.emailStages.some((stage) => typeof stage !== "string" || !allowed.delete(stage)))
+      throw new Error("Reporting policy is unavailable.");
   }
   return policy as Policy;
 }

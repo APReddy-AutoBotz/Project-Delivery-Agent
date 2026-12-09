@@ -123,9 +123,9 @@ during recovery.
 - Confirmed that policy channels and SMTP delivery are the remaining
   implementation boundaries for Issue #9. The current CAPTURE path,
   notification shadow and outbox are the starting point.
-- Added draft policy validation and schedule preview for selected email
-  stages on the F: development branch. Revision storage, the editor and
-  dispatch are pending.
+- The F: development branch validates and saves channel selections on an
+  immutable policy revision. The existing editor and preview show the
+  selected channels. Materializing and sending email stages is pending.
 
 ## Decisions made
 
@@ -152,7 +152,12 @@ during recovery.
 
 The local domain build and 18 focused schedule tests passed. The channel
 case verifies a mixed schedule and rejects duplicate, unknown and disabled
-selections. Documentation validation passed. Delivery validation is pending.
+selections. The populated synthetic database upgraded and repeated migration
+cleanly. The native policy-binding case verifies persisted selections,
+compatibility with an omitted field and removal when a reminder is disabled.
+The existing PMO Playwright scenario verifies saving and previewing the
+selected channels. Web type checking, OpenAPI comparison, architecture
+and documentation checks passed. Delivery validation is pending.
 
 ## Completion summary
 

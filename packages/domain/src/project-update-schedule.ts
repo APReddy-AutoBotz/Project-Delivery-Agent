@@ -37,6 +37,17 @@ export const projectUpdateNamedTimeZoneSchema = projectUpdateTimeZoneSchema
 const notificationStageKindSchema = z.enum(["REQUEST", "REMINDER", "ESCALATION"]);
 const notificationChannelSchema = z.enum(["IN_APP", "EMAIL"]);
 
+export function projectUpdateEmailStageOptions(cadence: {
+  reminderBusinessDayOffsets: readonly number[];
+  escalationAfterBusinessDays: number;
+  leadEscalation?: { afterBusinessDays: number };
+}): string[] {
+  const stages = ["REQUEST", ...cadence.reminderBusinessDayOffsets.map((days) => "REMINDER:" + days)];
+  if (cadence.escalationAfterBusinessDays > 0) stages.push("PM_ESCALATION");
+  if (cadence.leadEscalation) stages.push("LEAD_ESCALATION");
+  return stages;
+}
+
 export const projectUpdateCadenceFieldsSchema = z.strictObject({
   reminderBusinessDayOffsets: z.array(z.number().int().min(1).max(90)).max(8),
   escalationAfterBusinessDays: z.number().int().min(0).max(90),
@@ -80,9 +91,7 @@ export const projectUpdateCadenceFieldsSchema = z.strictObject({
       message: "Team-lead escalation must follow the configured PM escalation" });
   }
   if (value.emailStages) {
-    const allowed = new Set(["REQUEST", ...value.reminderBusinessDayOffsets.map((days) => "REMINDER:" + days)]);
-    if (hasEscalation) allowed.add("PM_ESCALATION");
-    if (value.leadEscalation) allowed.add("LEAD_ESCALATION");
+    const allowed = new Set(projectUpdateEmailStageOptions(value));
     for (const [index, stage] of value.emailStages.entries()) {
       if (!allowed.delete(stage))
         context.addIssue({ code: "custom", path: ["emailStages", index],
@@ -107,9 +116,10 @@ export function projectUpdateStageChannel(
   kind: z.infer<typeof notificationStageKindSchema>,
   offsetBusinessDays: number,
 ): z.infer<typeof notificationChannelSchema> {
-  const stage = kind === "REMINDER" ? "REMINDER:" + offsetBusinessDays
-    : kind === "REQUEST" ? "REQUEST"
-    : offsetBusinessDays === cadence.escalationAfterBusinessDays ? "PM_ESCALATION" : "LEAD_ESCALATION";
+  let stage: string = kind;
+  if (kind === "REMINDER") stage = "REMINDER:" + offsetBusinessDays;
+  if (kind === "ESCALATION")
+    stage = offsetBusinessDays === cadence.escalationAfterBusinessDays ? "PM_ESCALATION" : "LEAD_ESCALATION";
   return cadence.emailStages?.includes(stage) ? "EMAIL" : "IN_APP";
 }
 

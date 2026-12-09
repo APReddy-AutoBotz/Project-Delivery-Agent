@@ -51,6 +51,7 @@ type SchedulePreview = {
     scheduledAt: string;
     localAt: string;
     utcOffset: string;
+    channel?: "IN_APP" | "EMAIL";
   }>;
 };
 type Assessment = {
@@ -125,6 +126,7 @@ export function ProjectUpdates({
   const [requiredFactsText, setRequiredFactsText] = useState("");
   const [scheduledScanEnabled, setScheduledScanEnabled] = useState(false);
   const [reminderOffsets, setReminderOffsets] = useState("");
+  const [emailStages, setEmailStages] = useState<string[]>([]);
   const [escalationAfter, setEscalationAfter] = useState("0");
   const [escalationRecipient, setEscalationRecipient] = useState("");
   const [leadAfter, setLeadAfter] = useState("0");
@@ -168,6 +170,7 @@ export function ProjectUpdates({
       setRequiredFactsText("");
       setScheduledScanEnabled(false);
       setReminderOffsets("");
+      setEmailStages([]);
       setEscalationAfter("0");
       setEscalationRecipient("");
       setLeadAfter("0");
@@ -185,6 +188,7 @@ export function ProjectUpdates({
     );
     setScheduledScanEnabled(policy.scheduledScanEnabled);
     setReminderOffsets(policy.reminderBusinessDayOffsets.join(", "));
+    setEmailStages(policy.emailStages ?? []);
     setEscalationAfter(String(policy.escalationAfterBusinessDays));
     setEscalationRecipient(policy.escalationRecipientSubject ?? "");
     setLeadAfter(String(policy.leadEscalation?.afterBusinessDays ?? 0));
@@ -201,6 +205,16 @@ export function ProjectUpdates({
       ? { factType: line.trim(), label: "" }
       : { factType: line.slice(0, separator).trim(), label: line.slice(separator + 1).trim() };
   });
+
+  const draftReminderOffsets = reminderOffsets.trim() ? reminderOffsets.split(/[\s,]+/).map(Number) : [];
+  const stageOptions = [
+    { id: "REQUEST", label: "Initial request" },
+    ...[...new Set(draftReminderOffsets.filter((days) => Number.isInteger(days) && days >= 1 && days <= 90))]
+      .map((days) => ({ id: "REMINDER:" + days, label: "Reminder after " + days + (days === 1 ? " business day" : " business days") })),
+    ...(Number(escalationAfter) > 0 ? [{ id: "PM_ESCALATION", label: "PM escalation" }] : []),
+    ...(Number(leadAfter) > 0 ? [{ id: "LEAD_ESCALATION", label: "Team-lead escalation" }] : []),
+  ];
+  const draftEmailStages = stageOptions.map(({ id }) => id).filter((id) => emailStages.includes(id));
 
   async function savePolicy(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -230,14 +244,13 @@ export function ProjectUpdates({
         requiredFacts,
         responsibleSubject: owner.trim(),
         scheduledScanEnabled,
-        reminderBusinessDayOffsets: reminderOffsets.trim()
-          ? reminderOffsets.split(/[\s,]+/).map(Number)
-          : [],
+        reminderBusinessDayOffsets: draftReminderOffsets,
         escalationAfterBusinessDays: Number(escalationAfter),
         escalationRecipientSubject: Number(escalationAfter) > 0
           ? escalationRecipient.trim()
           : null,
         ...((leadEscalation || policyQuery.data?.leadEscalation) && { leadEscalation }),
+        ...((draftEmailStages.length > 0 || policyQuery.data?.emailStages) && { emailStages: draftEmailStages }),
         quietHoursStartLocal: quietStart.trim() || null,
         quietHoursEndLocal: quietEnd.trim() || null,
       };
@@ -248,8 +261,9 @@ export function ProjectUpdates({
       ), projectId);
       if (!current()) return;
       if (!saved || saved.revision !== draftRevision + 1 || Object.entries(payload).some(([field, value]) =>
-        field !== "expectedRevision" && field !== "requiredFacts" && field !== "leadEscalation" &&
+        field !== "expectedRevision" && field !== "requiredFacts" && field !== "leadEscalation" && field !== "emailStages" &&
         JSON.stringify(saved[field as keyof Policy]) !== JSON.stringify(value)) ||
+        JSON.stringify(saved.emailStages ?? []) !== JSON.stringify(draftEmailStages) ||
         saved.leadEscalation?.afterBusinessDays !== leadEscalation?.afterBusinessDays ||
         saved.leadEscalation?.recipientSubject !== leadEscalation?.recipientSubject ||
         saved.requiredFacts.length !== payload.requiredFacts.length || saved.requiredFacts.some((fact, index) =>
@@ -413,6 +427,7 @@ export function ProjectUpdates({
                     <strong>{event.kind}</strong>
                     {event.offsetBusinessDays > 0 ? ` · +${event.offsetBusinessDays} business days` : ""}
                     {" · "}{event.localAt} {schedulePreview.timeZone} (UTC{event.utcOffset})
+                    {" · "}{event.channel === "EMAIL" ? "Email" : "In app"}
                     {" · "}{event.scheduledAt} · {event.recipientSubject}
                   </li>
                 ))}
@@ -568,6 +583,23 @@ export function ProjectUpdates({
                 onChange={(event) => { if (!busy && !operation.current && isCurrentScope()) { setDraftDirty(true); setQuietEnd(event.target.value); } }}
               />
             </div>
+            <fieldset>
+              <legend>Email notifications by stage</legend>
+              {stageOptions.map(({ id, label }) => (
+                <label key={id} className="checkbox-field">
+                  <input type="checkbox" checked={emailStages.includes(id)} disabled={busy}
+                    onChange={(event) => {
+                      if (busy || operation.current || !isCurrentScope()) return;
+                      const checked = event.target.checked;
+                      setDraftDirty(true);
+                      setEmailStages((stages) => checked ? [...stages, id] : stages.filter((stage) => stage !== id));
+                    }}
+                  />
+                  {label}
+                </label>
+              ))}
+              <p>Stages left unchecked use in-app notifications.</p>
+            </fieldset>
             <label className="checkbox-field">
               <input
                 type="checkbox"

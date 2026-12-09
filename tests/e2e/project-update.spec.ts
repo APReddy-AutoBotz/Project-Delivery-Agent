@@ -475,6 +475,9 @@ test("E2E-ADM-002: an administrator previews revision-pinned reminders without d
   await page.getByLabel("Escalation recipient subject", { exact: true }).fill(projectManager);
   await page.getByLabel("Team-lead escalation after (business days, 0 disables)", { exact: true }).fill("5");
   await page.getByLabel("Team-lead escalation recipient subject", { exact: true }).fill(teamLead);
+  const channels = panel.getByRole("group", { name: "Email notifications by stage" });
+  await channels.getByLabel("Reminder after 2 business days", { exact: true }).check();
+  await channels.getByLabel("PM escalation", { exact: true }).check();
   await page.getByLabel("Quiet hours start (project local time)", { exact: true }).fill("22:00");
   await page.getByLabel("Quiet hours end (project local time)", { exact: true }).fill("07:00");
   const save = panel.getByRole("button", { name: "Save policy revision", exact: true });
@@ -518,6 +521,10 @@ test("E2E-ADM-002: an administrator previews revision-pinned reminders without d
     sourceTimeBasis: "PROJECT_CREATED_AT",
     logicalDueAt: assessment.obligation.dueAt,
   });
+  expect(schedule.events.map(({ offsetBusinessDays, channel }: { offsetBusinessDays: number; channel: string }) =>
+    [offsetBusinessDays, channel])).toEqual([
+    [0, "IN_APP"], [1, "IN_APP"], [2, "EMAIL"], [3, "EMAIL"], [5, "IN_APP"], [5, "IN_APP"], [5, "IN_APP"],
+  ]);
   expect(Date.parse(schedule.requestEligibleAt)).toBeGreaterThanOrEqual(
     Date.parse(schedule.logicalDueAt),
   );

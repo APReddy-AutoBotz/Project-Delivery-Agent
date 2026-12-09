@@ -40627,6 +40627,15 @@
                       "nullable": true,
                       "type": "string",
                       "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                    },
+                    "emailStages": {
+                      "maxItems": 11,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 20
+                      }
                     }
                   },
                   "required": [
@@ -41084,6 +41093,15 @@
                       "nullable": true,
                       "type": "string",
                       "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                    },
+                    "emailStages": {
+                      "maxItems": 11,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 20
+                      }
                     }
                   },
                   "required": [
@@ -41529,6 +41547,15 @@
                     "nullable": true,
                     "type": "string",
                     "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                  },
+                  "emailStages": {
+                    "maxItems": 11,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 20
+                    }
                   }
                 },
                 "required": [
@@ -59932,6 +59959,15 @@
                           "nullable": true,
                           "type": "string",
                           "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                        },
+                        "emailStages": {
+                          "maxItems": 11,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 20
+                          }
                         }
                       },
                       "required": [
@@ -61222,6 +61258,15 @@
                           "nullable": true,
                           "type": "string",
                           "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                        },
+                        "emailStages": {
+                          "maxItems": 11,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 20
+                          }
                         }
                       },
                       "required": [
@@ -63185,6 +63230,13 @@
                           "utcOffset": {
                             "type": "string",
                             "pattern": "^(?:[+-](?:0\\d|1[0-3]):[0-5]\\d|[+-]14:00)$"
+                          },
+                          "channel": {
+                            "type": "string",
+                            "enum": [
+                              "IN_APP",
+                              "EMAIL"
+                            ]
                           }
                         },
                         "required": [
