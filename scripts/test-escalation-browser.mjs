@@ -55,6 +55,22 @@ const env = { ...process.env, NODE_ENV: "development", AUTH_MODE: "development",
   APP_ORIGIN: "http://localhost:5174", INTERNAL_API_URL: "http://127.0.0.1:3002",
   ENCRYPTION_KEY: randomBytes(32).toString("base64"), SESSION_SECRET: randomBytes(48).toString("base64url"),
   SHADOW_MODE: "false" };
+// The synthetic rehearsal must not load the operator's Jira or AI profiles.
+const integrationSettings = new Set([
+  "CONNECTOR_TASK_KEYS_FILE",
+  "CREDENTIAL_KEYRING_FILE",
+  "CREDENTIAL_KEY_ID",
+  "JIRA_OAUTH_CLIENT_ID",
+  "JIRA_OAUTH_CLIENT_SECRET",
+  "JIRA_OAUTH_CLIENT_SECRET_FILE",
+  "PDAA_FORGE_JIRA_STAGING_FILE",
+  "PDAA_LEADERSHIP_DRAFT_FILE",
+  "PDAA_REPLY_INTERPRETATION_FILE",
+  "PDAA_REPLY_PROVIDER_CATALOG_FILE",
+]);
+for (const key of Object.keys(env)) {
+  if (integrationSettings.has(key.toUpperCase())) delete env[key];
+}
 const children = [], streams = [];
 let web;
 function start(args, name, cwd = process.cwd()) {
@@ -98,6 +114,8 @@ try {
   env.PROJECT_UPDATE_CAPTURE_FILE = privateFile("capture.json", fixture.configuration);
   env.PROJECT_UPDATE_ZONES_FILE = privateFile("zones.json", fixture.zones);
   env.PROJECT_UPDATE_TASK_KEYS_FILE = privateFile("task-keys.json",
+    { currentKeyId: "escalation-browser", keys: { "escalation-browser": randomBytes(32).toString("base64url") } });
+  env.CONNECTOR_TASK_KEYS_FILE = privateFile("connector-task-keys.json",
     { currentKeyId: "escalation-browser", keys: { "escalation-browser": randomBytes(32).toString("base64url") } });
   env.PROJECT_UPDATE_SERVICE_SUBJECT = fixture.service;
   env.CUSTOMER_ID = fixture.customerId;

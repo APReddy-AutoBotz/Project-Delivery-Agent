@@ -147,6 +147,14 @@ jobs:
           path: test-results/**/csv-reviewed-import.png
           if-no-files-found: error
       - name: Real saved PM escalation history browser proof
+        env:
+          # The fixture must start even when the parent shell has external integration settings.
+          CREDENTIAL_KEYRING_FILE: ./missing-atlas-connector-keyring.json
+          JIRA_OAUTH_CLIENT_ID: unused-atlas-rehearsal-client
+          PDAA_FORGE_JIRA_STAGING_FILE: ./missing-atlas-forge-binding.json
+          PDAA_LEADERSHIP_DRAFT_FILE: ./missing-atlas-leadership-provider.json
+          PDAA_REPLY_INTERPRETATION_FILE: ./missing-atlas-reply-provider.json
+          PDAA_REPLY_PROVIDER_CATALOG_FILE: ./missing-atlas-reply-provider-catalog.json
         run: node scripts/local.mjs scripts/test-escalation-browser.mjs --hosted-foundation
       - name: Publish PM escalation history browser proof
         uses: actions/upload-artifact@v4

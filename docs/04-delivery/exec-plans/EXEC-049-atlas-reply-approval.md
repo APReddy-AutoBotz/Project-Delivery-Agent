@@ -415,3 +415,13 @@ Compare the profile evidence and verify identical application image references.
 
 The synthetic settings are supplied by the acceptance harness. Pilot
 measurements remain open under STORY-038.
+
+## Keep event rehearsals isolated
+
+For STORY-038, AC-PRO-001 and NFR-PRV-003, launch the synthetic Atlas API
+without inherited Jira OAuth, Forge staging or external AI provider settings.
+Use fresh rehearsal keys for connector authentication and encryption. The
+rehearsal still uses the existing simulated Jira, owner reply, and leadership
+paths. The hosted browser step supplies invalid external settings to its
+parent process and runs the existing walkthrough against the isolated child.
+Revert the harness and workflow changes together to roll back.
