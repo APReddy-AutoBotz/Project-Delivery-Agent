@@ -191,7 +191,26 @@ absolute deadline that cancels the connection. The release-scale SMTP
 configuration test accepted 200 named mappings. Customer deployment and
 complete recovery validation remain pending.
 
-## Completion summary
+## Engagement acceptance evidence
 
-Issue #9 remains open while delivery, channel configuration and customer
-activation evidence are pending.
+| Criterion | Executed coverage |
+| --- | --- |
+| AC-HLT-001, AC-UPD-001 | The saved stale assessment creates an open obligation and a preview with the project, current source-authorized position and exact missing facts. [Freshness acceptance](../../05-quality/FRESHNESS_COMPLETENESS_ACCEPTANCE.md) |
+| AC-UPD-002 | The signed API task on a fresh synthetic database sends one SMTP envelope to the configured owner even when the PM has an approved mailbox. The link belongs to the owner. With only the PM mapped, the due owner request defers with `EMAIL_GATE_CLOSED`, zero relay connections and no invitation. [Signed task and relay evidence](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/396) |
+| AC-UPD-003, AC-UPD-004 | The HTTP path denies expired, invalid and wrong-recipient invitations. The authorized owner's free-text response produces scoped proposed facts and waits for human review. [Secure invitation and reply evidence](../../05-quality/ATLAS_RELEASE_EVIDENCE.md#secure-invitation-and-reply-proposal-acceptance) |
+| AC-UPD-006, AC-UPD-007 | Confirmation commits fact satisfaction and suppression together, including during delayed or failed comment handling. The worker checks for completion again before sending. The recipient calendar defers quiet-hour reminders and records the reason. [Confirmation and recovery](../../05-quality/ATLAS_RELEASE_EVIDENCE.md#confirmation-and-engagement-recovery) · [Cadence validation](../../05-quality/PROJECT_UPDATE_CADENCE_VALIDATION.md) |
+| AC-UPD-008 | The hosted native cases verify staged predecessor waits and PM scope. A signed task through the local API issued the pending PM invitation after two recorded reminders and a captured owner escalation. The PM received the original request, both reminders, the missing forecast and the 15-day schedule impact. A second task produced zero additional captures. The hosted browser opened the protected history and withheld revoked source content. [Hosted engagement jobs](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/48291619913/job/148260627237) |
+| AC-UPD-009 | The hosted native cases verify a corrected PM reply, a team lead's configured choice, reviewer authority, and denial after grant revocation. The signed SMTP rehearsal delivers a secure link. Shadow suppresses delivery, a definitive temporary failure retries the same invitation with at most three handoffs, and lost acknowledgement records an unresolved outcome with an audit link and no later send. [Role and delivery checks](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/48291619913/job/148260627237) · [Relay and retry rehearsal](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/396) |
+| AC-UPD-010, AC-ADM-002 | The hosted browser saves and previews stage delays, named recipients, IANA zones, weekday and quiet-hour settings, and independent in-app or email channels. The API rejects an invalid zone. The native FAIL-011 case confirms one fact from a PM escalation reply and suppresses its future reminders while preserving the lead follow-up for the remaining fact. [Browser and native evidence](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/48291619913/job/148260627237) |
+| AC-WFL-001 | The native restart rehearsal stops Graphile workers before dispatch and after a committed capture. A replacement drains the original jobs with one capture and consistent obligation history. A separately restarted API returns the original approval receipt with one recorded simulated comment. The SMTP rehearsal verifies a durable handoff receipt and quarantine after an ambiguous outcome. [Workflow restart evidence](../../05-quality/ATLAS_RELEASE_EVIDENCE.md#confirmation-and-engagement-recovery) · [SMTP handoff evidence](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/396) |
+
+The merge `fbf450d4a5ba18f0baeac3a2d937fd7ce07606e9` preserves the
+independently approved candidate tree. Both exact candidate workflows passed,
+including 338 browser checks, 51 clean and repeat migrations, and the
+packaged notification configuration with default shadow. The customer
+supplies a private HTTPS ingress and approves the relay, sender and recipient
+mapping before activating email. Customer inbox delivery is a deployment check.
+[Candidate Foundation](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/48291619913) ·
+[Candidate Documentation](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/48291620200) ·
+[Main Foundation](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/48297355254) ·
+[Main Documentation](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/48297355595)

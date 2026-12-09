@@ -1,5 +1,17 @@
 # Document Control
 
+## STORY-016 through STORY-019 update engagement software acceptance, 2026-12-09
+
+Under the Product Owner's existing controller delegation, accept the update
+obligation, contextual request, secure response and escalation software for
+Issue #9. The [criterion evidence](../04-delivery/exec-plans/EXEC-075-update-notification-channels.md#engagement-acceptance-evidence)
+covers the original request and escalation history, signed notification
+delivery and recovery, and fact-specific reminder suppression. This decision
+takes effect after the implementation merge passes its main checks and the
+acceptance record passes independent review, required checks and verified
+merge. Live SMTP activation and the other customer release gates require
+their own evidence.
+
 ## STORY-006 connector contract software acceptance, 2026-12-07
 
 Under the Product Owner's existing controller delegation, accept STORY-006

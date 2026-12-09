@@ -300,13 +300,16 @@ tests:
   - docs/05-quality/ATLAS_RELEASE_EVIDENCE.md
 - id: E2E-ESC-008
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-UPD-008
   specification: docs/04-delivery/ACCEPTANCE_CRITERIA.md
   behavior: After the configured unanswered stages, the PM receives the original request, reminder history, missing
     facts and project impact.
-  evidence: []
+  evidence:
+  - tests/project-update-engagement.integration.test.ts
+  - tests/escalation-browser/escalation-history.spec.ts
+  - docs/04-delivery/exec-plans/EXEC-075-update-notification-channels.md
 - id: INT-ESC-001
   release: R1
   status: implemented
@@ -464,7 +467,7 @@ tests:
   - docs/05-quality/ATLAS_RELEASE_EVIDENCE.md
 - id: E2E-UPD-009
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-UPD-009
   specification: docs/04-delivery/ACCEPTANCE_CRITERIA.md
@@ -472,7 +475,11 @@ tests:
     response through recipient-bound authenticated access. Another user or expired link is denied. Approved email
     notification includes the secure route; shadow suppresses sends and ambiguous delivery outcomes require safe
     recovery.
-  evidence: []
+  evidence:
+  - tests/project-update-engagement.integration.test.ts
+  - tests/update-invitation-http.integration.test.ts
+  - tests/e2e/project-update-response.spec.ts
+  - docs/04-delivery/exec-plans/EXEC-075-update-notification-channels.md
 - id: FAIL-001
   release: R1
   status: implemented
@@ -590,14 +597,16 @@ tests:
   - tests/project-update-engagement.integration.test.ts
 - id: FAIL-011
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-UPD-010
   specification: docs/05-quality/FAILURE_AND_RECOVERY_TESTS.md
   behavior: An authorized administrator sets stage delays/recipients/channels; weekday and quiet-hour scheduling
     uses valid IANA time zones. A response after escalation suppresses future satisfied-fact reminders; invalid
     time zones are rejected.
-  evidence: []
+  evidence:
+  - tests/project-update-engagement.integration.test.ts
+  - docs/04-delivery/exec-plans/EXEC-075-update-notification-channels.md
 - id: FAIL-012
   release: R1
   status: implemented
@@ -686,7 +695,7 @@ tests:
   - docs/05-quality/ATLAS_RELEASE_EVIDENCE.md
 - id: FAIL-020
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-UPD-009
   specification: docs/05-quality/FAILURE_AND_RECOVERY_TESTS.md
@@ -694,10 +703,12 @@ tests:
     response through recipient-bound authenticated access. Another user or expired link is denied. Approved email
     notification includes the secure route; shadow suppresses sends and ambiguous delivery outcomes require safe
     recovery.
-  evidence: []
+  evidence:
+  - tests/project-update-engagement.integration.test.ts
+  - docs/04-delivery/exec-plans/EXEC-075-update-notification-channels.md
 - id: FAIL-021
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-UPD-009
   specification: docs/05-quality/FAILURE_AND_RECOVERY_TESTS.md
@@ -705,10 +716,13 @@ tests:
     response through recipient-bound authenticated access. Another user or expired link is denied. Approved email
     notification includes the secure route; shadow suppresses sends and ambiguous delivery outcomes require safe
     recovery.
-  evidence: []
+  evidence:
+  - tests/project-update-engagement.integration.test.ts
+  - scripts/acceptance/update-engagement-storage.mjs
+  - docs/04-delivery/exec-plans/EXEC-075-update-notification-channels.md
 - id: FAIL-022
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-UPD-009
   specification: docs/05-quality/FAILURE_AND_RECOVERY_TESTS.md
@@ -716,17 +730,21 @@ tests:
     response through recipient-bound authenticated access. Another user or expired link is denied. Approved email
     notification includes the secure route; shadow suppresses sends and ambiguous delivery outcomes require safe
     recovery.
-  evidence: []
+  evidence:
+  - docs/04-delivery/exec-plans/EXEC-075-update-notification-channels.md
 - id: FAIL-023
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-UPD-010
   specification: docs/05-quality/FAILURE_AND_RECOVERY_TESTS.md
   behavior: An authorized administrator sets stage delays/recipients/channels; weekday and quiet-hour scheduling
     uses valid IANA time zones. A response after escalation suppresses future satisfied-fact reminders; invalid
     time zones are rejected.
-  evidence: []
+  evidence:
+  - tests/project-update-zone-config.test.ts
+  - tests/e2e/project-update.spec.ts
+  - docs/04-delivery/exec-plans/EXEC-075-update-notification-channels.md
 - id: FAIL-024
   release: R1
   status: implemented
@@ -1309,13 +1327,15 @@ tests:
   - tests/escalation-browser/atlas-approval.spec.ts
 - id: INT-UPD-002
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-UPD-002
   specification: docs/04-delivery/ACCEPTANCE_CRITERIA.md
   behavior: The initial request is sent only to the configured responsible owner unless policy names additional
     recipients.
-  evidence: []
+  evidence:
+  - tests/project-update-engagement.integration.test.ts
+  - docs/04-delivery/exec-plans/EXEC-075-update-notification-channels.md
 - id: INT-UPD-006
   release: R1
   status: implemented
@@ -1814,14 +1834,18 @@ tests:
   - docs/05-quality/ATLAS_RELEASE_EVIDENCE.md
 - id: UNIT-UPD-010
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-UPD-010
   specification: docs/04-delivery/ACCEPTANCE_CRITERIA.md
   behavior: An authorized administrator sets stage delays/recipients/channels; weekday and quiet-hour scheduling
     uses valid IANA time zones. A response after escalation suppresses future satisfied-fact reminders; invalid
     time zones are rejected.
-  evidence: []
+  evidence:
+  - tests/project-update-schedule.test.ts
+  - tests/project-update-recipient-schedule.test.ts
+  - tests/project-update-zone-config.test.ts
+  - docs/04-delivery/exec-plans/EXEC-075-update-notification-channels.md
 - id: INT-HLT-002
   release: R1
   status: implemented

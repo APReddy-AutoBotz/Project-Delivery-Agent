@@ -1,17 +1,18 @@
 # Implementation Status
 
-Updated: 2026-12-08
+Updated: 2026-12-09
 
 ## Accepted implementation completion
 
 | Release | Accepted merged stories | Total approved stories | Completion |
 | ------- | ----------------------: | ---------------------: | ---------: |
 | R0      |                       3 |                      5 |        60% |
-| R1      |                      20 |                     33 |      60.6% |
-| Total   |                      23 |                     38 |      60.5% |
+| R1      |                      24 |                     33 |      72.7% |
+| Total   |                      27 |                     38 |      71.1% |
 
 These counts reflect the accepted-story registry, including the
 [STORY-006 connector contract record](exec-plans/EXEC-051-atlas-comment-attempt-recovery.md#connector-comment-write-contract),
+the [STORY-016 through STORY-019 engagement record](exec-plans/EXEC-075-update-notification-channels.md#engagement-acceptance-evidence),
 [STORY-030 project and portfolio views record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#project-and-portfolio-views-acceptance),
 the [STORY-031 snapshot record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#versioned-report-software-acceptance),
 the [STORY-032 PowerPoint record](../05-quality/ATLAS_RELEASE_EVIDENCE.md#selected-project-powerpoint-software-acceptance),
