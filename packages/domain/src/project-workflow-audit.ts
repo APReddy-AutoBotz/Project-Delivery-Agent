@@ -88,6 +88,10 @@ export const projectWorkflowAuditPageSchema = z.strictObject({
       id: z.uuid(),
       outcome: z.enum(["PAGE_COMMITTED", "CURSOR_RESET"]),
     }).optional(),
+    emailHandoff: z.strictObject({
+      outboxId: z.uuid(),
+      outcome: z.enum(["ACCEPTED", "REJECTED", "UNKNOWN", "BLOCKED"]),
+    }).optional(),
   })).max(projectReportAuditPageSize),
 });
 export type ProjectWorkflowAuditPage = z.infer<typeof projectWorkflowAuditPageSchema>;

@@ -224,6 +224,10 @@ it.each(["ACCEPTED", "UNKNOWN"] as const)("TR-MSG-001: the engagement worker set
   });
   const history = await db.projectUpdateDispatchAttempt.findMany({ where: { ...scope, outboxId } });
   expect(history.map(({ event }) => event).sort()).toEqual(["ENQUEUED", "CLAIMED", "HANDED_OFF", state].sort());
+  const audit = await updates.projectWorkflowAudit(admin, projectId, {
+    event: state === "SENT" ? "project_update.stage.sent" : "project_update.stage.handoff_unverified",
+  });
+  expect(audit.entries).toContainEqual(expect.objectContaining({ emailHandoff: { outboxId, outcome } }));
   const view = await updates.invitation(owner, locator);
   const response = await updates.submitResponse(owner, locator,
     { text: "Synthetic reply after the email handoff.", idempotencyKey: randomUUID() }, randomUUID());
@@ -2223,9 +2227,11 @@ it("processes SHADOW under the API role, records a fenced suppression, and perfo
   } finally { network.mockRestore(); }
 });
 
-it("INT-APP-006: a scoped notification shadow suppresses a due capture", async () => {
+it.each(["CAPTURE", "EMAIL"] as const)("INT-APP-006: SMTP shadow suppresses the due %s stage", async (mode) => {
   const f = await captureFixture();
-  const active = (await f.capture.activateEngagement(f.admin, f.projectId, 1, randomUUID()))!;
+  const policyRevision = mode === "EMAIL" ? (await f.capture.setPolicy(f.admin, f.projectId,
+    { ...f.change, expectedRevision: 1, emailStages: ["REQUEST"] }, randomUUID())).revision : 1;
+  const active = (await f.capture.activateEngagement(f.admin, f.projectId, policyRevision, randomUUID()))!;
   const controls = new DatabaseOutboundShadow(apiDatabase as never, f.admin.customerId);
   const operator: Actor = { customerId: f.admin.customerId, subject: "shadow-operator", roles: ["system_admin"] };
   const { revision, ...initial } = await controls.read();
@@ -2235,12 +2241,15 @@ it("INT-APP-006: a scoped notification shadow suppresses a due capture", async (
   expect(await controls.save(operator, command, correlationId)).toMatchObject({
     state: "SAVED", policy: { connectors: ["smtp"], revision: revision + 1 },
   });
+  const send = vi.fn(async () => "ACCEPTED" as const);
   const shadowed = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
     () => ({ globalShadowMode: "false", configuration: f.configuration }), false,
-    undefined, undefined, null, controls);
+    undefined, undefined, null, controls, { hasRecipient: () => true, send });
   try {
     expect(await processOnBusinessDay(shadowed)).toBe(1);
     const request = (await stages(active.engagementId)).find(stage => stage.kind === "REQUEST")!;
+    expect(request.mode).toBe(mode);
+    expect(send).not.toHaveBeenCalled();
     expect(await db.projectUpdateOutbox.findFirst({ where: { stageId: request.id } }))
       .toMatchObject({ state: "SUPPRESSED", reason: "SHADOW_MODE", handoffAt: null });
     expect((await shadowed.latest(f.admin, f.projectId))?.obligation?.id).toBe(active.obligationId);

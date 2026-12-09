@@ -4185,12 +4185,13 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           ELSE detail->>'projectId'=${projectId}
         END`;
       type AuditEntry = z.input<typeof projectWorkflowAuditPageSchema.shape.entries.element>;
-      type AuditRow = Omit<AuditEntry, "occurredAt" | "workerJobId" | "connectorJob" | "engagementChange"> & {
+      type AuditRow = Omit<AuditEntry, "occurredAt" | "workerJobId" | "connectorJob" | "engagementChange" | "emailHandoff"> & {
         occurredAt: Date;
         workerJobId: string | null;
         connectorJob: { id: string; outcome: "PAGE_COMMITTED" | "CURSOR_RESET" } | null;
         connectorActorKind: "service" | "worker" | null;
         engagementChange: AuditEntry["engagementChange"] | null;
+        emailHandoff: AuditEntry["emailHandoff"] | null;
       };
       const page = await this.readProjectAuditPage<AuditRow>(tx, current.customerId, projectId,
         parsed.data, [...projectWorkflowAuditEvents], { filter, projectScope, projection: Prisma.sql`
@@ -4200,12 +4201,15 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
             THEN jsonb_build_object('id', detail->>'jobId', 'outcome', detail->>'outcome') END AS "connectorJob",
           CASE WHEN event=${projectUpdateEngagementControlEvent}
             THEN jsonb_strip_nulls(jsonb_build_object('action', detail->>'action', 'reason', detail->>'reason',
-              'delegateSubject', detail->>'delegateSubject')) END AS "engagementChange"
+              'delegateSubject', detail->>'delegateSubject')) END AS "engagementChange",
+          CASE WHEN event IN ('project_update.stage.sent','project_update.stage.handoff_unverified')
+            THEN jsonb_build_object('outboxId',detail->>'outboxId','outcome',detail->>'outcome') END AS "emailHandoff"
         ` });
       return projectWorkflowAuditPageSchema.parse({
-        ...page, entries: page.entries.map(({ workerJobId, connectorJob, connectorActorKind, engagementChange, ...entry }) => {
+        ...page, entries: page.entries.map(({ workerJobId, connectorJob, connectorActorKind, engagementChange, emailHandoff, ...entry }) => {
           if (connectorJob && connectorActorKind) return { ...entry, actorKind: connectorActorKind, connectorJob };
-          if (workerJobId !== null) return { ...entry, actorKind: "worker", workerJobId };
+          if (workerJobId !== null) return { ...entry, actorKind: "worker", workerJobId, ...(emailHandoff && { emailHandoff }) };
+          if (emailHandoff) return { ...entry, actorKind: "service", emailHandoff };
           if (engagementChange) return { ...entry, actorKind: "human", engagementChange };
           if (aiAssistedWorkflowAuditEvents.has(entry.event)) return { ...entry, actorKind: "human", aiAssisted: true };
           if (humanWorkflowAuditEvents.has(entry.event)) return { ...entry, actorKind: "human" };
@@ -5139,8 +5143,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
           JOIN public."ProjectUpdateOutbox" o ON o."customerId"=s."customerId" AND o."projectId"=s."projectId" AND o."stageId"=s.id
           LEFT JOIN public."ProjectUpdateCapturedRequest" r ON r."customerId"=s."customerId" AND r."projectId"=s."projectId" AND r."stageId"=s.id
           WHERE s."customerId"=$1::uuid AND s."projectId"=$2::uuid AND s."engagementId"=$3::uuid
-            AND (s.mode='EMAIL' OR o.state IN ('UNKNOWN','HANDED_OFF','SENT')
-              OR (s.generation=$4 AND s.mode='CAPTURE' AND (
+            AND (o.state IN ('UNKNOWN','HANDED_OFF','SENT')
+              OR (s.generation=$4 AND s.mode IN ('CAPTURE','EMAIL') AND (
                 o.state='CLAIMED' OR r."issuanceEpoch"=$5::uuid
                 OR (o.state='READY' AND NOT EXISTS (
                   SELECT 1 FROM public."AuditEvent" birth WHERE birth.id=s."auditEventId"
@@ -5163,7 +5167,8 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       if (changed !== 1) throw new ProjectUpdateError("CONFLICT");
       engagement.generation += 1;
       for (const plan of schedule.plans)
-        await this.insertStage(tx, current, projectId, engagement, plan, prepared.source.remainingFactTypes, auditId, null, "CAPTURE");
+        await this.insertStage(tx, current, projectId, engagement, plan, prepared.source.remainingFactTypes, auditId, null,
+          this.notificationStageMode(policy, plan, "CAPTURE"));
       return { projectId, engagementId: engagement.id, obligationId: engagement.obligationId,
         policyRevision: policy.revision, mode: "CAPTURE", stageCount: schedule.plans.length,
         remainingFactTypes: prepared.source.remainingFactTypes, configurationActions: schedule.configurationActions };

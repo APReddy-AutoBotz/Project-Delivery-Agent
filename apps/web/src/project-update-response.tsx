@@ -531,7 +531,7 @@ export function ProjectUpdateCaptureHistory({ projectId, request, pmoAdmin, admi
         body: JSON.stringify({ expectedPolicyRevision: data.engagement.policyRevision,
           expectedEngagementGeneration: data.engagement.generation }) });
       if (!current()) return;
-      setMessage("Capture generation approved. Requests will be prepared after current access and evidence checks.");
+      setMessage("Notification generation approved. Requests will be prepared after current access and evidence checks.");
       await queryClient.invalidateQueries({ queryKey: ["project-update-capture-history", projectId, admissionScope] });
     } catch { if (current()) setMessage("Capture could not be approved. Refresh the policy and capture history before retrying."); }
     finally { setBusy(false); }
@@ -629,7 +629,7 @@ export function ProjectUpdateCaptureHistory({ projectId, request, pmoAdmin, admi
         <div className="actions">
           {cursor && <Button onClick={() => { if (current()) setCursor(null); }}>Newest requests</Button>}
           {data.nextCursor && <Button onClick={() => { if (current()) setCursor(data.nextCursor); }}>Older requests</Button>}
-          {pmoAdmin && canApprove && <Button disabled={busy} onClick={approveCapture}>Approve a new capture generation</Button>}
+          {pmoAdmin && canApprove && <Button disabled={busy} onClick={approveCapture}>Approve notifications for a new generation</Button>}
         </div>
       </>}
     {message && <Message>{message}</Message>}

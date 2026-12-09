@@ -99,7 +99,7 @@ alone cannot enable issuance. PMO approval of a new capture generation remains a
 separate application action.
 
 Optionally set `responseChoices` to one to 12 distinct single-line replies
-of 200 characters or fewer. Current authorized owners can select one or
+of 200 characters or fewer. Current authorized recipients can select one or
 write their own response, including when correcting an earlier reply. A
 selection records the configured wording as unconfirmed and uses the same
 access, retention and review rules as free text. Update the mounted configuration
@@ -112,6 +112,41 @@ and records an immutable audit. Existing invitation links and response retries
 become invalid. After any rotation, obtain status again and update the mounted
 configuration before explicit enable. A PMO must explicitly replace pending
 stages from the prior epoch to create a fresh request; prior receipts remain.
+
+## Email update notifications
+
+Add `-f deploy/customer/update-email.yaml` alongside the capture overlay
+after the customer approves the relay, sender and recipient mapping. Set
+`PDAA_UPDATE_SMTP_FILE` to the absolute host path of the operator-controlled
+secret file. The overlay mounts the file only in the API.
+
+```json
+{
+  "customerId": "10000000-0000-4000-8000-000000000001",
+  "host": "smtp.example.invalid",
+  "port": 587,
+  "encryption": "STARTTLS",
+  "from": "delivery-updates@example.invalid",
+  "recipients": [
+    { "subject": "configured-owner-subject", "address": "configured-owner@example.invalid" }
+  ]
+}
+```
+
+Use `TLS` for implicit TLS. Add an `authentication` object with `username` and
+`password` when the relay requires credentials. The API verifies the relay
+certificate. Configure the approved HTTPS application origin and match each
+recipient's current identity subject to one approved mailbox. Keep the file
+outside Git. The cadence editor selects email for individual stages.
+Existing in-app stages use the capture path.
+
+The workflow audit records relay acceptance or an unresolved handoff. To
+investigate uncertainty, search the approved relay logs with the audit
+outbox ID using the Message-ID format
+`<update-{outboxId}@{application-origin-host}>`. The worker quarantines an
+expired handoff and never resends that attempt. The authenticated recipient
+can still use an active invitation. Use installation or project shadow to
+stop further mail while investigating.
 
 ## Scheduled management drafts
 
