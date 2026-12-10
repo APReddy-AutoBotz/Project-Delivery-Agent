@@ -1268,7 +1268,7 @@ tests:
   - docs/05-quality/CANONICAL_PROJECT_VALIDATION.md
 - id: INT-PRV-002
   release: R1
-  status: planned
+  status: implemented
   acceptance_criteria:
   - AC-PRV-002
   specification: docs/04-delivery/ACCEPTANCE_CRITERIA.md
@@ -1277,9 +1277,14 @@ tests:
     no unauthorized content reappears from embeddings.
   evidence:
   - tests/csv-reviewed-import-api-role.integration.test.ts
+  - tests/canonical-project.integration.test.ts
+  - tests/database.integration.test.ts
+  - tests/project-evidence.integration.test.ts
+  - tests/project-facts.integration.test.ts
+  - tests/project-update-engagement.integration.test.ts
   - scripts/acceptance/ingestion-assurance-upgrade.mjs
   - scripts/acceptance/ingestion-role-bootstrap.mjs
-  - "Partial coverage only: audited ingestion policy revisions, restricted-role denials, populated upgrade and guard ACL reconstruction. Complete retention by data class remains planned."
+  - docs/05-quality/ATLAS_RELEASE_EVIDENCE.md
 - id: INT-QA-008
   release: R1
   status: implemented

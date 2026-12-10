@@ -109,6 +109,30 @@ handling Jira comments admitted as source evidence under OD-014. Any future
 registered tool also requires schema, scope, action and audit enforcement.
 [Main scheduled Jira case](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/48160592096/job/147811786371).
 
+## Retention by data class
+
+INT-PRV-002 covers configured retention and source revalidation for AC-PRV-002
+in the shipped reference configuration. The cases use synthetic data.
+
+| Data or boundary | Verified behavior |
+| --- | --- |
+| Operational content | Ingestion proposal retention is configurable and records policy revisions. Project report bodies expire on their saved deadline, and the customer-scoped worker records the purge while preserving the report audit. [Ingestion policy test](../../tests/csv-reviewed-import-api-role.integration.test.ts) · [Report retention test](../../tests/canonical-project.integration.test.ts) |
+| Evidence | Expired original human wording is withheld before cleanup. The worker removes the original text and records the batch. The evidence identity and immutable metadata remain available according to source access. [Evidence retention test](../../tests/project-facts.integration.test.ts) |
+| AI activity | The configured deadline withholds expired AI activity audit, and the worker removes only eligible rows for its installation. The test keeps the material Jira decision and another customer's record. The packaged backup and restore preserve the configured provider deadlines. [AI retention test](../../tests/project-update-engagement.integration.test.ts) · [Packaged acceptance](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/48430747823/job/148756686108) |
+| Material audit | Scoped audit searches use an API database role without update or delete grants on the audit table. The append-only table guard also denies changes to material entries. Cleanup history is limited to the installed customer. [Database tests](../../tests/database.integration.test.ts) |
+| Source removal | With revoked, deleted or unverifiable source evidence, the history omits source content. Reading or replaying the saved assessment withholds its result and requires revalidation. [Source revalidation test](../../tests/project-evidence.integration.test.ts) |
+
+The application provisions pgvector. The shipped claim and report readers use
+the structured evidence and scope checks exercised above. Embedding persistence
+and retrieval are absent from those readers. Customer backup and export
+retention follows the operator's policy.
+
+The candidate job verified the retention cases on the reviewed merge tree.
+[PR #408](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/pull/408) ·
+[Candidate native and browser checks](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/48430747823/job/148756686003) ·
+[Main Foundation checks](https://github.com/APReddy-AutoBotz/Project-Delivery-Agent/actions/runs/48436245178) ·
+[Configure retention and check cleanup](../04-delivery/exec-plans/EXEC-074-scheduled-ingestion-retention.md#configure-retention-and-check-cleanup)
+
 ## Secure invitation and reply proposal acceptance
 
 AC-UPD-003 and AC-UPD-004 use existing hosted evidence. The API denies
