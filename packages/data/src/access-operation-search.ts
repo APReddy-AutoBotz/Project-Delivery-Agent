@@ -67,7 +67,9 @@ export class DatabaseAccessOperationSearchRepository implements AccessOperationS
              FROM public."AuditEvent"
              WHERE "customerId"=$1::uuid AND event COLLATE "C" IN ('access.granted','access.revoked')
                AND event COLLATE "C" = selected.event COLLATE "C"
-               AND "occurredAt">=$2::timestamp AND "occurredAt"<$3::timestamp${actorPredicate}${cursorPredicate}
+               AND "occurredAt">=$2::timestamp AND "occurredAt"<$3::timestamp
+               AND (NOT (detail ? 'identityRetentionDeadlineMs') OR
+                 (detail->'identityRetentionDeadlineMs') > to_jsonb(extract(epoch FROM statement_timestamp()) * 1000))${actorPredicate}${cursorPredicate}
              ORDER BY "occurredAt" DESC, id DESC LIMIT 31
            ) AS page
            WHERE $4::text IS NULL OR selected.event COLLATE "C" = $4::text COLLATE "C"

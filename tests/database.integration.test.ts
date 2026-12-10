@@ -15,6 +15,7 @@ import {
 } from "../packages/platform/dist/index.js";
 import { createApp } from "../apps/api/dist/app.js";
 import type { Actor, Grant } from "../packages/domain/src/index.js";
+import { jiraCommentDecisionEvent } from "../packages/domain/src/jira-comment-review.js";
 import { verifyAccessOperationProcessRecovery } from "../scripts/acceptance/access-operation-search-recovery.mjs";
 
 const url = process.env.PDAA_DATABASE_URL!;
@@ -492,13 +493,13 @@ describe("Real database and HTTP foundation boundaries", () => {
     // Exercise each HTTP repository read inside a real restricted-role transaction.
     let roleReads = 0;
     const restrictedRepository = new DatabaseProjectRepository({
-      auditEvent: { findMany: (args: Parameters<typeof db.auditEvent.findMany>[0]) => db.$transaction(async (tx) => {
+      $queryRaw: (query: TemplateStringsArray, ...parameters: unknown[]) => db.$transaction(async (tx) => {
         await tx.$executeRawUnsafe("SET LOCAL ROLE pdaa_api");
         const [principal] = await tx.$queryRaw<{ role: string }[]>`SELECT current_user AS role`;
         expect(principal?.role).toBe("pdaa_api");
         roleReads++;
-        return tx.auditEvent.findMany(args);
-      }) },
+        return tx.$queryRaw(query, ...parameters);
+      }),
     } as unknown as typeof db);
     const isolated = await createApp(isolatedConfig, restrictedRepository, isolatedIdentity);
     try {
@@ -519,6 +520,82 @@ describe("Real database and HTTP foundation boundaries", () => {
       expect(roleReads).toBe(2);
     } finally { await isolated.app.close(); }
     expect(await snapshot()).toEqual(before);
+  });
+  it("INT-PRV-002: expires identity audit without changing grants or decisions", async () => {
+    const customer = randomUUID(), otherCustomer = randomUUID(), portfolio = randomUUID();
+    const subject = "identity-retention-operator";
+    const admin: Actor = { customerId: customer, subject, roles: ["system_admin"] };
+    const now = new Date(), previous = new Date(now.getTime() - 7_200_000);
+    const grant = { customerId: customer, subject, scopeType: "portfolio" as const, scopeId: portfolio, role: "pmo_admin" as const };
+    await db.customer.createMany({ data: [customer, otherCustomer].map((id) => ({ id, name: "Synthetic identity retention" })) });
+    await db.portfolio.create({ data: { id: portfolio, customerId: customer, name: "Synthetic access scope" } });
+    await db.accessGrant.create({ data: grant });
+    const row = (event: string, occurredAt: Date = previous, customerId = customer) => ({
+      id: randomUUID(), customerId, actor: subject, event, occurredAt, correlationId: randomUUID(),
+      detail: { actorKind: "human", identityRetentionDeadlineMs: 1 },
+    });
+    const legacy = await db.auditEvent.create({ data: row("access.granted") });
+    const expired = ["auth.oidc.verified", "auth.development.issued", "auth.application.sign_out_requested",
+      "access.granted", "access.revoked"].map((event) => row(event));
+    const fresh = row("access.revoked", now);
+    const other = row("access.granted", previous, otherCustomer);
+    const material = row(jiraCommentDecisionEvent);
+    const retainedConfig = loadConfig({ ...process.env, IDENTITY_AUDIT_RETENTION_HOURS: "1" });
+    const retentionDb = createDatabase({
+      ...retainedConfig.database,
+      options: [retainedConfig.database.options, "-c TimeZone=Pacific/Auckland"].filter(Boolean).join(" "),
+    });
+    const beforeWrite = Date.now();
+    const stored = await retentionDb.$transaction(async (tx) => {
+      const [session] = await tx.$queryRaw<{ zone: string }[]>`SELECT current_setting('TimeZone') AS zone`;
+      expect(session?.zone).toBe("Pacific/Auckland");
+      const fixedSession = new DatabaseProjectRepository(tx as unknown as typeof db);
+      const correlationId = randomUUID();
+      await fixedSession.recordSignOut(admin, correlationId);
+      const [written] = await tx.$queryRaw<{ occurredMs: number; deadlineMs: number }[]>`
+        SELECT (extract(epoch FROM ("occurredAt" AT TIME ZONE 'UTC')) * 1000)::float8 AS "occurredMs",
+          (detail->>'identityRetentionDeadlineMs')::float8 AS "deadlineMs"
+        FROM public."AuditEvent" WHERE "customerId"=${customer}::uuid AND "correlationId"=${correlationId}`;
+      expect(written?.occurredMs).toBeGreaterThanOrEqual(beforeWrite - 1000);
+      expect(written?.occurredMs).toBeLessThanOrEqual(Date.now() + 1000);
+      expect(written?.deadlineMs).toBe(written!.occurredMs + 3_600_000);
+      return tx.auditEvent.createManyAndReturn({ data: [...expired, fresh, other, material] });
+    }).finally(() => retentionDb.$disconnect());
+    expect(legacy.detail).toEqual({ actorKind: "human" });
+    expect(stored.find((entry) => entry.id === material.id)?.detail).toEqual({ actorKind: "human" });
+    for (const entry of [...expired, fresh, other]) {
+      expect(stored.find((stored) => stored.id === entry.id)?.detail).toEqual({
+        actorKind: "human", identityRetentionDeadlineMs: entry.occurredAt.getTime() + 3_600_000,
+      });
+    }
+    const filters = {
+      from: new Date(now.getTime() - 10_800_000).toISOString(),
+      until: new Date(now.getTime() + 60_000).toISOString(),
+    };
+    const search = new DatabaseAccessOperationSearchRepository(db, createAccessOperationAdmission());
+    const visible = [fresh.id, legacy.id];
+    expect((await repository.listAccessOperations(admin)).map((entry) => entry.id)).toEqual(visible);
+    expect((await repository.listAudit(admin)).map((entry) => entry.id)).toEqual(visible);
+    expect((await search.search(admin, filters, null)).map((entry) => entry.id)).toEqual(visible);
+    const purge = (jobId: string) => db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET SESSION AUTHORIZATION "pdaa_worker"');
+      try {
+        const [batch] = await tx.$queryRaw<{ count: number }[]>`
+          SELECT public.purge_expired_identity_audit_events(${customer}::uuid,${jobId}::text) AS count`;
+        return batch?.count;
+      } finally { await tx.$executeRawUnsafe("RESET SESSION AUTHORIZATION"); }
+    });
+    expect(await purge("2510")).toBe(expired.length);
+    expect(await purge("2511")).toBe(0);
+    const surviving = await db.auditEvent.findMany({
+      where: { id: { in: [...expired, material, fresh, other, legacy].map((entry) => entry.id) } },
+      select: { id: true },
+    });
+    expect(surviving.map((entry) => entry.id).sort()).toEqual([material.id, fresh.id, other.id, legacy.id].sort());
+    expect(await db.accessGrant.count({ where: grant })).toBe(1);
+    expect(await repository.listScheduledRetentionRuns(admin)).toContainEqual(expect.objectContaining({
+      event: "identity.audit.retention_purged", workerJobId: "2510", counts: { purgedCount: expired.length },
+    }));
   });
   it("INT-PRV-002: projects only the installed customer's recent scheduled retention runs under the API role", async () => {
     const customerId = randomUUID();

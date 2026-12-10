@@ -248,6 +248,15 @@ The worker reports deleted batches under **Scheduled cleanup history**.
 Recorded deadlines and prior audit entries keep their saved retention.
 [AI audit retention and upgrade notes](../04-delivery/exec-plans/EXEC-074-scheduled-ingestion-retention.md#ai-activity-audit)
 
+## Identity audit retention
+
+Set `PDAA_IDENTITY_AUDIT_RETENTION_HOURS` to whole hours from 1 to 87600 in the
+customer Compose environment. The window applies to new sign-in, sign-out and
+grant or revocation audit records. Existing deadlines remain in effect after
+configuration changes. **Scheduled cleanup history** records the worker job and
+number of expired identity audit entries removed.
+[Identity audit retention and upgrade notes](../04-delivery/exec-plans/EXEC-074-scheduled-ingestion-retention.md#identity-audit-retention)
+
 ## XLSX source provisioning
 
 The `provision-xlsx` maintenance command uses the migration login against an

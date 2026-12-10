@@ -105,26 +105,24 @@ export class DatabaseProjectRepository implements ProjectRepository {
     mode: "oidc" | "development",
     correlationId: string,
   ) {
-    await this.recordAuthenticationEvent(actor,
+    await this.recordIdentityAudit(this.db, actor,
       mode === "oidc" ? "auth.oidc.verified" : "auth.development.issued", correlationId);
   }
   async recordSignOut(actor: Pick<Actor, "customerId" | "subject">, correlationId: string) {
-    await this.recordAuthenticationEvent(actor, "auth.application.sign_out_requested", correlationId);
+    await this.recordIdentityAudit(this.db, actor, "auth.application.sign_out_requested", correlationId);
   }
-  private async recordAuthenticationEvent(
+  private async recordIdentityAudit(
+    tx: Prisma.TransactionClient,
     actor: Pick<Actor, "customerId" | "subject">,
-    event: "auth.oidc.verified" | "auth.development.issued" | "auth.application.sign_out_requested",
+    event: "auth.oidc.verified" | "auth.development.issued" | "auth.application.sign_out_requested" | AccessOperation["event"],
     correlationId: string,
+    grant?: Omit<Grant, "role"> & Partial<Pick<Grant, "role">>,
   ) {
-    await this.db.auditEvent.create({
-      data: {
-        customerId: actor.customerId,
-        actor: actor.subject,
-        event,
-        correlationId,
-        detail: { actorKind: "human" },
-      },
-    });
+    const detail = JSON.stringify({ ...grant, actorKind: "human" });
+    await tx.$executeRaw`
+      INSERT INTO public."AuditEvent" (id,"customerId",actor,event,"correlationId",detail,"occurredAt")
+      VALUES (pg_catalog.gen_random_uuid(),${actor.customerId}::uuid,${actor.subject},${event},${correlationId},
+        ${detail}::jsonb,CURRENT_TIMESTAMP AT TIME ZONE 'UTC')`;
   }
   private async authorizeGrantTarget(
     tx: Prisma.TransactionClient,
@@ -183,15 +181,7 @@ export class DatabaseProjectRepository implements ProjectRepository {
         create: { ...key, role: grant.role },
         update: { role: grant.role },
       });
-      await tx.auditEvent.create({
-        data: {
-          customerId: actor.customerId,
-          actor: actor.subject,
-          event: "access.granted",
-          correlationId,
-          detail: { ...grant, actorKind: "human" },
-        },
-      });
+      await this.recordIdentityAudit(tx, actor, "access.granted", correlationId, grant);
     });
   }
   async revokeGrant(
@@ -204,15 +194,7 @@ export class DatabaseProjectRepository implements ProjectRepository {
       await tx.accessGrant.deleteMany({
         where: { customerId: actor.customerId, ...grant },
       });
-      await tx.auditEvent.create({
-        data: {
-          customerId: actor.customerId,
-          actor: actor.subject,
-          event: "access.revoked",
-          correlationId,
-          detail: { ...grant, actorKind: "human" },
-        },
-      });
+      await this.recordIdentityAudit(tx, actor, "access.revoked", correlationId, grant);
     });
   }
   async listAudit(actor: Actor) {
@@ -224,12 +206,12 @@ export class DatabaseProjectRepository implements ProjectRepository {
     // This role is scoped to the authenticated customer, not a project grant.
     if (!actor.roles.includes("system_admin"))
       throw new Error("Access operation history denied");
-    const rows = await this.db.auditEvent.findMany({
-      where: { customerId: actor.customerId, event: { in: ["access.granted", "access.revoked"] } },
-      select: { id: true, event: true, actor: true, occurredAt: true },
-      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
-      take: 30,
-    });
+    const rows = await this.db.$queryRaw<(Omit<AccessOperation, "event"> & { event: string })[]>`
+      SELECT id, event, actor, "occurredAt" FROM public."AuditEvent"
+      WHERE "customerId"=${actor.customerId}::uuid AND event COLLATE "C" IN ('access.granted','access.revoked')
+        AND (NOT (detail ? 'identityRetentionDeadlineMs') OR
+          (detail->'identityRetentionDeadlineMs') > to_jsonb(extract(epoch FROM statement_timestamp()) * 1000))
+      ORDER BY "occurredAt" DESC, id DESC LIMIT 30`;
     return rows.map((row) => {
       if (row.event !== "access.granted" && row.event !== "access.revoked")
         throw new Error("Invalid access operation");
@@ -254,13 +236,15 @@ export class DatabaseProjectRepository implements ProjectRepository {
           WHEN 'project_report.content.purged' THEN jsonb_build_object('purgedCount',detail->'purgedCount')
           WHEN 'fact.evidence_statements.purged' THEN jsonb_build_object('purgedCount',detail->'purgedCount')
           WHEN 'ai.activity.retention_purged' THEN jsonb_build_object('purgedCount',detail->'purgedCount')
+          WHEN 'identity.audit.retention_purged' THEN jsonb_build_object('purgedCount',detail->'purgedCount')
         END AS counts
       FROM public."AuditEvent"
       WHERE "customerId"=${actor.customerId}::uuid
         AND "occurredAt" BETWEEN (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '30 days'
           AND (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
         AND event IN ('health.retention.purged', 'ingestion.content.purged', 'project_update.content.retention_batch',
-          'project_report.content.purged', 'fact.evidence_statements.purged', 'ai.activity.retention_purged')
+          'project_report.content.purged', 'fact.evidence_statements.purged', 'ai.activity.retention_purged',
+          'identity.audit.retention_purged')
         AND detail->>'actorKind'='worker'
       ORDER BY "occurredAt" DESC, id DESC LIMIT 30`;
     return scheduledRetentionRunsSchema.parse(

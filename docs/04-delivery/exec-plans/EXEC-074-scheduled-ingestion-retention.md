@@ -240,6 +240,30 @@ deadlines and the sign-in audit record without a deadline.
 For a forward fix, preserve the recorded deadlines and expiry-aware reads.
 Recover an unsuccessful upgrade through the existing quarantined restore.
 
+## Identity audit retention
+
+For Issue #14, FR-ADM-008, FR-AUD-007, NFR-PRV-004 and AC-PRV-002, operators
+can set `PDAA_IDENTITY_AUDIT_RETENTION_HOURS` to whole hours from 1 to 87600.
+The database records the deadline for new verified sign-ins, application
+sign-out requests, and grant or revocation audit entries. An unset value
+keeps the existing audit retention behavior. The identity audit writers record
+PostgreSQL time in UTC. Settings apply to future entries according to the
+customer's policy.
+
+The current-access tables continue to authorize actions. Audit search and
+the recent access history withhold expired entries using PostgreSQL time.
+The existing hourly worker processes up to 500 expired identity audit records
+for its installation and records the job ID and count. The database audit
+guard retains the ordinary update and delete restrictions. Approval,
+connector and other audit families keep their existing retention rules.
+
+The existing database integration suite verifies the deadline, withholding,
+worker boundary, cleanup receipt, unchanged grants and isolation. The upgrade
+and backup rehearsal verifies the restored database retains the worker's
+function privileges. Apply the migration before starting the matching API,
+web and worker. Preserve the expiry-aware readers in a forward fix after
+recording deadlines. Use quarantined restore for a failed upgrade.
+
 ## Configure retention and check cleanup
 
 Open **Platform & access** and choose **Load retention policy** in the panel

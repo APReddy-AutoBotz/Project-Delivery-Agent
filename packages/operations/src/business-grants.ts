@@ -143,6 +143,23 @@ export async function applyBusinessTableGrants(client: Pick<Client, "query">) {
         RAISE EXCEPTION 'Missing AI audit deadline index';
       END IF;
     END $ai_audit_retention_acl$;
+    DO $identity_audit_retention_acl$
+    DECLARE
+      purge regprocedure := to_regprocedure('public.purge_expired_identity_audit_events(uuid,text)');
+    BEGIN
+      IF to_regclass('public."AuditEvent_identity_expiry_idx"') IS NOT NULL THEN
+        IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid=purge AND p.prosecdef
+          AND p.proowner=to_regrole('pdaa_migrate')
+          AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp','TimeZone=UTC']) THEN
+          RAISE EXCEPTION 'Invalid identity audit retention function boundary';
+        END IF;
+        REVOKE ALL ON FUNCTION public.set_identity_audit_deadline(), public.purge_expired_identity_audit_events(uuid,text)
+          FROM PUBLIC,pdaa_api,pdaa_worker,pdaa_backup;
+        GRANT EXECUTE ON FUNCTION public.purge_expired_identity_audit_events(uuid,text) TO pdaa_worker;
+      ELSIF purge IS NOT NULL THEN
+        RAISE EXCEPTION 'Missing identity audit deadline index';
+      END IF;
+    END $identity_audit_retention_acl$;
     GRANT SELECT ON "ServiceHeartbeat" TO pdaa_api;
     GRANT SELECT,INSERT,UPDATE ON "ServiceHeartbeat" TO pdaa_worker;
     GRANT SELECT,INSERT ON "ProjectFact","FactSource","FactSourceAccess","FactEvidence","ProjectFactVersion","FactAppendReceipt" TO pdaa_api;
