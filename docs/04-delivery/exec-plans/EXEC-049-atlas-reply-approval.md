@@ -514,3 +514,10 @@ reviewer's own Jira session. Shadow mode records only the decision.
 Verify the comparison and an invalid source origin in the existing project
 browser test. Revert the web comparison to roll back. Remote current-comment
 comparison remains gated by OD-013 and OD-014.
+
+For FR-APP-001 and FR-APP-005, the normal project review and Atlas use the
+same Jira policy. The review displays **Material change requiring project
+manager approval**, names the currently assigned approver and uses that
+policy's role for every decision. The policy is separate from the existing
+comparison digest, preserving saved approvals and exact retries under the
+unchanged Release 1 rule. Roll back the paired API and web version together.

@@ -7,6 +7,7 @@ import { composeLeadershipComparisonClaims, leadershipComparisonClaimsSchema, le
   projectDelayClarificationSchema, projectLeadershipScheduleSchema, settledLeadershipClaimSchema } from "./project-leadership-answer.js";
 import { projectAuditFilters, projectReportApprovalRequestSchema, projectReportAuditPageSize,
   projectReportDecisionSchema, projectReportVersionSchema, validProjectAuditWindow } from "./project-management-draft.js";
+import { jiraCommentApprovalPolicySchema } from "./jira-comment-review.js";
 
 export const atlasApprovalProjectCode = "ATLAS-APPROVAL-DEMO";
 export const atlasIntegrationMilestoneKey = "INTEGRATION-TESTING";
@@ -18,10 +19,7 @@ export const atlasSpreadsheetOrigin = "https://atlas-spreadsheet.example.test";
 export const atlasJiraOrigin = "https://atlas-fixture.example.test";
 export const atlasSpreadsheetRow = "ATLAS-DELIVERY";
 export const atlasCommentTemplate = "atlas-comment@1";
-export const atlasCommentApprovalPolicy = {
-  riskClass: "MATERIAL",
-  approvalClass: "PROJECT_MANAGER",
-} as const;
+export { jiraCommentApprovalPolicy as atlasCommentApprovalPolicy } from "./jira-comment-review.js";
 export const atlasAccessStatusSchema = z.enum(["ACCESS_PENDING", "ACCESS_RESTORED"]);
 export const atlasSuggestionStatusSchema = z.enum(["ACCESS_PENDING", "ACCESS_RESTORED", "NEEDS_CLARIFICATION"]);
 export type AtlasAccessStatus = z.infer<typeof atlasAccessStatusSchema>;
@@ -113,10 +111,7 @@ export const atlasApprovalViewSchema = z.strictObject({
   }).optional(),
   confirmedBy: canonicalSubjectSchema,
   approver: canonicalSubjectSchema,
-  approvalPolicy: z.strictObject({
-    riskClass: z.literal(atlasCommentApprovalPolicy.riskClass),
-    approvalClass: z.literal(atlasCommentApprovalPolicy.approvalClass),
-  }).optional(),
+  approvalPolicy: jiraCommentApprovalPolicySchema.optional(),
   accessStatus: atlasAccessStatusSchema,
   target: z.literal("ATLAS-248"),
   currentComment: atlasProposedCommentSchema.nullable(),

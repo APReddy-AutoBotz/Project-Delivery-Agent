@@ -41820,6 +41820,28 @@
                         "project.forecast"
                       ]
                     },
+                    "approvalPolicy": {
+                      "type": "object",
+                      "properties": {
+                        "riskClass": {
+                          "type": "string",
+                          "enum": [
+                            "MATERIAL"
+                          ]
+                        },
+                        "approvalClass": {
+                          "type": "string",
+                          "enum": [
+                            "PROJECT_MANAGER"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "riskClass",
+                        "approvalClass"
+                      ],
+                      "additionalProperties": false
+                    },
                     "origin": {
                       "type": "string",
                       "format": "uri"
@@ -41959,6 +41981,7 @@
                   "required": [
                     "issueKey",
                     "factType",
+                    "approvalPolicy",
                     "origin",
                     "sourceRevision",
                     "currentStatus",
@@ -42283,6 +42306,28 @@
                         "project.forecast"
                       ]
                     },
+                    "approvalPolicy": {
+                      "type": "object",
+                      "properties": {
+                        "riskClass": {
+                          "type": "string",
+                          "enum": [
+                            "MATERIAL"
+                          ]
+                        },
+                        "approvalClass": {
+                          "type": "string",
+                          "enum": [
+                            "PROJECT_MANAGER"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "riskClass",
+                        "approvalClass"
+                      ],
+                      "additionalProperties": false
+                    },
                     "origin": {
                       "type": "string",
                       "format": "uri"
@@ -42422,6 +42467,7 @@
                   "required": [
                     "issueKey",
                     "factType",
+                    "approvalPolicy",
                     "origin",
                     "sourceRevision",
                     "currentStatus",
