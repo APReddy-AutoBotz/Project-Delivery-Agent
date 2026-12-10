@@ -586,6 +586,14 @@ an occupied volume requiring a trusted replacement. The runtime-image
 check uses synthetic workbooks for both profiles, verifies the manifest
 and the read-only caller boundary, and checks clean and abnormal restart.
 
+For FR-CON-006/007, the service keeps the Unix socket's write side open after
+reading a complete request through EOF. Node 24.23.0 changed default readable
+iteration to close half-open sockets. The request iterator opts out of that
+automatic closure, and the existing response and deadline handlers own socket
+cleanup. The existing Linux shutdown test verifies that the admitted response
+completes while the server rejects a second exchange.
+[Node change](https://github.com/nodejs/node/pull/65986)
+
 ### Opt-in customer API attachment
 
 The XLSX customer overlay selects a dedicated API image with the
