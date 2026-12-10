@@ -45,6 +45,11 @@ export const scheduledRetentionRunsSchema = z.array(z.discriminatedUnion("event"
     correlationId: z.string().regex(/^ai-audit-retention:[1-9][0-9]{0,18}$/u),
     counts: z.strictObject({ purgedCount: z.int().min(1).max(500) }),
   }),
+  recordedRun.extend({
+    event: z.literal("identity.audit.retention_purged"),
+    correlationId: z.string().regex(/^identity-audit-retention:[1-9][0-9]{0,18}$/u),
+    counts: z.strictObject({ purgedCount: z.int().min(1).max(500) }),
+  }),
 ])).max(30);
 
 export type ScheduledRetentionRuns = z.infer<typeof scheduledRetentionRunsSchema>;

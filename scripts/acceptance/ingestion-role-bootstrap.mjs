@@ -21,6 +21,7 @@ const retentionFunctions = [
   "public.purge_expired_project_report_content(uuid,text)",
   "public.purge_expired_fact_evidence_statements(uuid,text)",
   "public.purge_expired_ai_audit_events(uuid,text)",
+  "public.purge_expired_identity_audit_events(uuid,text)",
 ];
 const ingestionPolicyHook = "public.shorten_ingestion_proposal_retention()";
 const retentionPolicyFunctions = [
@@ -30,6 +31,7 @@ const retentionPolicyFunctions = [
   "public.set_fact_evidence_statement_deadline()",
   "public.guard_fact_evidence_statement_redaction()",
   "public.set_ai_audit_deadline()",
+  "public.set_identity_audit_deadline()",
 ];
 const functions = ['valid_ingestion_reassessment_row(public."IngestionProjectReassessment")',
   "valid_ingestion_project_reassessment(uuid)", "guard_ingestion_project_reassessment()",
@@ -167,7 +169,7 @@ export async function verifyIngestionRoleBootstrap(sourceUrl) {
   const url = new URL(sourceUrl);
   assert(["127.0.0.1", "localhost"].includes(url.hostname)); assert.equal(url.pathname, "/postgres");
   const creator = new Pool({ connectionString: url.toString() });
-  const migrations = readMigrations("packages/data/prisma/migrations"); assert.equal(migrations.length, 56);
+  const migrations = readMigrations("packages/data/prisma/migrations"); assert.equal(migrations.length, 57);
   try {
     assert.deepEqual((await creator.query("SELECT datname FROM pg_database ORDER BY datname")).rows.map((row) => row.datname), ["postgres", "template0", "template1"]);
     assert.deepEqual(await currentRoles(creator), []);

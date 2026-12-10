@@ -224,12 +224,12 @@ export class DatabaseProjectRepository implements ProjectRepository {
     // This role is scoped to the authenticated customer, not a project grant.
     if (!actor.roles.includes("system_admin"))
       throw new Error("Access operation history denied");
-    const rows = await this.db.auditEvent.findMany({
-      where: { customerId: actor.customerId, event: { in: ["access.granted", "access.revoked"] } },
-      select: { id: true, event: true, actor: true, occurredAt: true },
-      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
-      take: 30,
-    });
+    const rows = await this.db.$queryRaw<(Omit<AccessOperation, "event"> & { event: string })[]>`
+      SELECT id, event, actor, "occurredAt" FROM public."AuditEvent"
+      WHERE "customerId"=${actor.customerId}::uuid AND event COLLATE "C" IN ('access.granted','access.revoked')
+        AND (NOT (detail ? 'identityRetentionDeadlineMs') OR
+          (detail->'identityRetentionDeadlineMs') > to_jsonb(extract(epoch FROM statement_timestamp()) * 1000))
+      ORDER BY "occurredAt" DESC, id DESC LIMIT 30`;
     return rows.map((row) => {
       if (row.event !== "access.granted" && row.event !== "access.revoked")
         throw new Error("Invalid access operation");
@@ -254,13 +254,15 @@ export class DatabaseProjectRepository implements ProjectRepository {
           WHEN 'project_report.content.purged' THEN jsonb_build_object('purgedCount',detail->'purgedCount')
           WHEN 'fact.evidence_statements.purged' THEN jsonb_build_object('purgedCount',detail->'purgedCount')
           WHEN 'ai.activity.retention_purged' THEN jsonb_build_object('purgedCount',detail->'purgedCount')
+          WHEN 'identity.audit.retention_purged' THEN jsonb_build_object('purgedCount',detail->'purgedCount')
         END AS counts
       FROM public."AuditEvent"
       WHERE "customerId"=${actor.customerId}::uuid
         AND "occurredAt" BETWEEN (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '30 days'
           AND (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
         AND event IN ('health.retention.purged', 'ingestion.content.purged', 'project_update.content.retention_batch',
-          'project_report.content.purged', 'fact.evidence_statements.purged', 'ai.activity.retention_purged')
+          'project_report.content.purged', 'fact.evidence_statements.purged', 'ai.activity.retention_purged',
+          'identity.audit.retention_purged')
         AND detail->>'actorKind'='worker'
       ORDER BY "occurredAt" DESC, id DESC LIMIT 30`;
     return scheduledRetentionRunsSchema.parse(

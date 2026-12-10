@@ -52,7 +52,7 @@ export function assertScalarRecoveryReceipt(
   // Caller pins the profile's restore login; never learn it from the receipt.
   assert(["fixture_admin", "postgres"].includes(expectedAdministrator));
   assert.equal(persistence.businessTableCount, 94);
-  assert.equal(persistence.migrationCount, 56);
+  assert.equal(persistence.migrationCount, 57);
   assert.deepEqual(persistence.scalarReconciliationTables, [
     "ScalarReconciliationRequest",
     "ScalarReconciliationCheck",
