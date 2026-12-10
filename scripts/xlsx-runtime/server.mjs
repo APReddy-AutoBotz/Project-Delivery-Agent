@@ -39,7 +39,11 @@ export function serveDecoder({
         let outputStarted = false;
         let outputCompleted = false;
         try {
-          const request = await readOneFrame(socket, requestLimit);
+          // Request EOF still leaves the write side open for the response.
+          const request = await readOneFrame(
+            socket.iterator({ destroyOnReturn: false }),
+            requestLimit,
+          );
           const { job } = decodeRequest(request);
           if (controller.signal.aborted || performance.now() >= expires) return;
           let result;
