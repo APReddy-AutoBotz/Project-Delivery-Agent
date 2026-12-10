@@ -406,6 +406,50 @@ it("AC-APP-002 / AC-APP-003 / AC-APP-006: only the assigned PM can approve the e
   await expect(updates.projectWorkflowAudit(pm, projectId, auditSearch)).rejects.toMatchObject({ code: "DENIED" });
 });
 
+it("INT-PRV-002: expires opted-in AI audit events and preserves material audit", async () => {
+  const { admin, projectId, updates, now } = await fixture();
+  const event = replyInterpretationAuditEvents.started;
+  const actor = admin.subject;
+  const oldTime = new Date(now.getTime() - 7_200_000);
+  const otherCustomer = randomUUID();
+  await db.customer.create({ data: { id: otherCustomer, name: "AI audit retention isolation" } });
+  const base = { customerId: admin.customerId, actor, event, detail: { projectId } };
+  const suppliedDeadline = oldTime.getTime() + 3_600_000;
+  const legacy = await db.auditEvent.create({ data: { ...base, correlationId: randomUUID(), occurredAt: oldTime,
+    detail: { projectId, aiRetentionDeadlineMs: suppliedDeadline } } });
+  expect(legacy.detail).toEqual({ projectId });
+  const [expired, current, material, outside] = await db.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe("SET LOCAL pdaa.ai_audit_retention_hours='1'");
+    return [
+      await tx.auditEvent.create({ data: { ...base, correlationId: randomUUID(), occurredAt: oldTime } }),
+      await tx.auditEvent.create({ data: { ...base, correlationId: randomUUID(), occurredAt: now } }),
+      await tx.auditEvent.create({ data: { ...base, event: jiraCommentDecisionEvent, correlationId: randomUUID(),
+        detail: { projectId, decision: "REJECTED", aiRetentionDeadlineMs: suppliedDeadline }, occurredAt: oldTime } }),
+      await tx.auditEvent.create({ data: { ...base, customerId: otherCustomer, correlationId: randomUUID(), occurredAt: oldTime } }),
+    ];
+  });
+  expect(current.detail).toEqual({ projectId, aiRetentionDeadlineMs: now.getTime() + 3_600_000 });
+  expect(material.detail).toEqual({ projectId, decision: "REJECTED" });
+  const page = await updates.projectWorkflowAudit(admin, projectId, { event, actor });
+  expect(page.entries.map((entry) => entry.id)).toEqual([current.id, legacy.id]);
+  await expect(apiDatabase.$transaction((tx) => (tx as typeof db).auditEvent.delete({ where: { id: expired.id } }), undefined))
+    .rejects.toThrow();
+  const purge = (jobId: string) => db.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe('SET SESSION AUTHORIZATION "pdaa_worker"');
+    try {
+      const [batch] = await tx.$queryRaw<{ count: number }[]>`
+        SELECT public.purge_expired_ai_audit_events(${admin.customerId}::uuid,${jobId}::text) AS count`;
+      return batch?.count;
+    } finally { await tx.$executeRawUnsafe("RESET SESSION AUTHORIZATION"); }
+  });
+  expect(await purge("2501")).toBe(1);
+  expect(await purge("2502")).toBe(0);
+  const retained = await db.auditEvent.findMany({ where: { id: { in: [expired.id, current.id, legacy.id, material.id, outside.id] } } });
+  expect(retained.map((row) => row.id).sort()).toEqual([current.id, legacy.id, material.id, outside.id].sort());
+  expect(await new DatabaseProjectRepository(db).listScheduledRetentionRuns({ ...admin, roles: ["system_admin"] }))
+    .toContainEqual(expect.objectContaining({ event: "ai.activity.retention_purged", workerJobId: "2501", counts: { purgedCount: 1 } }));
+});
+
 it.each(["service-readable", "reviewer-private"] as const)("AC-EVD-006 / AC-UPD-006: records a %s status", async (visibility) => {
   const f = await captureFixture();
   const projectId = f.projectId, customerId = f.admin.customerId;
@@ -549,7 +593,12 @@ it(
     metadata: { provider: "FIXTURE", model: "fixture-model", promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1" },
     interpret,
   });
-  const provider = new DatabaseReplyProviderSelection(apiDatabase as never, customerId, approved);
+  const nonUtcApi = { ...apiDatabase, $transaction: (operation: (tx: unknown) => Promise<unknown>, options: unknown) =>
+    apiDatabase.$transaction(async (tx) => {
+      await (tx as typeof db).$executeRawUnsafe("SET LOCAL TIME ZONE 'Asia/Kolkata'");
+      return operation(tx);
+    }, options) };
+  const provider = new DatabaseReplyProviderSelection(nonUtcApi as never, customerId, approved);
   const operator: Actor = { ...f.admin, roles: ["system_admin"] };
   const legacySelection = await provider.read();
   await db.auditEvent.create({ data: {
@@ -579,18 +628,21 @@ it(
   await provider.recordCheck(operator, checkedProfile, "STARTED", checkId);
   await provider.recordCheck(operator, checkedProfile, "AVAILABLE", checkId);
   const providerChecks = await db.auditEvent.findMany({ where: { customerId, correlationId: checkId },
-    select: { actor: true, event: true, detail: true } });
+    select: { actor: true, event: true, detail: true, occurredAt: true } });
   const probeMetadata = { ...checkedProfile, actorKind: "human", actionKind: "ai_assisted", purpose: "REPLY_PROVIDER_CHECK",
     provider: "FIXTURE", model: "fixture-model", promptRevision: "captured-reply-v1", schemaRevision: "captured-reply-v1",
     sourceIds: [] };
   expect(providerChecks).toHaveLength(2);
   expect(providerChecks).toContainEqual({
     actor: operator.subject, event: "ai.reply_provider.check_started", detail: { ...probeMetadata, outcome: "STARTED" },
+    occurredAt: expect.any(Date),
   });
   expect(providerChecks).toContainEqual({
     actor: operator.subject, event: "ai.reply_provider.checked",
     detail: { ...probeMetadata, outcome: "AVAILABLE" },
+    occurredAt: expect.any(Date),
   });
+  for (const check of providerChecks) expect(Math.abs(check.occurredAt.getTime() - Date.now())).toBeLessThan(120_000);
   const reader = new DatabaseProjectUpdateRepository(apiDatabase as never, f.service, f.zones,
     () => ({ globalShadowMode: "false", configuration: f.configuration }), false,
     reloadedProvider);

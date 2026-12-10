@@ -706,7 +706,7 @@ try {
     const migrations = readMigrations(
       "/workspace/packages/data/prisma/migrations",
     );
-    assert.equal(migrations.length, 55);
+    assert.equal(migrations.length, 56);
     assert.equal(migrations[48].name, "202612090002_ingestion_retention_windows");
     assert.equal(migrations[49].name, "202612090003_configuration_audit_actors");
     assert.equal(migrations[47].name, "202612090001_team_lead_escalation");
@@ -1044,7 +1044,15 @@ try {
     const csvComparison=read("csv-comparison-workflow-fixture");
     csvComparison.storageBeforeBackup=await snapshotCsvComparisonBeforeBackup(db,csvComparison);
     save("csv-comparison-workflow-fixture",csvComparison);
-    save("backup-state", await projection(db));
+    const backupState = await projection(db);
+    if (profile === "bundled") {
+      const checks = backupState.AuditEvent.filter((row) =>
+        row.event === "ai.reply_provider.check_started" || row.event === "ai.reply_provider.checked");
+      assert.equal(checks.length, 4);
+      for (const row of checks)
+        assert.equal(row.detail.aiRetentionDeadlineMs, Date.parse(row.occurredAt) + 86_400_000);
+    }
+    save("backup-state", backupState);
   } else if (phase === "failed-upgrade") {
     const { rows: [probe] } = await db.query(
       "SELECT to_regclass('public.pdaa_acceptance_failed_migration') AS relation",

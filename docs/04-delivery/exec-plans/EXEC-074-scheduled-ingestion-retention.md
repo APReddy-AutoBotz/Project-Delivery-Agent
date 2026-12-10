@@ -213,6 +213,33 @@ deadline. A forward fix must retain the
 expiry-aware reader after configured rows have been written. Customer backup
 policy governs existing backups and exported copies.
 
+## AI activity audit
+
+For Issue #14, FR-ADM-008, FR-AUD-007, NFR-PRV-004 and AC-PRV-002, an
+operator can set `PDAA_AI_AUDIT_RETENTION_HOURS` to a whole number from 1
+to 87600 in the customer Compose environment. It applies to new audit
+records for reply interpretation, leadership drafting and provider checks.
+An unset window leaves new audit records on the existing policy. Changes
+apply to future records. The database records each deadline in the immutable
+audit detail and protects it from normal mutation. Provider checks record PostgreSQL
+time in UTC before the deadline is calculated.
+
+Scoped workflow audit searches hide expired AI records before cleanup. An
+hourly worker removes up to 500 expired AI audit records for its installation
+and reports the count under **Scheduled cleanup history**. An entry can
+show **AI activity audit · AI audit records purged 2**. Approval decisions,
+configuration changes and other durable business records keep their own
+retention rules. Backups and exported copies follow the customer's policy.
+
+Apply the additive migration before starting the matching API and worker.
+Use the existing role bootstrap, native engagement and retention history
+checks to verify time fences, scope, audit immutability and cleanup counts.
+The bundled customer rehearsal configures a 24-hour window for the existing
+provider checks. Its exact backup and restore comparison covers their saved
+deadlines and the sign-in audit record without a deadline.
+For a forward fix, preserve the recorded deadlines and expiry-aware reads.
+Recover an unsuccessful upgrade through the existing quarantined restore.
+
 ## Configure retention and check cleanup
 
 Open **Platform & access** and choose **Load retention policy** in the panel

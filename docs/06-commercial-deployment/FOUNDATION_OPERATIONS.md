@@ -239,6 +239,15 @@ and mutation receipts retain their own lifecycle, including normalized text
 values that contain the same wording. Customer backup and export policies
 govern copies outside the application.
 
+## AI activity audit retention
+
+Set `PDAA_AI_AUDIT_RETENTION_HOURS` to whole hours from 1 to 87600 on each
+API replica for new reply interpretation, leadership draft and provider check
+audit records. Recreate the API containers after changing the setting.
+The worker reports deleted batches under **Scheduled cleanup history**.
+Recorded deadlines and prior audit entries keep their saved retention.
+[AI audit retention and upgrade notes](../04-delivery/exec-plans/EXEC-074-scheduled-ingestion-retention.md#ai-activity-audit)
+
 ## XLSX source provisioning
 
 The `provision-xlsx` maintenance command uses the migration login against an

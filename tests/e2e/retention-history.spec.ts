@@ -3,6 +3,11 @@ import { expect, test } from "@playwright/test";
 test("Platform shows bounded cleanup history only to the current system administrator", async ({ page }) => {
   const runs = [
     {
+      id: "50000000-0000-4000-8000-000000000004", actor: "ai_audit_retention_worker", workerJobId: "806",
+      event: "ai.activity.retention_purged", correlationId: "ai-audit-retention:806", occurredAt: "2026-11-28T13:00:00.000Z",
+      counts: { purgedCount: 2 },
+    },
+    {
       id: "50000000-0000-4000-8000-000000000003", actor: "system:health-retention", workerJobId: "805",
       event: "health.retention.purged", correlationId: "health-retention:805", occurredAt: "2026-11-28T12:00:00.000Z",
       counts: { redactedCount: 7, purgedAssessmentCount: 2, purgedReceiptCount: 3, purgedPolicyAuditCount: 1, purgedThresholdAuditCount: 0 },
@@ -44,6 +49,7 @@ test("Platform shows bounded cleanup history only to the current system administ
     await expect(panel).toBeVisible();
     expect(requests).toBe(0);
     await panel.getByRole("button", { name: "Load cleanup history" }).click();
+    await expect(panel.getByText("AI audit records purged · 2")).toBeVisible();
     await expect(panel.getByText("Assessment bodies redacted · 7")).toBeVisible();
     await expect(panel.getByText("Proposal bodies redacted · 5")).toBeVisible();
     await expect(panel.getByText("Request and reply bodies purged · 4")).toBeVisible();

@@ -192,6 +192,7 @@ it("rebuilds finite released and ingestion function boundaries before granting o
   const jiraReviewWitness = "public.valid_jira_comment_review_page(uuid,uuid,uuid,uuid)";
   const reportRetentionFunction = "public.purge_expired_project_report_content(uuid,text)";
   const evidenceRetentionFunction = "public.purge_expired_fact_evidence_statements(uuid,text)";
+  const aiAuditRetentionFunction = "public.purge_expired_ai_audit_events(uuid,text)";
   const ingestionRetentionFunction = "public.purge_expired_ingestion_proposal_content(uuid,text)";
   const healthRetentionFunctions = [
     "public.purge_expired_health_retention(uuid,text)",
@@ -202,7 +203,7 @@ it("rebuilds finite released and ingestion function boundaries before granting o
     "public.apply_health_retention_policy_deadlines()",
     "public.shorten_health_retention_deadlines(uuid,timestamptz,integer,integer,integer)",
   ];
-  expect(revoked).toHaveLength(29);
+  expect(revoked).toHaveLength(30);
   expect(
     revoked
       .flatMap((match) => splitFunctionSignatures(match[1]!))
@@ -220,6 +221,8 @@ it("rebuilds finite released and ingestion function boundaries before granting o
       evidenceRetentionFunction,
       "public.set_fact_evidence_statement_deadline()",
       "public.guard_fact_evidence_statement_redaction()",
+      aiAuditRetentionFunction,
+      "public.set_ai_audit_deadline()",
       ingestionRetentionFunction,
       "public.shorten_ingestion_proposal_retention()",
       ...healthRetentionFunctions,
@@ -286,6 +289,7 @@ it("rebuilds finite released and ingestion function boundaries before granting o
   expect(workerGrants.map((match) => match[1])).toEqual([
     reportRetentionFunction,
     evidenceRetentionFunction,
+    aiAuditRetentionFunction,
     ingestionRetentionFunction,
     ...healthRetentionFunctions,
   ]);
@@ -299,7 +303,7 @@ it("rebuilds finite released and ingestion function boundaries before granting o
     }
   expect([
     ...sql.matchAll(/^\s*(?:GRANT|REVOKE) [^;]*ON FUNCTION [^;]+;/gm),
-  ]).toHaveLength(52);
+  ]).toHaveLength(54);
   expect(sql).toContain(
     "REVOKE ALL ON FUNCTION public.admit_source_observation(uuid,uuid,uuid,uuid,integer,text,uuid) FROM pdaa_source_acceptance;",
   );

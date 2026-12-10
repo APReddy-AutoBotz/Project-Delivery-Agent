@@ -253,13 +253,14 @@ export class DatabaseProjectRepository implements ProjectRepository {
           WHEN 'project_update.content.retention_batch' THEN jsonb_build_object('purgedCount',detail->'purgedCount')
           WHEN 'project_report.content.purged' THEN jsonb_build_object('purgedCount',detail->'purgedCount')
           WHEN 'fact.evidence_statements.purged' THEN jsonb_build_object('purgedCount',detail->'purgedCount')
+          WHEN 'ai.activity.retention_purged' THEN jsonb_build_object('purgedCount',detail->'purgedCount')
         END AS counts
       FROM public."AuditEvent"
       WHERE "customerId"=${actor.customerId}::uuid
         AND "occurredAt" BETWEEN (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '30 days'
           AND (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
         AND event IN ('health.retention.purged', 'ingestion.content.purged', 'project_update.content.retention_batch',
-          'project_report.content.purged', 'fact.evidence_statements.purged')
+          'project_report.content.purged', 'fact.evidence_statements.purged', 'ai.activity.retention_purged')
         AND detail->>'actorKind'='worker'
       ORDER BY "occurredAt" DESC, id DESC LIMIT 30`;
     return scheduledRetentionRunsSchema.parse(

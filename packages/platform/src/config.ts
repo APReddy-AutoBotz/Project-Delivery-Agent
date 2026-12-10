@@ -55,6 +55,7 @@ const schema = z.object({
   PROJECT_REPORT_TASK_KEYS_FILE: z.string().min(1).optional(),
   PROJECT_REPORT_RETENTION_HOURS: optionalRetentionHours,
   FACT_STATEMENT_RETENTION_HOURS: optionalRetentionHours,
+  AI_AUDIT_RETENTION_HOURS: optionalRetentionHours,
   INTERNAL_API_URL: z.url().optional(),
   JIRA_OAUTH_CLIENT_ID: z.string().min(1).optional(),
   JIRA_OAUTH_CLIENT_SECRET: z.string().min(1).optional(),
@@ -321,12 +322,14 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   } catch {
     throw new Error("Invalid OIDC group-role mapping");
   }
+  const retentionOptions = [
+    c.FACT_STATEMENT_RETENTION_HOURS && `-c pdaa.fact_statement_retention_hours=${c.FACT_STATEMENT_RETENTION_HOURS}`,
+    c.AI_AUDIT_RETENTION_HOURS && `-c pdaa.ai_audit_retention_hours=${c.AI_AUDIT_RETENTION_HOURS}`,
+  ].filter(Boolean).join(" ");
   return {
     ...c,
     PDAA_DATABASE_URL,
-    database: c.FACT_STATEMENT_RETENTION_HOURS
-      ? { ...database, options: `-c pdaa.fact_statement_retention_hours=${c.FACT_STATEMENT_RETENTION_HOURS}` }
-      : database,
+    database: retentionOptions ? { ...database, options: retentionOptions } : database,
     groupRoles,
     credentialKeys,
     connectorTaskKeys,
