@@ -541,10 +541,26 @@ describe("Real database and HTTP foundation boundaries", () => {
     const other = row("access.granted", previous, otherCustomer);
     const material = row(jiraCommentDecisionEvent);
     const retainedConfig = loadConfig({ ...process.env, IDENTITY_AUDIT_RETENTION_HOURS: "1" });
-    const retentionDb = createDatabase(retainedConfig.database);
-    const stored = await retentionDb.auditEvent
-      .createManyAndReturn({ data: [...expired, fresh, other, material] })
-      .finally(() => retentionDb.$disconnect());
+    const retentionDb = createDatabase({
+      ...retainedConfig.database,
+      options: [retainedConfig.database.options, "-c TimeZone=Pacific/Auckland"].filter(Boolean).join(" "),
+    });
+    const beforeWrite = Date.now();
+    const stored = await retentionDb.$transaction(async (tx) => {
+      const [session] = await tx.$queryRaw<{ zone: string }[]>`SELECT current_setting('TimeZone') AS zone`;
+      expect(session?.zone).toBe("Pacific/Auckland");
+      const fixedSession = new DatabaseProjectRepository(tx as unknown as typeof db);
+      const correlationId = randomUUID();
+      await fixedSession.recordSignOut(admin, correlationId);
+      const [written] = await tx.$queryRaw<{ occurredMs: number; deadlineMs: number }[]>`
+        SELECT (extract(epoch FROM ("occurredAt" AT TIME ZONE 'UTC')) * 1000)::float8 AS "occurredMs",
+          (detail->>'identityRetentionDeadlineMs')::float8 AS "deadlineMs"
+        FROM public."AuditEvent" WHERE "customerId"=${customer}::uuid AND "correlationId"=${correlationId}`;
+      expect(written?.occurredMs).toBeGreaterThanOrEqual(beforeWrite - 1000);
+      expect(written?.occurredMs).toBeLessThanOrEqual(Date.now() + 1000);
+      expect(written?.deadlineMs).toBe(written!.occurredMs + 3_600_000);
+      return tx.auditEvent.createManyAndReturn({ data: [...expired, fresh, other, material] });
+    }).finally(() => retentionDb.$disconnect());
     expect(legacy.detail).toEqual({ actorKind: "human" });
     expect(stored.find((entry) => entry.id === material.id)?.detail).toEqual({ actorKind: "human" });
     for (const entry of [...expired, fresh, other]) {

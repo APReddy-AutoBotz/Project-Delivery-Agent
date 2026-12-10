@@ -246,8 +246,9 @@ For Issue #14, FR-ADM-008, FR-AUD-007, NFR-PRV-004 and AC-PRV-002, operators
 can set `PDAA_IDENTITY_AUDIT_RETENTION_HOURS` to whole hours from 1 to 87600.
 The database records the deadline for new verified sign-ins, application
 sign-out requests, and grant or revocation audit entries. An unset value
-keeps the existing audit retention behavior. Settings are applied to future
-entries according to the customer's policy.
+keeps the existing audit retention behavior. The identity audit writers record
+PostgreSQL time in UTC. Settings apply to future entries according to the
+customer's policy.
 
 The current-access tables continue to authorize actions. Audit search and
 the recent access history withhold expired entries using PostgreSQL time.

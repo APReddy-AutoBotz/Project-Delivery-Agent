@@ -105,26 +105,24 @@ export class DatabaseProjectRepository implements ProjectRepository {
     mode: "oidc" | "development",
     correlationId: string,
   ) {
-    await this.recordAuthenticationEvent(actor,
+    await this.recordIdentityAudit(this.db, actor,
       mode === "oidc" ? "auth.oidc.verified" : "auth.development.issued", correlationId);
   }
   async recordSignOut(actor: Pick<Actor, "customerId" | "subject">, correlationId: string) {
-    await this.recordAuthenticationEvent(actor, "auth.application.sign_out_requested", correlationId);
+    await this.recordIdentityAudit(this.db, actor, "auth.application.sign_out_requested", correlationId);
   }
-  private async recordAuthenticationEvent(
+  private async recordIdentityAudit(
+    tx: Prisma.TransactionClient,
     actor: Pick<Actor, "customerId" | "subject">,
-    event: "auth.oidc.verified" | "auth.development.issued" | "auth.application.sign_out_requested",
+    event: "auth.oidc.verified" | "auth.development.issued" | "auth.application.sign_out_requested" | AccessOperation["event"],
     correlationId: string,
+    grant?: Omit<Grant, "role"> & Partial<Pick<Grant, "role">>,
   ) {
-    await this.db.auditEvent.create({
-      data: {
-        customerId: actor.customerId,
-        actor: actor.subject,
-        event,
-        correlationId,
-        detail: { actorKind: "human" },
-      },
-    });
+    const detail = JSON.stringify({ ...grant, actorKind: "human" });
+    await tx.$executeRaw`
+      INSERT INTO public."AuditEvent" (id,"customerId",actor,event,"correlationId",detail,"occurredAt")
+      VALUES (pg_catalog.gen_random_uuid(),${actor.customerId}::uuid,${actor.subject},${event},${correlationId},
+        ${detail}::jsonb,CURRENT_TIMESTAMP AT TIME ZONE 'UTC')`;
   }
   private async authorizeGrantTarget(
     tx: Prisma.TransactionClient,
@@ -183,15 +181,7 @@ export class DatabaseProjectRepository implements ProjectRepository {
         create: { ...key, role: grant.role },
         update: { role: grant.role },
       });
-      await tx.auditEvent.create({
-        data: {
-          customerId: actor.customerId,
-          actor: actor.subject,
-          event: "access.granted",
-          correlationId,
-          detail: { ...grant, actorKind: "human" },
-        },
-      });
+      await this.recordIdentityAudit(tx, actor, "access.granted", correlationId, grant);
     });
   }
   async revokeGrant(
@@ -204,15 +194,7 @@ export class DatabaseProjectRepository implements ProjectRepository {
       await tx.accessGrant.deleteMany({
         where: { customerId: actor.customerId, ...grant },
       });
-      await tx.auditEvent.create({
-        data: {
-          customerId: actor.customerId,
-          actor: actor.subject,
-          event: "access.revoked",
-          correlationId,
-          detail: { ...grant, actorKind: "human" },
-        },
-      });
+      await this.recordIdentityAudit(tx, actor, "access.revoked", correlationId, grant);
     });
   }
   async listAudit(actor: Actor) {
