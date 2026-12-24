@@ -22,3 +22,4 @@ packages/data/src/generated/
 playwright-report/
 test-results/
 output/playwright/
+!.env.pilot.example

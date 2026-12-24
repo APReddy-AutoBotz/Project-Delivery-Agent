@@ -62,17 +62,34 @@ export class IdentityService {
       : await jwtVerify(token, this.jwks!, options);
     if (typeof payload.sub !== "string" || !payload.sub)
       throw new Error("Missing subject");
-    const groups = Array.isArray(payload.groups)
-      ? payload.groups.filter((v): v is string => typeof v === "string")
+    const groupsClaim = payload[this.config.OIDC_GROUPS_CLAIM];
+    const groups = Array.isArray(groupsClaim)
+      ? groupsClaim.filter((v): v is string => typeof v === "string")
       : [];
     const mapped = dev
       ? z.array(roleSchema).parse(payload.roles)
-      : [...new Set(groups.flatMap((g) => this.config.groupRoles[g] ?? []))];
+      : [...new Set([
+          ...groups.flatMap((g) =>
+            Object.hasOwn(this.config.groupRoles, g) ? this.config.groupRoles[g]! : []),
+          ...this.pilotRolesFor(payload.sub, payload.email, payload.email_verified),
+        ])];
     return {
       subject: payload.sub,
       roles: mapped,
       customerId: this.config.CUSTOMER_ID,
     };
+  }
+  /** Roles named for this person in PILOT_ROLE_MAP. Empty outside a pilot deployment. */
+  private pilotRolesFor(subject: string, email: unknown, emailVerified: unknown): Role[] {
+    if (this.config.DEPLOYMENT_MODE !== "pilot") return [];
+    const { subjects, emails } = this.config.pilotRoles;
+    return [
+      ...(subjects.get(subject) ?? []),
+      // An email is trusted only when the sign-in service says it verified it.
+      ...(typeof email === "string" && emailVerified === true
+        ? (emails.get(email.toLowerCase()) ?? [])
+        : []),
+    ];
   }
   async developmentToken(
     persona: "pm-atlas" | "leader-atlas" | "operator" | "pmo-portfolio" | "owner-atlas" | "scrum-atlas",
