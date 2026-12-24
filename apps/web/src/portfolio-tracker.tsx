@@ -5,13 +5,15 @@ import type {
   PortfolioImportRowResult,
   PortfolioProjectSignal,
   PortfolioSignals,
+  PortfolioUpdateRequestResult,
 } from "@pdaa/domain";
 import { Button, Message } from "./components.js";
 import type { RequestFn } from "./request-types.js";
 
 // Pilot track, day 4: the portfolio view. It lists every project in a
 // portfolio with its flags, and lets a PMO administrator add projects from a
-// tracker exported as CSV.
+// tracker exported as CSV. Day 5: the administrator can ask a project's
+// manager for an update, which is sent by email.
 
 type Portfolio = { id: string; name: string };
 // Same limit the API applies (PORTFOLIO_CSV_MAX_CHARACTERS).
@@ -83,6 +85,12 @@ function decodeRowResult(value: unknown): PortfolioImportRowResult | null {
   const warnings = list(value.warnings, 10, (item) => (text(item, 400) ? item : null));
   return warnings ? { line: value.line, code: value.code, outcome: value.outcome, projectId: value.projectId, warnings } : null;
 }
+const updateRequestOutcomes = ["REQUESTED", "SHADOW", "SWITCHED_OFF", "NO_OWNER", "OWNER_HAS_NO_MAILBOX", "OWNER_HAS_NO_ACCESS", "TOO_SOON"] as const;
+function decodeUpdateRequest(value: unknown, projectId: string): PortfolioUpdateRequestResult | null {
+  if (!isObject(value) || value.projectId !== projectId || !text(value.message, 400)) return null;
+  const outcome = updateRequestOutcomes.find((item) => item === value.outcome);
+  return outcome ? { projectId, outcome, message: value.message } : null;
+}
 const tone: Record<string, string> = {
   GREEN: "bg-green-100 text-green-900",
   AMBER: "bg-amber-100 text-amber-900",
@@ -110,10 +118,15 @@ function flagsOf(project: PortfolioProjectSignal, staleAfterDays: number) {
   return flags;
 }
 
-function SignalsTable({ signals, canUse, openProject }: {
+type Asked = { state: "ASKING" } | { state: "DONE"; sent: boolean; message: string } | { state: "FAILED" };
+
+function SignalsTable({ signals, canUse, openProject, ask, asked }: {
   signals: PortfolioSignals;
   canUse: () => boolean;
   openProject: (projectId: string) => void;
+  /** Present for a PMO administrator, who may ask a project's manager for an update. */
+  ask?: (projectId: string) => void;
+  asked: Record<string, Asked>;
 }) {
   const counts = {
     contradiction: signals.projects.filter((project) => project.contradiction === "REPORTED_BETTER").length,
@@ -137,6 +150,7 @@ function SignalsTable({ signals, canUse, openProject }: {
           <th className="p-2" scope="col" key={heading}>{heading}</th>)}</tr></thead>
         <tbody>{signals.projects.map((project) => {
           const flags = flagsOf(project, signals.staleAfterDays);
+          const request = asked[project.id];
           return <tr key={project.id} className="border-t align-top">
             <th className="p-2 space-y-1" scope="row">
               <p>{project.name}</p>
@@ -163,6 +177,15 @@ function SignalsTable({ signals, canUse, openProject }: {
                 ? <><p>{project.update.on}{project.update.daysAgo !== null ? ` (${days(project.update.daysAgo)} ago)` : ""}</p>
                   {project.update.note && <p className="text-sm">{project.update.note}</p>}</>
                 : <span className="text-slate-500">No update date</span>}
+              {ask && <div className="space-y-1" aria-live="polite">
+                {!(request?.state === "DONE" && request.sent) &&
+                  <Button className="secondary" aria-label={`Ask for an update on ${project.code}`}
+                    disabled={request?.state === "ASKING"} onClick={() => ask(project.id)}>
+                    {request?.state === "ASKING" ? "Asking…" : "Ask for an update"}
+                  </Button>}
+                {request?.state === "DONE" && <p className="text-sm">{request.message}</p>}
+                {request?.state === "FAILED" && <p className="text-sm">The request could not be made. Try again.</p>}
+              </div>}
             </td>
           </tr>;
         })}</tbody>
@@ -318,6 +341,7 @@ export function PortfolioTracker({ scope, portfolios, canImport, request, isCurr
   const key = ["portfolio-signals", scope, portfolio?.id] as const;
   const [checking, setChecking] = useState(false);
   const [checkFailed, setCheckFailed] = useState(false);
+  const [asked, setAsked] = useState<Record<string, Asked>>({});
   const { live, settled } = useSettledRequest(request, isCurrent);
   const result = useQuery({
     queryKey: key, enabled: Boolean(portfolio), gcTime: 0, retry: false, refetchOnWindowFocus: false,
@@ -343,6 +367,19 @@ export function PortfolioTracker({ scope, portfolios, canImport, request, isCurr
     } catch { setCheckFailed(true); }
     finally { setChecking(false); }
   };
+  const ask = async (projectId: string) => {
+    if (asked[projectId]?.state === "ASKING") return;
+    const record = (value: Asked) => setAsked((current) => ({ ...current, [projectId]: value }));
+    record({ state: "ASKING" });
+    try {
+      if (!(await settled())) throw new Error();
+      const raw = await live.current.request<unknown>(`/portfolios/${portfolio.id}/update-requests`,
+        { method: "POST", body: JSON.stringify({ projectId }) }, 65_536, undefined, undefined, live.current.isCurrent, 200);
+      const parsed = decodeUpdateRequest(raw, projectId);
+      if (!parsed) throw new Error();
+      record({ state: "DONE", sent: parsed.outcome === "REQUESTED", message: parsed.message });
+    } catch { record({ state: "FAILED" }); }
+  };
   return <div className="space-y-4">
     <section className="panel space-y-3" aria-labelledby="portfolio-signals-heading">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -363,7 +400,8 @@ export function PortfolioTracker({ scope, portfolios, canImport, request, isCurr
         <Button className="secondary" onClick={() => { void result.refetch(); }}>Retry portfolio view</Button></div>}
       {checkFailed && <Message error>The check could not be run. Try again.</Message>}
       {signals && (signals.projects.length
-        ? <SignalsTable signals={signals} canUse={isCurrent} openProject={openProject} />
+        ? <SignalsTable signals={signals} canUse={isCurrent} openProject={openProject}
+            ask={canImport ? (projectId) => { void ask(projectId); } : undefined} asked={asked} />
         : <p>This portfolio has no projects yet.{canImport ? " Add them from a CSV file below." : ""}</p>)}
     </section>
     {canImport && <CsvImport key={portfolio.id} portfolio={portfolio} request={request} isCurrent={isCurrent}

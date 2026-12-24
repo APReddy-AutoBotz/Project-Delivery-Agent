@@ -11,7 +11,7 @@ import {
   Req,
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
-import { IdentityService } from "@pdaa/platform";
+import { IdentityService, outboundShadowed, type Config } from "@pdaa/platform";
 import {
   CanonicalProjectError,
   PORTFOLIO_BLOCKER_AGE_DAYS,
@@ -26,6 +26,8 @@ import {
   portfolioImportPreviewRequestSchema,
   portfolioImportRowRequestSchema,
   portfolioSignalWeight,
+  portfolioUpdateRequestSchema,
+  ProjectUpdateError,
   projectFactIdSchema,
   type Actor,
   type AuthorityRepository,
@@ -34,13 +36,17 @@ import {
   type PortfolioImportPreview,
   type PortfolioImportRowResult,
   type PortfolioSignals,
+  type PortfolioUpdateRequestResult,
   type ProjectFactRepository,
   type ProjectRepository,
+  type ProjectUpdateRepository,
   type ScheduleAdviceHealthRepository,
 } from "@pdaa/domain";
 import { CANONICAL_REPOSITORY } from "./canonical-controller.js";
 import { AUTHORITY_REPOSITORY, FACT_REPOSITORY } from "./evidence-controller.js";
 import { HEALTH_ASSESSMENT_REPOSITORY } from "./health-assessment-controller.js";
+import { askForProjectUpdate, type UpdateRequestSettings } from "./portfolio-update-request.js";
+import { PROJECT_UPDATE_REPOSITORY } from "./project-update-controller.js";
 
 // Pilot track, day 4: a portfolio tracker CSV becomes projects, and the
 // portfolio view shows which of them are stale, overdue or contradicting.
@@ -48,8 +54,9 @@ import { HEALTH_ASSESSMENT_REPOSITORY } from "./health-assessment-controller.js"
 // project, fact, authority and health-assessment repositories, so their
 // permission checks and audit records apply unchanged.
 
-// Same token app.ts registers the project repository under.
+// Same tokens app.ts registers the project repository and the settings under.
 const PROJECT_REPOSITORY = "PROJECT_REPOSITORY";
+const CONFIG = "APP_CONFIG";
 type Request = {
   headers: Record<string, string | undefined>;
   correlationId: string;
@@ -312,9 +319,24 @@ export class PortfolioTrackerController {
     @Inject(AUTHORITY_REPOSITORY) authority: AuthorityRepository,
     @Inject(HEALTH_ASSESSMENT_REPOSITORY) health: ScheduleAdviceHealthRepository,
     @Inject(IdentityService) private readonly identity: IdentityService,
+    @Inject(PROJECT_UPDATE_REPOSITORY) private readonly updates: ProjectUpdateRepository,
+    @Inject(CONFIG) config: Config,
   ) {
     this.deps = { projects, canonical, facts, authority, health };
+    // A listed person's project manager email is stored as their account ID.
+    this.people = new Map(config.pilotPeople.map((person) => [person.email, person.subject]));
+    const mailboxes = new Set(config.projectUpdateMail?.recipients.map((item) => item.subject));
+    this.updateRequests = {
+      configured: Boolean(
+        config.projectUpdateMail && config.projectUpdateCapture && config.projectUpdateZones,
+      ),
+      shadowed: outboundShadowed(config, "update-notification"),
+      timeZone: config.projectUpdateZones?.customerTimeZone ?? null,
+      hasMailbox: (subject) => mailboxes.has(subject),
+    };
   }
+  private readonly people: ReadonlyMap<string, string>;
+  private readonly updateRequests: UpdateRequestSettings;
 
   private async actor(req: Request, id: string, roles: string[]): Promise<Actor> {
     const header = req.headers.authorization;
@@ -359,7 +381,7 @@ export class PortfolioTrackerController {
     await this.portfolio(actor, id);
     let parsed;
     try {
-      parsed = parsePortfolioCsv(input.data.csv, { portfolioId: id, today: today() });
+      parsed = parsePortfolioCsv(input.data.csv, { portfolioId: id, today: today(), people: this.people });
     } catch (error) {
       // File-level messages are written for the person uploading and quote no cell values.
       if (error instanceof PortfolioCsvError)
@@ -395,7 +417,7 @@ export class PortfolioTrackerController {
     await this.portfolio(actor, id);
     let rows;
     try {
-      rows = parsePortfolioCsv(input.data.csv, { portfolioId: id, today: today() }).rows;
+      rows = parsePortfolioCsv(input.data.csv, { portfolioId: id, today: today(), people: this.people }).rows;
     } catch (error) {
       if (error instanceof PortfolioCsvError) throw new HttpException("", 400);
       throw error;
@@ -407,6 +429,40 @@ export class PortfolioTrackerController {
     } catch (error) {
       if (error instanceof CanonicalProjectError)
         throw new HttpException("", { INVALID_REQUEST: 400, DENIED: 404, CONFLICT: 409, UNAVAILABLE: 503 }[error.code]);
+      throw new HttpException("", 503);
+    }
+  }
+
+  /** Ask a project's owner for an update now. The email goes out through the update-request path. */
+  @Post("update-requests")
+  @HttpCode(200)
+  async askForUpdate(@Req() req: Request, @Param("id") id: string, @Body() body: unknown): Promise<PortfolioUpdateRequestResult> {
+    const actor = await this.actor(req, id, ["pmo_admin"]);
+    const input = portfolioUpdateRequestSchema.safeParse(body);
+    if (!input.success) throw new HttpException("", 400);
+    await this.portfolio(actor, id);
+    let inPortfolio: boolean;
+    try {
+      inPortfolio = (await this.deps.projects.listProjects(actor)).some(
+        (project) => project.id === input.data.projectId && project.portfolioId === id,
+      );
+    } catch {
+      throw new HttpException("", 503);
+    }
+    if (!inPortfolio) throw new HttpException("", 404);
+    try {
+      return await askForProjectUpdate(
+        { canonical: this.deps.canonical, authority: this.deps.authority, updates: this.updates },
+        this.updateRequests,
+        actor,
+        input.data.projectId,
+        req.correlationId,
+      );
+    } catch (error) {
+      if (error instanceof ProjectUpdateError && error.code === "CONFLICT")
+        throw new HttpException("", 409);
+      if (error instanceof CanonicalProjectError && error.code === "DENIED")
+        throw new HttpException("", 404);
       throw new HttpException("", 503);
     }
   }

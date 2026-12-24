@@ -164,7 +164,16 @@ export type PortfolioCsvParse = {
  */
 export function parsePortfolioCsv(
   csv: string,
-  options: { portfolioId: string; today: string },
+  options: {
+    portfolioId: string;
+    today: string;
+    /**
+     * Known people, as lower-case email address to the account ID they sign in
+     * with. A project manager whose email is listed is stored by that account
+     * ID, so the person can be sent an update request and open it.
+     */
+    people?: ReadonlyMap<string, string>;
+  },
 ): PortfolioCsvParse {
   if (typeof csv !== "string" || !csv.trim())
     throw new PortfolioCsvError("The file is empty.");
@@ -276,7 +285,7 @@ export function parsePortfolioCsv(
       messages.push("Project manager must be up to 160 characters and the email up to 200.");
     if (messages.length || !reportedStatus) return row("INVALID");
 
-    const subject = email || manager;
+    const subject = options.people?.get(email.toLowerCase()) ?? (email || manager);
     const person = subject
       ? { subject, displayName: manager || email }
       : null;
@@ -427,6 +436,29 @@ export const portfolioImportRowResultSchema = z.strictObject({
   warnings: z.array(message).max(10),
 });
 export type PortfolioImportRowResult = z.infer<typeof portfolioImportRowResultSchema>;
+
+// Pilot track, day 5: a PMO administrator asks a project's owner for an update.
+export const portfolioUpdateRequestSchema = z.strictObject({ projectId: z.uuid() });
+export const portfolioUpdateRequestResultSchema = z.strictObject({
+  projectId: z.uuid(),
+  /**
+   * REQUESTED: a request is open and its email goes out. SHADOW: a request is
+   * open but email is held back by shadow mode. The others say why nothing was
+   * asked.
+   */
+  outcome: z.enum([
+    "REQUESTED",
+    "SHADOW",
+    "SWITCHED_OFF",
+    "NO_OWNER",
+    "OWNER_HAS_NO_MAILBOX",
+    "OWNER_HAS_NO_ACCESS",
+    "TOO_SOON",
+  ]),
+  /** Written for the person who pressed the button; names no address or account ID. */
+  message,
+});
+export type PortfolioUpdateRequestResult = z.infer<typeof portfolioUpdateRequestResultSchema>;
 
 const rag = z.enum(["GREEN", "AMBER", "RED", "UNKNOWN"]);
 export const portfolioSignalsSchema = z.strictObject({

@@ -22,8 +22,11 @@ export function syntheticReplyRuntime(config: ReplyRuntime) {
   return config.DATA_MODE === "synthetic" && config.DEPLOYMENT_MODE === "local" && config.NODE_ENV !== "production";
 }
 
+// A pilot is a hosted production service on customer data with OIDC sign-in,
+// so its replies go through the same approved-provider catalogue.
 export function customerReplyRuntime(config: ReplyRuntime) {
-  return config.DATA_MODE === "customer" && config.DEPLOYMENT_MODE === "customer" &&
+  return config.DATA_MODE === "customer" &&
+    (config.DEPLOYMENT_MODE === "customer" || config.DEPLOYMENT_MODE === "pilot") &&
     config.NODE_ENV === "production" && config.AUTH_MODE === "oidc";
 }
 const completion = z.object({

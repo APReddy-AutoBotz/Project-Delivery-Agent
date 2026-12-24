@@ -3,10 +3,13 @@
 // Creates the customer record, its update-issuance gate, one portfolio, and a
 // portfolio grant for every PMO administrator named by token subject in
 // PILOT_ROLE_MAP. On a Supabase database it also removes the public API roles'
-// access to the tables. Safe to run again: it never changes existing rows.
+// access to the tables. When the update-request mail settings are present it
+// opens the update-issuance gate. Safe to run again: it never changes existing
+// rows, and an open gate stays as it is.
 import { randomUUID } from "node:crypto";
 import { createDatabase } from "../packages/data/dist/index.js";
 import { loadConfig } from "../packages/platform/dist/index.js";
+import { enableUpdateIssuance, readUpdateRequestSettings } from "./pilot-update-requests.mjs";
 
 const config = loadConfig(process.env);
 if (config.DEPLOYMENT_MODE !== "pilot")
@@ -18,6 +21,9 @@ const name = (value, fallback) => {
 };
 const customerName = name(process.env.PILOT_CUSTOMER_NAME, "Pilot customer");
 const portfolioName = name(process.env.PILOT_PORTFOLIO_NAME, "Pilot portfolio");
+
+// Checked before anything is written, so incomplete settings stop the setup.
+const updateRequests = readUpdateRequestSettings(process.env, config);
 
 const db = createDatabase(config.database);
 try {
@@ -58,9 +64,11 @@ try {
     });
     grants += 1;
   }
+  const opened = updateRequests ? await enableUpdateIssuance(db, customerId) : false;
   console.log(
     `Pilot database ready: customer "${customerName}", portfolio "${portfolio.name}", ${grants} PMO administrator grant(s).` +
-      (apiRoles.length ? ` Public API roles closed: ${apiRoles.join(", ")}.` : ""),
+      (apiRoles.length ? ` Public API roles closed: ${apiRoles.join(", ")}.` : "") +
+      (updateRequests ? ` Update requests ${opened ? "enabled" : "already enabled"}.` : ""),
   );
 } finally {
   await db.$disconnect();

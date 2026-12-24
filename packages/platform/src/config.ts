@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { checkServerIdentity } from "node:tls";
 import { z } from "zod";
-import { roleSchema, projectUpdateZoneConfigurationSchema, projectUpdateCaptureConfigurationSchema, type ProjectUpdateCaptureConfiguration, type ProjectUpdateZoneConfiguration, type Role } from "@pdaa/domain";
+import { roleSchema, canonicalSubjectSchema, projectUpdateNamedTimeZoneSchema, projectUpdateZoneConfigurationSchema, projectUpdateCaptureConfigurationSchema, type ProjectUpdateCaptureConfiguration, type ProjectUpdateZoneConfiguration, type Role } from "@pdaa/domain";
 import { projectReportScheduleSchema, type ProjectReportSchedule } from "@pdaa/domain";
 import { assertSyntheticDatabaseUrl } from "./database-target.js";
 import { outboundActions, outboundConnectors } from "./outbound.js";
@@ -82,6 +82,8 @@ const schema = z.object({
   OIDC_SUBJECT_CLAIM: z.enum(["sub", "oid"]).default("sub"),
   // Pilot deployments only: roles for named people, for a sign-in service with no groups.
   PILOT_ROLE_MAP: z.string().min(1).max(16384).optional(),
+  // Pilot deployments only: the people who can be sent an update request.
+  PILOT_PEOPLE: z.string().min(1).max(65536).optional(),
 });
 
 export type DatabaseTransport = {
@@ -106,6 +108,7 @@ export type Config = z.infer<typeof schema> & {
   database: DatabaseTransport;
   groupRoles: Record<string, Role[]>;
   pilotRoles: PilotRoles;
+  pilotPeople: PilotPerson[];
   credentialKeys: { currentKeyId: string; keys: Record<string, string> };
   connectorTaskKeys: { currentKeyId: string; keys: Record<string, string> } | null;
   projectUpdateTaskKeys: { currentKeyId: string; keys: Record<string, string> } | null;
@@ -140,6 +143,36 @@ function parsePilotRoles(value: string | undefined, pilot: boolean): PilotRoles 
     else roles.emails.set(key.slice(6).toLowerCase(), mapped);
   }
   return roles;
+}
+
+/**
+ * A person who can be sent an update request in a pilot deployment: the email
+ * address a tracker names them by, the account ID they sign in with (the token
+ * subject), and the time zone their requests are timed in.
+ */
+export type PilotPerson = { email: string; subject: string; timeZone: string };
+
+const pilotPeopleSchema = z.array(z.strictObject({
+  email: z.email().max(200),
+  subject: canonicalSubjectSchema,
+  timeZone: projectUpdateNamedTimeZoneSchema,
+})).max(200);
+
+function parsePilotPeople(value: string | undefined, pilot: boolean): PilotPerson[] {
+  if (value === undefined) return [];
+  if (!pilot) throw new Error("PILOT_PEOPLE is only read in a pilot deployment");
+  let people: PilotPerson[];
+  try {
+    people = pilotPeopleSchema.parse(JSON.parse(value))
+      .map((person) => ({ ...person, email: person.email.toLowerCase() }));
+  } catch {
+    throw new Error("Invalid pilot people list");
+  }
+  // One mailbox per account and one account per mailbox, as the mail settings require.
+  if (new Set(people.map((person) => person.email)).size !== people.length ||
+      new Set(people.map((person) => person.subject)).size !== people.length)
+    throw new Error("Invalid pilot people list");
+  return people;
 }
 
 export function readSecretFile(path: string, key: string): string {
@@ -193,6 +226,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     throw new Error(
       "Pilot deployment requires production, customer data, OIDC sign-in and verified TLS",
     );
+  // Pilot track: email may be switched on, but Jira write-back stays in shadow mode.
+  if (pilot && c.SHADOW_MODE === "false" && !c.PDAA_SHADOW_CONNECTORS.includes("jira"))
+    throw new Error("Pilot deployment requires PDAA_SHADOW_CONNECTORS=jira when SHADOW_MODE is false");
   if (
     c.NODE_ENV === "production" &&
     !pilot &&
@@ -378,6 +414,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     throw new Error("Invalid OIDC group-role mapping");
   }
   const pilotRoles = parsePilotRoles(c.PILOT_ROLE_MAP, pilot);
+  const pilotPeople = parsePilotPeople(c.PILOT_PEOPLE, pilot);
   const retentionOptions = [
     c.FACT_STATEMENT_RETENTION_HOURS && `-c pdaa.fact_statement_retention_hours=${c.FACT_STATEMENT_RETENTION_HOURS}`,
     c.AI_AUDIT_RETENTION_HOURS && `-c pdaa.ai_audit_retention_hours=${c.AI_AUDIT_RETENTION_HOURS}`,
@@ -389,6 +426,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     database: retentionOptions ? { ...database, options: retentionOptions } : database,
     groupRoles,
     pilotRoles,
+    pilotPeople,
     credentialKeys,
     connectorTaskKeys,
     projectUpdateTaskKeys,

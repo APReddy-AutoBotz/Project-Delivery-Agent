@@ -94,6 +94,79 @@ Limits today: a project that already exists is not changed by a later import;
 the update dates and blocker statements are readable by the person who
 imported them; **Check again** re-runs the delivery check for every project.
 
+## Update requests by email
+
+A PMO administrator presses **Ask for an update** next to a project on the
+**Portfolio** page. The project manager gets one email with a link, signs in,
+and replies on the page. The administrator opens the project, sees the reply
+under **Project update**, and the reply reader proposes a status and a forecast
+date to confirm. Code: `scripts/pilot-update-requests.mjs`,
+`apps/api/src/portfolio-update-request.ts`, `scripts/pilot-rehearsal.mjs`.
+
+Settings (all on the host; the two marked secret must be entered as secrets):
+
+| Setting | Example | What it is |
+| --- | --- | --- |
+| `PILOT_MAIL_HOST`, `PILOT_MAIL_PORT` | `smtp.azurecomm.net`, `587` | The mail server. Port 587 uses STARTTLS and 465 uses TLS; set `PILOT_MAIL_ENCRYPTION` to choose. The certificate is always verified. |
+| `PILOT_MAIL_USERNAME`, `PILOT_MAIL_PASSWORD` (secret) | | The mail server sign-in. |
+| `PILOT_MAIL_FROM` | `DoNotReply@….azurecomm.net` | The sender address. |
+| `PILOT_PEOPLE` | `[{"email":"pm@example.com","subject":"<account ID>","timeZone":"Asia/Kolkata"}]` | Who can be sent a request: the email a tracker names them by, the account ID they sign in with (with Microsoft Entra, the object ID), and their time zone. Up to 200 people. |
+| `PILOT_TIME_ZONE` | `Asia/Kolkata` | The company's time zone. |
+| `PILOT_AI_ENDPOINT`, `PILOT_AI_MODEL`, `PILOT_AI_KEY` (secret) | `https://api.openai.com/v1/chat/completions` | Optional: the reply reader, an OpenAI-compatible chat completions address. |
+| `SHADOW_MODE`, `PDAA_SHADOW_CONNECTORS` | `false`, `jira` | Email is sent only when `SHADOW_MODE` is `false`. The service then refuses to start unless Jira stays in shadow mode. |
+
+`pnpm pilot:setup` opens the database gate for update requests when the mail
+settings are present. `pnpm pilot:start` writes the files the service reads
+into a private temporary folder and removes them when it stops. Its first log
+line says how many mailboxes and reply reviewers it found and whether email is
+on. Change a setting, and the service must be restarted.
+
+How it behaves:
+
+- **Who is asked.** The project's manager, as named in the tracker. Import the
+  project after the person is in `PILOT_PEOPLE`: the import stores a listed
+  person by account ID, and anyone else by the email in the file, who cannot be
+  asked. The person also needs an app role at the sign-in service and a grant on
+  the project or its portfolio (Platform & access page).
+- **When it is sent.** Within a few minutes, by the worker, which runs once a
+  minute while the service is awake. Never on a Saturday or Sunday in the
+  person's time zone; a request made then goes out on Monday.
+- **What the email says.** A fixed sentence and the link. It carries no project
+  name, status or other detail, and the link works only for the named person
+  after they sign in.
+- **Asking again** while a request is open sends nothing. A project cannot be
+  asked within a minute of being imported or updated. Asking makes an update
+  due now, by shortening the project's reporting window to the time since its
+  last update (seven days at most).
+- **The reply reader** is sent only lines that state a status or a forecast,
+  such as `Status: Amber` and `Forecast: 2027-03-15`, and a status only when it
+  is one of the words in `PILOT_AI_STATUS_VALUES` (by default Green, Amber, Red,
+  On track, At risk, Off track, Delayed, Blocked, On hold, Complete, Completed).
+  The rest of the reply never leaves the service. What it returns is shown as a
+  suggestion; nothing is recorded until a person confirms it. A system
+  administrator chooses the reader once on the Platform & access page; **Check**
+  there tells whether it answers. Choose a model that answers without a
+  reasoning step: the reader allows 400 tokens for the answer, and a reasoning
+  model can spend them before it replies. Without a reader, or when it gives
+  nothing, the administrator types the status and forecast by hand.
+- **Who reviews replies.** The people who hold a PMO administrator grant on
+  every portfolio when the service starts. Restart the service after adding one.
+- **A confirmed reply** is readable by the reviewers, the person who replied and
+  the update service, so the request closes and the next request can show the
+  earlier answer. A project manager who takes over later cannot read it until an
+  administrator shares the earlier statement on the project page.
+
+Rehearse the whole story on your own machine, with a fake mail server and a
+fake AI endpoint and no outside account:
+
+```sh
+pnpm build
+pnpm pilot:rehearse
+```
+
+It needs the `openssl` command and takes about seven minutes, most of it
+waiting for the once-a-minute worker.
+
 ## Hosting
 
 One service on one address is enough. In pilot mode the API also serves the
