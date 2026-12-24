@@ -20,6 +20,11 @@ Roles come from Entra app roles, which arrive in the token's `roles` claim.
 
 ## 1. Microsoft Entra: two app registrations
 
+The quick way: open Azure Cloud Shell (Bash) in that tenant and run
+`scripts/azure-entra-setup.sh https://<your app address>`. It creates both
+registrations as described below, makes you the first administrator, and prints
+the settings. It can be run again safely. The manual steps follow.
+
 In the Azure portal, under Microsoft Entra ID, App registrations, in the tenant
 that will hold the pilot users (invite people from a pilot company as guests).
 
