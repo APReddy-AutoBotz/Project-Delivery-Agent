@@ -25,7 +25,8 @@
     "check:architecture": "node scripts/check-architecture.mjs",
     "check:contracts": "node scripts/local.mjs scripts/export-openapi.mjs --check",
     "pilot:migrate": "node scripts/migrate.mjs",
-    "pilot:setup": "node scripts/pilot-setup.mjs"
+    "pilot:setup": "node scripts/pilot-setup.mjs",
+    "pilot:start": "node scripts/pilot-start.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

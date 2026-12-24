@@ -35,6 +35,7 @@ import { createApp } from "./app.js";
 import { AccessOperationSearch } from "./access-operation-search.js";
 import { JiraRuntimeService } from "./jira-runtime.js";
 import { installConnectorRoutes } from "./connector-routes.js";
+import { installWebApp } from "./web-app.js";
 import { installScheduledReportRoutes } from "./scheduled-report-routes.js";
 import { createConfiguredXlsxDecoder } from "./xlsx-runtime.js";
 import { installForgeJiraStagingRoute, loadForgeJiraStagingBinding } from "./forge-jira-staging.js";
@@ -92,6 +93,9 @@ try {
     new DatabaseMilestoneReconciliationRepository(db),
     new DatabaseScalarReconciliationRepository(db),
     (target) => {
+      // Pilot: this service also serves the built web application on the same address.
+      if (config.DEPLOYMENT_MODE === "pilot")
+        installWebApp(target, process.env.PDAA_WEB_DIST ?? "apps/web/dist");
       installForgeJiraStagingRoute(target, forgeJiraStaging);
       installConnectorRoutes(target, config, connectorRuntime, new JiraRuntimeService(config, connectorRuntime, ingestion), projectUpdates);
       installScheduledReportRoutes(target, config, connectorRuntime, projectUpdates);
