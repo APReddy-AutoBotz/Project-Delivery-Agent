@@ -7,6 +7,11 @@ Supabase PostgreSQL 17 database. Read `PILOT_MODE.md` first for what pilot mode 
 Supabase provides the database only. The API, web app and worker run as one Node
 service on a separate host; see "Hosting" in `PILOT_MODE.md`.
 
+**What is running today.** The first hosted pilot uses free plans: the service is
+on Render and the database is on Neon, because the Supabase free plan had no
+project slot left. Section 2 below stays as the Supabase instructions for a
+later move; "Running on Render and Neon" at the end is what was actually done.
+
 ## People are identified by their Entra object ID
 
 `OIDC_SUBJECT_CLAIM=oid` makes the product identify a person by the Entra object
@@ -97,6 +102,36 @@ project; the first `pnpm pilot:migrate` does that.
 Set the values above together with the general ones in `.env.pilot.example`, then
 follow "Hosting" in `PILOT_MODE.md`: build, `pnpm pilot:migrate`,
 `pnpm pilot:setup`, `pnpm pilot:start`.
+
+## Running on Render and Neon (in use since 24 December 2026)
+
+Neon, the database:
+
+1. Create a project with PostgreSQL 17 in the region nearest the host, and name
+   the database.
+2. In Connect, turn **Connection pooling off** and copy the connection string.
+   The direct connection keeps one session per connection, which the worker
+   needs. The string ends in `?sslmode=require&channel_binding=require`; pilot
+   mode accepts it as it is.
+3. No certificate file is needed. Neon's certificate verifies with Node's
+   default authorities.
+
+Render, the service:
+
+1. New web service from the repository, runtime Node, the same region as the
+   database, instance type Free.
+2. Build command: `pnpm install --frozen-lockfile --prod=false && pnpm run build`
+3. Start command: `pnpm pilot:migrate && pnpm pilot:setup && pnpm pilot:start`
+4. Health check path: `/api/health/ready`
+5. Environment: the values from `.env.pilot.example` and from section 1 above,
+   with `APP_ORIGIN` set to the service's `https://….onrender.com` address and
+   `API_HOST=0.0.0.0`. Render supplies `PORT`.
+6. `ENCRYPTION_KEY` must be 44 characters of standard base64 ending in `=`.
+   Make it with `openssl rand -base64 32`. Keep a copy: stored credentials
+   cannot be read without it.
+
+The free instance sleeps after 15 minutes without visitors and takes about a
+minute to wake. Open the address a minute before a demo.
 
 ## Sources
 

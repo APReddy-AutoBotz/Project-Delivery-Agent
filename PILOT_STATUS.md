@@ -19,47 +19,30 @@ live Jira comes later; the product stays separate from Avala OS for now.
 | 2 | Pilot mode: `DEPLOYMENT_MODE=pilot` runs the service on real data with one database URL (TLS always verified), secrets from the environment, OIDC sign-in, and roles from a groups claim or from `PILOT_ROLE_MAP`. `pnpm pilot:setup` prepares a new database. See `docs/06-commercial-deployment/PILOT_MODE.md` and `.env.pilot.example`. | 2026-12-24 | Run in production mode against a TLS-only PostgreSQL and an HTTPS key endpoint: migrations applied, setup ran twice without change, the API and worker started, a signed token for a listed subject got its roles, a verified email got its role, an unlisted person got none, a missing or forged token got 401, and the development sign-in answered 404. 8 new unit tests. |
 | 3 (code) | One service on one address: in pilot mode the API serves the built web app, and `pnpm pilot:start` runs the API and the worker. Hosting commands are in `docs/06-commercial-deployment/PILOT_MODE.md`. | 2026-12-24 | Started with only `PORT` set, against the TLS-only database: `/` and page routes returned the web app, hashed assets were cacheable, a missing asset and path-traversal attempts got 404, `/api/health/ready` was ok, a signed token got its roles, and the worker heartbeat showed as running. 2 new unit tests. |
 | 3 (code) | Chosen setup: Microsoft Entra sign-in and a Supabase database. People are identified by their Entra object ID (`OIDC_SUBJECT_CLAIM=oid`), roles come from Entra app roles, and `pnpm pilot:setup` removes the Supabase public API roles' access to the tables. Steps in `docs/06-commercial-deployment/PILOT_ENTRA_SUPABASE.md`. | 2026-12-24 | All 57 migrations apply as a database owner without superuser rights, as on Supabase. The access-closing statements took 658 grants to the public API roles down to 0, and a new table got none. 1 new unit test for object-ID sign-in with app roles. |
+| 3 (hosting) | Live on free plans: Render web service `delivery-agent-pilot` (Singapore), Neon PostgreSQL 17 project `project-delivery-agent-pilot` (Singapore, database `pdaa`), Microsoft Entra sign-in through the app registrations "Delivery Agent API" and "Delivery Agent Web" made by `scripts/azure-entra-setup.sh`. Steps in `docs/06-commercial-deployment/PILOT_ENTRA_SUPABASE.md`, last section. | 2026-12-24 | Deploy of `76e600f` succeeded: all 57 migrations applied on Neon over verified TLS, `pnpm pilot:setup` reported the customer, the portfolio and 1 PMO administrator grant, and the worker and API started on the free instance. `https://delivery-agent-pilot.onrender.com/api/health/ready` returned ok. The owner's Microsoft account signed in through the browser, the Create project form offered the "Client delivery" portfolio, and Platform & access showed the database connected, the worker running and shadow mode on. |
 
 CI on pull request #413 (Node 24, no Docker) ran the parts that could not run
 in the first workspace: `pnpm db:migrate` through Prisma, `pnpm db:seed` and
 `pnpm test:integration`, the browser tests and the Atlas browser story all pass
 on the embedded database.
 
-Still open for day 2: nobody has signed in through a browser yet. That is the
-last step of day 3 below.
-
 ## Next
 
-**Day 3, hosting.** Decided on 24 December 2026: free plans only. Microsoft
-Entra for sign-in, Render for the service, Neon for the database (the Supabase
-free plan had no project slot left, and Supabase cannot run the Node service).
+**Day 4: real data in.** A CSV template and import on the hosted app. Done when
+a 20-project CSV shows stale, overdue and contradiction flags at
+`https://delivery-agent-pilot.onrender.com`.
 
-Set up so far:
+Hosting facts to remember:
 
-| Part | What exists |
-| --- | --- |
-| Service | Render free web service `delivery-agent-pilot` in Singapore, at `https://delivery-agent-pilot.onrender.com`. Builds branch `pilot/entra-supabase` with `pnpm install --frozen-lockfile --prod=false && pnpm run build`, starts with `pnpm pilot:migrate && pnpm pilot:setup && pnpm pilot:start`, health check `/api/health/ready`. Render reads the public repository by URL, so a new commit needs **Manual Deploy**. |
-| Database | Neon free project `project-delivery-agent-pilot` in Singapore, PostgreSQL 17, database `pdaa`. |
-| Sign-in | Entra app registrations "Delivery Agent API" and "Delivery Agent Web", created by `scripts/azure-entra-setup.sh` in Azure Cloud Shell. The owner's account holds `system_admin` and `pmo_admin`. |
-| Settings | The mode, address, portfolio and sign-in settings are saved on the Render service. The sign-in address answers with the expected issuer. |
-
-Still to do, in order:
-
-1. The owner adds two secret settings on the Render service: `PDAA_DATABASE_URL`
-   (Neon's direct connection string, pooling off) and `ENCRYPTION_KEY`
-   (32 random bytes, base64).
-2. Manual Deploy, then read the logs. Not yet known: whether the build and the
-   service fit the free instance (512 MB, 0.1 CPU), and whether Neon's
-   certificate verifies with Node's default authorities.
-3. Open the address, check the health page, and sign in with Microsoft.
-
-Done when the public HTTPS link opens, the health check is green, and a real
-person signs in and sees the pilot portfolio. The first deploy stopped at
-`Pilot database requires PDAA_DATABASE_URL`, as expected before step 1.
-
-Free-plan limits to remember: the Render service sleeps after 15 minutes
-without visitors and takes about a minute to wake, so open the link a minute
-before a demo. Render's free hours are shared across the workspace.
+- Render reads the public repository by URL, so a new commit on
+  `pilot/entra-supabase` needs **Manual Deploy** on the `delivery-agent-pilot`
+  service. After the pull requests merge, point the service at `main`.
+- The free instance sleeps after 15 minutes without visitors and takes about a
+  minute to wake. Render's free hours are shared across the workspace.
+- Settings live on the Render service. `PDAA_DATABASE_URL` and `ENCRYPTION_KEY`
+  are secrets the owner entered; they are in no file.
+- More people: assign them an app role on "Delivery Agent API" in Entra, then
+  grant a project or portfolio on the Platform & access page.
 
 ## After that
 
