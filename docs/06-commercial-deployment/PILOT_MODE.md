@@ -50,18 +50,39 @@ The roles are `system_admin`, `pmo_admin`, `project_manager`, `scrum_master`,
 they see comes from access grants, which a PMO administrator gives in the app.
 Grants are recorded against the token subject.
 
-## First start
+## Hosting
 
-With the pilot settings in the environment:
+One service on one address is enough. In pilot mode the API also serves the
+built web application, and `pnpm pilot:start` runs the API and the worker
+together. Any host that runs a Node 24 web service with pnpm 11.19.0 works.
+
+| Step on the host | Command |
+| --- | --- |
+| Build | `pnpm install --frozen-lockfile && pnpm build` |
+| Before each start (release step) | `pnpm pilot:migrate && pnpm pilot:setup` |
+| Start | `pnpm pilot:start` |
+| Health check path | `/api/health/ready` |
+
+The service listens on `API_PORT`, or on the host's `PORT` when `API_PORT` is
+not set, on all interfaces. Give the host's public HTTPS address in
+`APP_ORIGIN`, and register `<APP_ORIGIN>/auth/callback` as the redirect address
+at the sign-in service. The build needs the development dependencies, so do not
+install with `--prod`.
+
+`pnpm pilot:setup` reads `PILOT_CUSTOMER_NAME` and `PILOT_PORTFOLIO_NAME`, and is
+safe to run on every release. If the API stops, the service stops so the host
+restarts it; the worker is restarted in place.
+
+## Try it on your own machine
+
+With the pilot settings in the environment and a reachable database:
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm build
-pnpm pilot:migrate   # applies the database migrations
-pnpm pilot:setup     # creates the customer, one portfolio and the PMO administrators' grants
-node apps/api/dist/main.js
-node apps/worker/dist/main.js
+pnpm pilot:migrate
+pnpm pilot:setup
+pnpm pilot:start
 ```
 
-`pnpm pilot:setup` reads `PILOT_CUSTOMER_NAME` and `PILOT_PORTFOLIO_NAME`, and is
-safe to run again. Check `GET /api/health/ready`, then sign in.
+Open the address in `APP_ORIGIN`, or check `GET /api/health/ready`.
