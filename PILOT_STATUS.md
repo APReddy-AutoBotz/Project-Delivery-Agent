@@ -34,25 +34,52 @@ reader connected. Decided by the owner on 24 December 2026: email goes out
 through Azure Communication Services in the owner's Azure subscription, and an
 OpenAI key reads the replies. No bring-your-own-key option for now.
 
-What the code needs (none of it is built yet):
+What the code needs (none of it is built yet). The update-request path was
+traced on 24 December 2026; these are the gates it has to pass, in order:
 
-1. **Settings from the environment in pilot mode.** Update requests today need
-   five settings files (task keys, time zones, capture, SMTP, and the reply
-   provider) that only the parked enterprise setup supplies. Pilot mode should
-   build them from a few environment settings: the SMTP host, port, username,
-   from address and password, the AI endpoint, model and key, and a task key
-   derived from `ENCRYPTION_KEY`.
-2. **A people list.** The emailed link asks the recipient to sign in, and the
-   product knows people by their Microsoft account ID, while the CSV names a
-   project manager by email. One pilot setting should list each person's
-   email, Microsoft account ID and time zone. The import then stores the
-   account ID as the owner, and email goes only to listed people.
-3. **An "ask for an update" action** on the Portfolio page: it sets the
-   project's update policy and starts the request, and the worker sends the
-   email.
-4. **The reply reader in pilot mode.** `customerReplyRuntime` in
-   `packages/platform/src/reply-interpreter.ts` allows only the enterprise
-   setup. It calls an OpenAI-style chat completions endpoint.
+1. **Settings.** `packages/platform/src/config.ts` reads five JSON files:
+   `PROJECT_UPDATE_TASK_KEYS_FILE`, `PROJECT_UPDATE_ZONES_FILE`,
+   `PROJECT_UPDATE_CAPTURE_FILE`, `PROJECT_UPDATE_SMTP_FILE`, and a reply
+   provider catalogue (`PDAA_REPLY_PROVIDER_CATALOG_FILE`). It also needs
+   `PROJECT_UPDATE_SERVICE_SUBJECT` and `INTERNAL_API_URL` (loopback HTTP is
+   already allowed in pilot mode). Simplest route: `scripts/pilot-start.mjs`
+   writes those files into a private temporary folder from a few environment
+   settings (SMTP host, port, username, from address, password; AI endpoint,
+   model, key; a people list) and derives the task key from `ENCRYPTION_KEY`.
+2. **Shadow mode.** Email is sent only when `SHADOW_MODE=false`. Set
+   `PDAA_SHADOW_CONNECTORS=jira` with it so Jira stays in shadow
+   (`packages/platform/src/outbound.ts`).
+3. **Issuance gate.** `ProjectUpdateIssuanceGate` must be enabled (revision
+   above 0 with an audit event), and the capture file's `issuanceEpoch` must
+   equal the gate's. `scripts/pilot-setup.mjs` creates the row but does not
+   enable it.
+4. **People.** The emailed link asks the recipient to sign in, and the owner of
+   a request is a subject, which in the pilot is a Microsoft account ID. The
+   CSV names a project manager by email. A people list (email, account ID,
+   time zone) should drive three things: the owner subject stored at import,
+   the SMTP file's approved recipients, and the recipient time zones.
+5. **Recipient rights.** The owner must hold the `RESPONSIBLE_OWNER`
+   responsibility on the project, an access grant on it with a role the
+   request accepts (`updateRecipientGrantRoles` in
+   `packages/data/src/project-updates.ts`), and an app role in Entra.
+6. **A due update.** A request is created only for an open obligation:
+   `activateEngagement` assesses the project and returns nothing unless an
+   update is due. Human statements count from when they were recorded, so a
+   newly imported project is not due until its freshness window has passed.
+   The "ask for an update" action needs a policy whose window makes the
+   project due now.
+7. **Sending.** The worker calls the API every minute
+   (`project_update_engagement_dispatch`), and the API sends through
+   `createProjectUpdateMailSender`. Stage timing follows business days, quiet
+   hours and the recipient's time zone.
+8. **Reply reader.** `customerReplyRuntime` in
+   `packages/platform/src/reply-interpreter.ts` must allow pilot mode. Customer
+   data goes through the provider catalogue and a provider chosen on the
+   Platform & access page. The reader sends the model only lines that already
+   state a status or forecast explicitly.
+
+Test it first on a developer machine against a fake mail server, with the
+pilot harness (TLS PostgreSQL and a local key endpoint), before touching Render.
 
 Azure side, created on 24 December 2026 with `scripts/azure-email-setup.sh` in
 resource group `delivery-agent-pilot`: communication service
