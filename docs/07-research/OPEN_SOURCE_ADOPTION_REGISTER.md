@@ -194,11 +194,12 @@ Exact direct dependencies verified against publisher metadata on 2026-09-06. Run
 | [ajv](https://registry.npmjs.org/ajv/8.20.0)                                               | 8.20.0  | MIT          | Development |
 | [ajv-formats](https://registry.npmjs.org/ajv-formats/3.0.1)                                | 3.0.1   | MIT          | Development |
 | [deepmerge-ts](https://registry.npmjs.org/deepmerge-ts/8.0.0)                              | 8.0.0   | BSD-3-Clause | Development |
+| [embedded-postgres](https://registry.npmjs.org/embedded-postgres/17.11.0-beta.19)          | 17.11.0-beta.19 | MIT          | Development |
 | [eslint](https://registry.npmjs.org/eslint/10.10.0)                                        | 10.10.0 | MIT          | Development |
 | [graphile-worker](https://registry.npmjs.org/graphile-worker/0.17.3)                       | 0.17.3  | MIT          | Runtime     |
 | [jose](https://registry.npmjs.org/jose/6.2.12)                                             | 6.2.12  | MIT          | Runtime     |
 | [js-yaml](https://registry.npmjs.org/js-yaml/5.3.0)                                        | 5.3.0   | MIT          | Development |
-| [mysql2](https://registry.npmjs.org/mysql2/3.23.1)                                         | 3.23.1  | MIT          | Development |
+| [mysql2](https://registry.npmjs.org/mysql2/3.25.0)                                         | 3.25.0  | MIT          | Development |
 | [nodemailer](https://registry.npmjs.org/nodemailer/10.6.4)                                  | 10.6.4  | MIT-0        | Runtime     |
 | [oidc-client-ts](https://registry.npmjs.org/oidc-client-ts/3.5.0)                          | 3.5.0   | Apache-2.0   | Runtime     |
 | [pg](https://registry.npmjs.org/pg/8.23.0)                                                 | 8.23.0  | MIT          | Runtime     |
@@ -211,7 +212,7 @@ Exact direct dependencies verified against publisher metadata on 2026-09-06. Run
 | [tailwindcss](https://registry.npmjs.org/tailwindcss/4.3.3)                                | 4.3.3   | MIT          | Development |
 | [typescript](https://registry.npmjs.org/typescript/5.9.3)                                  | 5.9.3   | Apache-2.0   | Development |
 | [typescript-eslint](https://registry.npmjs.org/typescript-eslint/8.69.0)                   | 8.69.0  | MIT          | Development |
-| [vite](https://registry.npmjs.org/vite/7.3.7)                                              | 7.3.7   | MIT          | Development |
+| [vite](https://registry.npmjs.org/vite/7.3.8)                                              | 7.3.8   | MIT          | Development |
 | [vitest](https://registry.npmjs.org/vitest/4.1.11)                                         | 4.1.11  | MIT          | Development |
 | [zod](https://registry.npmjs.org/zod/4.6.6)                                                | 4.6.6   | MIT          | Runtime     |
 

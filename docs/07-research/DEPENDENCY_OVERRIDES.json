@@ -40,7 +40,7 @@
   },
   {
     "name": "mysql2",
-    "version": "3.23.1",
+    "version": "3.25.0",
     "reason": "Prisma CLI optional database tooling: GHSA-3f6p-5ww8-9rcr and GHSA-rgwj-5xj2-c3m3",
     "runtime": false,
     "consumers": [
@@ -91,7 +91,7 @@
   },
   {
     "name": "vite",
-    "version": "7.3.7",
+    "version": "7.3.8",
     "runtime": false,
     "consumers": [
       "@pdaa/web",
