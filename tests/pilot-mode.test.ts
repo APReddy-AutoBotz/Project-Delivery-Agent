@@ -62,6 +62,17 @@ describe("Pilot deployment configuration", () => {
     expect(migration.searchParams.get("sslaccept")).toBe("strict");
   });
 
+  it("accepts the channel_binding option that some providers add to their URL", () => {
+    const url = (extra: string) => `postgresql://app:${secret}@db.example.test/pdaa?sslmode=require${extra}`;
+    const database = (extra: string) => loadConfig({ ...fixture(), PDAA_DATABASE_URL: url(extra) }).database;
+    expect(database("&channel_binding=require")).toMatchObject({ enableChannelBinding: true, ssl: { rejectUnauthorized: true } });
+    expect(database("&channel_binding=prefer")).toMatchObject({ enableChannelBinding: true });
+    expect(database("&channel_binding=disable")).not.toHaveProperty("enableChannelBinding");
+    expect(database("")).not.toHaveProperty("enableChannelBinding");
+    expect(failure(() => database("&channel_binding=other"))).toBeInstanceOf(Error);
+    expect(new URL(loadConfig({ ...fixture(), PDAA_DATABASE_URL: url("&channel_binding=require") }).PDAA_DATABASE_URL).search).toBe("");
+  });
+
   it("reads the provider's certificate authority from a file and passes it to migrations", () => {
     const env = { ...fixture(), PDAA_DB_CA_FILE: caFile };
     const config = loadConfig(env);
@@ -195,6 +206,29 @@ describe("Pilot sign-in roles", () => {
     expect(await roles({ email: "pm@firm.example", email_verified: "true" }, "auth|pm-9")).toEqual([]);
     expect(await roles({ groups: ["leaders"] }, "auth|lead-3")).toEqual([]);
     expect(await roles({}, "email:pm@firm.example")).toEqual([]);
+  });
+
+  it("can identify people by Microsoft Entra object ID and take roles from app roles", async () => {
+    const key = await generateKeyPair("RS256");
+    const oid = "0b6f4c1e-2a3d-4e5f-8a9b-1c2d3e4f5a6b";
+    const env = {
+      ...fixture(),
+      OIDC_SUBJECT_CLAIM: "oid",
+      OIDC_GROUPS_CLAIM: "roles",
+      OIDC_GROUP_ROLE_MAP: JSON.stringify({ pmo_admin: ["pmo_admin"], leadership: ["leadership"] }),
+      PILOT_ROLE_MAP: JSON.stringify({ ["sub:" + oid]: ["system_admin"] }),
+    };
+    const identity = new IdentityService(loadConfig(env), async () => key.publicKey);
+    const actor = await identity.authenticate(
+      await sign(key.privateKey, { oid, roles: ["pmo_admin", "unknown_role"] }, "pairwise-subject-for-this-app", env),
+    );
+    expect(actor.subject).toBe(oid);
+    expect(actor.roles.sort()).toEqual(["pmo_admin", "system_admin"]);
+    // A token without the chosen claim is refused, and only the two immutable identifiers are accepted.
+    await expect(identity.authenticate(await sign(key.privateKey, {}, "pairwise-subject", env))).rejects.toThrow();
+    await expect(identity.authenticate(await sign(key.privateKey, { oid: 42 }, "pairwise-subject", env))).rejects.toThrow();
+    for (const claim of ["email", "preferred_username", "upn", ""])
+      expect(failure(() => loadConfig({ ...fixture(), OIDC_SUBJECT_CLAIM: claim })), claim).toBeInstanceOf(Error);
   });
 
   it("still requires a valid signature, issuer and audience", async () => {

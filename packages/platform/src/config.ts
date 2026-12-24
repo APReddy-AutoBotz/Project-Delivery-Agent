@@ -77,6 +77,9 @@ const schema = z.object({
   OIDC_GROUP_ROLE_MAP: z.string().default("{}"),
   // The name of the token claim that lists the person's groups. Providers differ.
   OIDC_GROUPS_CLAIM: z.string().regex(/^[A-Za-z0-9:/._-]{1,128}$/).default("groups"),
+  // Which immutable token claim identifies a person. Microsoft Entra's "oid" is the
+  // user's object ID, which an administrator can look up before the person signs in.
+  OIDC_SUBJECT_CLAIM: z.enum(["sub", "oid"]).default("sub"),
   // Pilot deployments only: roles for named people, for a sign-in service with no groups.
   PILOT_ROLE_MAP: z.string().min(1).max(16384).optional(),
 });
@@ -88,6 +91,8 @@ export type DatabaseTransport = {
   user: string;
   password: string;
   options?: string;
+  /** Bind password authentication to the TLS session when the server offers it. */
+  enableChannelBinding?: true;
   ssl:
     | false
     | {
@@ -464,6 +469,8 @@ export function loadDatabaseConfig(env: NodeJS.ProcessEnv) {
     }
     const host = url.hostname.replace(/^\[|\]$/g, "");
     const sslMode = url.searchParams.get("sslmode");
+    // Some providers (Neon, for one) add channel_binding to the URL they hand out.
+    const channelBinding = url.searchParams.get("channel_binding");
     if (
       !["postgres:", "postgresql:"].includes(url.protocol) ||
       !host ||
@@ -472,11 +479,14 @@ export function loadDatabaseConfig(env: NodeJS.ProcessEnv) {
       url.pathname.length < 2 ||
       url.pathname.slice(1).includes("/") ||
       url.hash ||
-      [...url.searchParams.keys()].some((name) => name !== "sslmode") ||
-      (sslMode !== null && !["require", "verify-ca", "verify-full"].includes(sslMode))
+      [...url.searchParams.keys()].some(
+        (name) => name !== "sslmode" && name !== "channel_binding",
+      ) ||
+      (sslMode !== null && !["require", "verify-ca", "verify-full"].includes(sslMode)) ||
+      (channelBinding !== null && !["require", "prefer", "disable"].includes(channelBinding))
     )
       throw new Error(
-        "Invalid pilot database URL; only sslmode=require, verify-ca or verify-full may follow it",
+        "Invalid pilot database URL; only sslmode (require, verify-ca, verify-full) and channel_binding may follow it",
       );
     const ca = readTrustFile(c.PDAA_DB_CA_FILE);
     database = {
@@ -485,6 +495,9 @@ export function loadDatabaseConfig(env: NodeJS.ProcessEnv) {
       database: decodeURIComponent(url.pathname.slice(1)),
       user: decodeURIComponent(url.username),
       password: decodeURIComponent(url.password),
+      ...(channelBinding === "require" || channelBinding === "prefer"
+        ? { enableChannelBinding: true as const }
+        : {}),
       ssl: {
         rejectUnauthorized: true,
         ...(ca ? { ca } : {}),

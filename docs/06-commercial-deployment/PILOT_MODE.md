@@ -23,8 +23,9 @@ until that is switched on deliberately.
 
 Give the hosted PostgreSQL 17 connection URL in `PDAA_DATABASE_URL`. The
 connection always uses TLS and always verifies the server certificate. The URL
-may end in `?sslmode=require`, `verify-ca` or `verify-full`; any other option is
-refused, and so is a URL that tries to turn TLS off. If the provider signs with
+may end in `?sslmode=require`, `verify-ca` or `verify-full`, and may carry the
+`channel_binding` option that some providers add; any other option is refused,
+and so is a URL that tries to turn TLS off. If the provider signs with
 its own certificate authority, save that public certificate in the repository or
 on the host and point `PDAA_DB_CA_FILE` at it.
 
@@ -48,7 +49,12 @@ Example: `{"sub:auth0|64f1":["system_admin","pmo_admin"],"email:pm@firm.com":["p
 The roles are `system_admin`, `pmo_admin`, `project_manager`, `scrum_master`,
 `leadership` and `contributor`. A role says what a person may do; which projects
 they see comes from access grants, which a PMO administrator gives in the app.
-Grants are recorded against the token subject.
+Grants are recorded against the person's identifier: the token subject, or the
+Microsoft Entra object ID when `OIDC_SUBJECT_CLAIM=oid`. An email address is
+never used as the identifier.
+
+The setup chosen for the first pilots, Microsoft Entra sign-in with a Supabase
+database, is written out step by step in `PILOT_ENTRA_SUPABASE.md`.
 
 ## Hosting
 
