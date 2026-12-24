@@ -15,6 +15,14 @@ overrides:
   source-map-js: 1.2.2
   vite: 7.3.7
 allowBuilds:
+  '@embedded-postgres/darwin-arm64': true
+  '@embedded-postgres/darwin-x64': true
+  '@embedded-postgres/linux-arm': true
+  '@embedded-postgres/linux-arm64': true
+  '@embedded-postgres/linux-ia32': true
+  '@embedded-postgres/linux-ppc64': true
+  '@embedded-postgres/linux-x64': true
+  '@embedded-postgres/windows-x64': true
   '@prisma/engines@7.10.0': true
   '@scarf/scarf': false
   esbuild: true

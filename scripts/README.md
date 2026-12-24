@@ -28,16 +28,17 @@ pnpm lint
 pnpm typecheck
 pnpm test
 pnpm test:integration
-pnpm test:recovery
 ```
 
 `check:contracts` compares the generated API document without updating it. To
 intentionally regenerate an approved change, run
 `node scripts/local.mjs scripts/export-openapi.mjs` and review the diff.
-The integration and recovery runners enforce synthetic loopback target guards.
+The integration runner enforces the synthetic loopback target guard.
 With the local preview running, `pnpm test:e2e` checks browser workflows.
-`pnpm test:production` uses isolated Docker services for the eight production
-acceptance groups. See `docs/05-quality/FOUNDATION_CONTRACT_VALIDATION.md` for
+The local commands start PostgreSQL from the `embedded-postgres` package, so no
+Docker engine is needed. The Docker-based production acceptance run, recovery
+rehearsal and distribution checks are parked on the `enterprise-packaging`
+branch. See `docs/05-quality/FOUNDATION_CONTRACT_VALIDATION.md` for
 the scope, evidence and remaining release gates.
 
 Future scripts may add:

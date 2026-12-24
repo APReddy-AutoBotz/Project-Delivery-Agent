@@ -6,6 +6,27 @@ This repository contains a proprietary, customer-hosted Project Delivery Assuran
 
 The product monitors delivery information, identifies missing or contradictory updates, engages responsible people, recommends interventions, executes only permitted and approved changes, and answers management questions using traceable evidence.
 
+## Pilot track (product owner decision, 24 December 2026)
+
+The goal until further notice is a hosted demo that a company can try, then the
+first pilots. Read `PILOT_STATUS.md` first: it says what is done and what is
+next. Where this section and the rest of this file disagree, this section wins.
+
+- Judge every change by one question: does it make the demo or the first pilot work?
+- No Docker for development or CI. The local database is the PostgreSQL shipped by
+  the `embedded-postgres` package (`pnpm dev` starts it).
+- The container packaging (deploy folder, image signing, licence notices, Excel
+  sandbox, recovery rehearsal) is parked on the `enterprise-packaging` branch.
+  Do not bring it back on `main` without the owner's say.
+- CSV is the first real data source. Live Jira comes later.
+- No new database table, receipt or proof record unless a screen needs it.
+- No ExecPlan or acceptance record per change. Keep `PILOT_STATUS.md` current
+  instead: one line per finished step, and the next step.
+- Still required before saying a change is done: `pnpm lint`, `pnpm typecheck`,
+  `pnpm test` and `pnpm build` pass.
+- The AI, connector and security rules below still apply. Jira write-back stays
+  in shadow mode.
+
 ## Mandatory reading order
 
 Before implementing an issue:

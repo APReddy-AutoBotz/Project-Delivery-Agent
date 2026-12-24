@@ -647,6 +647,20 @@
       "replacementPath": "Replace development tooling"
     },
     {
+      "name": "embedded-postgres",
+      "version": "17.11.0-beta.19",
+      "runtime": false,
+      "consumers": ["project-delivery-assurance-agent"],
+      "license": "MIT",
+      "repository": "https://github.com/leinelissen/embedded-postgres",
+      "source": "https://registry.npmjs.org/embedded-postgres/17.11.0-beta.19",
+      "modified": false,
+      "securityOwner": "Implementation controller",
+      "approvedBy": "Product owner decision 2026-12-24: local development database without Docker; permissive published package",
+      "reviewDate": "2026-12-24",
+      "replacementPath": "Replace with any local PostgreSQL 17 on the same loopback port"
+    },
+    {
       "name": "zod",
       "version": "4.6.6",
       "runtime": true,

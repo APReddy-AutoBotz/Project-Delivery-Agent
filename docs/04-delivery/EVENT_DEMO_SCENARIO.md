@@ -6,8 +6,8 @@ evidence. This walkthrough supports STORY-038 in [Issue #14](https://github.com/
 
 ## Start Atlas
 
-Complete local setup, start the local PostgreSQL composition, and build the
-workspace. Run `pnpm demo:atlas` and open the owner invitation printed in the
+Complete local setup and build the workspace. No Docker is needed; the demo
+command starts the local database itself. Run `pnpm demo:atlas` and open the owner invitation printed in the
 terminal. The harness starts the app on port 5174 with a fresh local synthetic
 database. Stop it with Ctrl+C after the session. [Local setup](../06-commercial-deployment/LOCAL_DEVELOPMENT.md#atlas-approval-demo)
 
