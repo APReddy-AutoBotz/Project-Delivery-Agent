@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   PortfolioImportPreview,
@@ -171,7 +171,23 @@ function SignalsTable({ signals, canUse, openProject }: {
   </>;
 }
 
-type ImportProgress = { done: number; total: number; imported: number; skipped: number; failed: string[]; warnings: string[]; finished: boolean };
+/**
+ * The app re-checks the account when the window regains focus, and requests
+ * are refused while it does. Work started by a click waits for that check
+ * instead of stopping, and always uses the newest request function.
+ */
+function useSettledRequest(request: RequestFn, isCurrent: () => boolean) {
+  const live = useRef({ request, isCurrent });
+  live.current = { request, isCurrent };
+  const settled = useRef(async () => {
+    for (let waited = 0; waited < 20_000 && !live.current.isCurrent(); waited += 250)
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    return live.current.isCurrent();
+  }).current;
+  return { live, settled };
+}
+
+type ImportProgress = { done: number; total: number; imported: number; skipped: number; failed: string[]; warnings: string[]; finished: boolean; stopped: boolean };
 
 function CsvImport({ portfolio, request, isCurrent, onImported }: {
   portfolio: Portfolio;
@@ -186,18 +202,20 @@ function CsvImport({ portfolio, request, isCurrent, onImported }: {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const ready = preview?.rows.filter((row) => row.state === "READY") ?? [];
+  const { live, settled } = useSettledRequest(request, isCurrent);
 
   const downloadTemplate = async () => {
     setProblem("");
     try {
-      const raw = await request<unknown>(`/portfolios/${portfolio.id}/project-import-template`, {}, 1_048_576, undefined, undefined, isCurrent, 200);
-      if (!isObject(raw) || !text(raw.csv, MAX_CSV_CHARACTERS) || !isCurrent()) throw new Error();
+      if (!(await settled())) throw new Error();
+      const raw = await live.current.request<unknown>(`/portfolios/${portfolio.id}/project-import-template`, {}, 1_048_576, undefined, undefined, live.current.isCurrent, 200);
+      if (!isObject(raw) || !text(raw.csv, MAX_CSV_CHARACTERS)) throw new Error();
       const link = document.createElement("a");
       link.href = URL.createObjectURL(new Blob([raw.csv], { type: "text/csv;charset=utf-8" }));
       link.download = "portfolio-template.csv";
       link.click();
       URL.revokeObjectURL(link.href);
-    } catch { if (isCurrent()) setProblem("The template could not be downloaded. Try again."); }
+    } catch { setProblem("The template could not be downloaded. Try again."); }
   };
   const choose = async (file: File | undefined) => {
     setPreview(null); setProgress(null); setProblem(""); setCsv(""); setFileName(file?.name ?? "");
@@ -208,37 +226,39 @@ function CsvImport({ portfolio, request, isCurrent, onImported }: {
     if (content.length > MAX_CSV_CHARACTERS) { setProblem("The file is too large. Keep it under 90,000 characters, about 100 projects."); return; }
     setBusy(true);
     try {
-      const raw = await request<unknown>(`/portfolios/${portfolio.id}/project-import-previews`,
-        { method: "POST", body: JSON.stringify({ csv: content }) }, 1_048_576, undefined, undefined, isCurrent, 200);
+      if (!(await settled())) throw new Error();
+      const raw = await live.current.request<unknown>(`/portfolios/${portfolio.id}/project-import-previews`,
+        { method: "POST", body: JSON.stringify({ csv: content }) }, 1_048_576, undefined, undefined, live.current.isCurrent, 200);
       const parsed = decodePreview(raw);
-      if (!parsed || !isCurrent()) throw new Error();
+      if (!parsed) throw new Error();
       if (parsed.fileError) setProblem(parsed.fileError);
       else { setCsv(content); setPreview(parsed); }
-    } catch { if (isCurrent()) setProblem("The file could not be checked. Try again."); }
+    } catch { setProblem("The file could not be checked. Try again."); }
     finally { setBusy(false); }
   };
   const runImport = async () => {
     if (!preview || !ready.length || busy) return;
     setBusy(true);
-    const state: ImportProgress = { done: 0, total: ready.length, imported: 0, skipped: 0, failed: [], warnings: [], finished: false };
-    setProgress({ ...state });
+    const state: ImportProgress = { done: 0, total: ready.length, imported: 0, skipped: 0, failed: [], warnings: [], finished: false, stopped: false };
+    const show = () => setProgress({ ...state, failed: [...state.failed], warnings: [...state.warnings] });
+    show();
     for (const row of ready) {
-      if (!isCurrent()) break;
+      if (!(await settled())) { state.stopped = true; break; }
       try {
-        const raw = await request<unknown>(`/portfolios/${portfolio.id}/project-imports`,
-          { method: "POST", body: JSON.stringify({ csv, line: row.line }) }, 65_536, undefined, undefined, isCurrent, 201);
+        const raw = await live.current.request<unknown>(`/portfolios/${portfolio.id}/project-imports`,
+          { method: "POST", body: JSON.stringify({ csv, line: row.line }) }, 65_536, undefined, undefined, live.current.isCurrent, 201);
         const result = decodeRowResult(raw);
         if (!result) throw new Error();
         if (result.outcome === "IMPORTED") state.imported += 1; else state.skipped += 1;
         for (const warning of result.warnings) state.warnings.push(`${row.code}: ${warning}`);
       } catch { state.failed.push(row.code); }
       state.done += 1;
-      setProgress({ ...state, failed: [...state.failed], warnings: [...state.warnings] });
+      show();
     }
     state.finished = true;
-    setProgress({ ...state, failed: [...state.failed], warnings: [...state.warnings] });
+    show();
     setBusy(false);
-    if (isCurrent()) onImported();
+    onImported();
   };
 
   return <section className="panel space-y-3" aria-labelledby="portfolio-import-heading">
@@ -272,7 +292,9 @@ function CsvImport({ portfolio, request, isCurrent, onImported }: {
       </Button>
     </>}
     {progress && <div className="space-y-2" role="status">
-      <p>{progress.finished ? "Import finished." : `Importing ${Math.min(progress.done + 1, progress.total)} of ${progress.total}…`}</p>
+      <p>{!progress.finished ? `Importing ${Math.min(progress.done + 1, progress.total)} of ${progress.total}…`
+        : progress.stopped ? `The import stopped after ${progress.done} of ${progress.total} rows because your sign-in could not be confirmed. Choose the file again to import the rest.`
+        : "Import finished."}</p>
       {progress.finished && <p><strong>{progress.imported}</strong> imported
         {progress.skipped ? `, ${progress.skipped} already in the workspace` : ""}
         {progress.failed.length ? `, ${progress.failed.length} failed (${progress.failed.join(", ")})` : ""}.</p>}
@@ -296,26 +318,29 @@ export function PortfolioTracker({ scope, portfolios, canImport, request, isCurr
   const key = ["portfolio-signals", scope, portfolio?.id] as const;
   const [checking, setChecking] = useState(false);
   const [checkFailed, setCheckFailed] = useState(false);
+  const { live, settled } = useSettledRequest(request, isCurrent);
   const result = useQuery({
     queryKey: key, enabled: Boolean(portfolio), gcTime: 0, retry: false, refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => {
-      const raw = await request<unknown>(`/portfolios/${portfolio!.id}/signals`, { signal }, 4_194_304, undefined, undefined, isCurrent, 200);
+      if (!(await settled())) throw new Error("The portfolio view is unavailable.");
+      const raw = await live.current.request<unknown>(`/portfolios/${portfolio!.id}/signals`, { signal }, 4_194_304, undefined, undefined, live.current.isCurrent, 200);
       const parsed = decodeSignals(raw);
-      if (!parsed || !isCurrent()) throw new Error("The portfolio view is unavailable.");
+      if (!parsed) throw new Error("The portfolio view is unavailable.");
       return parsed;
     },
   });
   if (!portfolio) return <section className="panel"><p>No portfolio is shared with this account.</p></section>;
   const signals = result.isSuccess && isCurrent() ? result.data : undefined;
   const checkAgain = async () => {
-    if (checking || !isCurrent()) return;
+    if (checking) return;
     setChecking(true); setCheckFailed(false);
     try {
-      const raw = await request<unknown>(`/portfolios/${portfolio.id}/signal-checks`, { method: "POST" }, 4_194_304, undefined, undefined, isCurrent, 200);
+      if (!(await settled())) throw new Error();
+      const raw = await live.current.request<unknown>(`/portfolios/${portfolio.id}/signal-checks`, { method: "POST" }, 4_194_304, undefined, undefined, live.current.isCurrent, 200);
       const parsed = decodeSignals(raw);
       if (!parsed) throw new Error();
-      if (isCurrent()) client.setQueryData(key, parsed);
-    } catch { if (isCurrent()) setCheckFailed(true); }
+      client.setQueryData(key, parsed);
+    } catch { setCheckFailed(true); }
     finally { setChecking(false); }
   };
   return <div className="space-y-4">
@@ -335,7 +360,7 @@ export function PortfolioTracker({ scope, portfolios, canImport, request, isCurr
       <p>Which projects have a stale update, something overdue, an old blocker, or a reported status better than their dates support.</p>
       {result.isFetching && !signals && <Message>Loading the portfolio…</Message>}
       {result.isError && <div><Message error>The portfolio view is unavailable.</Message>
-        <Button className="secondary" onClick={() => { if (isCurrent()) void result.refetch(); }}>Retry portfolio view</Button></div>}
+        <Button className="secondary" onClick={() => { void result.refetch(); }}>Retry portfolio view</Button></div>}
       {checkFailed && <Message error>The check could not be run. Try again.</Message>}
       {signals && (signals.projects.length
         ? <SignalsTable signals={signals} canUse={isCurrent} openProject={openProject} />
