@@ -62,6 +62,17 @@ describe("Pilot deployment configuration", () => {
     expect(migration.searchParams.get("sslaccept")).toBe("strict");
   });
 
+  it("accepts the channel_binding option that some providers add to their URL", () => {
+    const url = (extra: string) => `postgresql://app:${secret}@db.example.test/pdaa?sslmode=require${extra}`;
+    const database = (extra: string) => loadConfig({ ...fixture(), PDAA_DATABASE_URL: url(extra) }).database;
+    expect(database("&channel_binding=require")).toMatchObject({ enableChannelBinding: true, ssl: { rejectUnauthorized: true } });
+    expect(database("&channel_binding=prefer")).toMatchObject({ enableChannelBinding: true });
+    expect(database("&channel_binding=disable")).not.toHaveProperty("enableChannelBinding");
+    expect(database("")).not.toHaveProperty("enableChannelBinding");
+    expect(failure(() => database("&channel_binding=other"))).toBeInstanceOf(Error);
+    expect(new URL(loadConfig({ ...fixture(), PDAA_DATABASE_URL: url("&channel_binding=require") }).PDAA_DATABASE_URL).search).toBe("");
+  });
+
   it("reads the provider's certificate authority from a file and passes it to migrations", () => {
     const env = { ...fixture(), PDAA_DB_CA_FILE: caFile };
     const config = loadConfig(env);

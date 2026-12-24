@@ -91,6 +91,8 @@ export type DatabaseTransport = {
   user: string;
   password: string;
   options?: string;
+  /** Bind password authentication to the TLS session when the server offers it. */
+  enableChannelBinding?: true;
   ssl:
     | false
     | {
@@ -467,6 +469,8 @@ export function loadDatabaseConfig(env: NodeJS.ProcessEnv) {
     }
     const host = url.hostname.replace(/^\[|\]$/g, "");
     const sslMode = url.searchParams.get("sslmode");
+    // Some providers (Neon, for one) add channel_binding to the URL they hand out.
+    const channelBinding = url.searchParams.get("channel_binding");
     if (
       !["postgres:", "postgresql:"].includes(url.protocol) ||
       !host ||
@@ -475,11 +479,14 @@ export function loadDatabaseConfig(env: NodeJS.ProcessEnv) {
       url.pathname.length < 2 ||
       url.pathname.slice(1).includes("/") ||
       url.hash ||
-      [...url.searchParams.keys()].some((name) => name !== "sslmode") ||
-      (sslMode !== null && !["require", "verify-ca", "verify-full"].includes(sslMode))
+      [...url.searchParams.keys()].some(
+        (name) => name !== "sslmode" && name !== "channel_binding",
+      ) ||
+      (sslMode !== null && !["require", "verify-ca", "verify-full"].includes(sslMode)) ||
+      (channelBinding !== null && !["require", "prefer", "disable"].includes(channelBinding))
     )
       throw new Error(
-        "Invalid pilot database URL; only sslmode=require, verify-ca or verify-full may follow it",
+        "Invalid pilot database URL; only sslmode (require, verify-ca, verify-full) and channel_binding may follow it",
       );
     const ca = readTrustFile(c.PDAA_DB_CA_FILE);
     database = {
@@ -488,6 +495,9 @@ export function loadDatabaseConfig(env: NodeJS.ProcessEnv) {
       database: decodeURIComponent(url.pathname.slice(1)),
       user: decodeURIComponent(url.username),
       password: decodeURIComponent(url.password),
+      ...(channelBinding === "require" || channelBinding === "prefer"
+        ? { enableChannelBinding: true as const }
+        : {}),
       ssl: {
         rejectUnauthorized: true,
         ...(ca ? { ca } : {}),

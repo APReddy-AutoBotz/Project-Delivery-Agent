@@ -23,8 +23,9 @@ until that is switched on deliberately.
 
 Give the hosted PostgreSQL 17 connection URL in `PDAA_DATABASE_URL`. The
 connection always uses TLS and always verifies the server certificate. The URL
-may end in `?sslmode=require`, `verify-ca` or `verify-full`; any other option is
-refused, and so is a URL that tries to turn TLS off. If the provider signs with
+may end in `?sslmode=require`, `verify-ca` or `verify-full`, and may carry the
+`channel_binding` option that some providers add; any other option is refused,
+and so is a URL that tries to turn TLS off. If the provider signs with
 its own certificate authority, save that public certificate in the repository or
 on the host and point `PDAA_DB_CA_FILE` at it.
 
