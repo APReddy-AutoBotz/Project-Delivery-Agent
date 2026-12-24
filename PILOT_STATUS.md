@@ -35,15 +35,16 @@ The code is on `pilot/portfolio-csv`. These steps need the owner's accounts:
 
 1. Azure portal, app registration "Delivery Agent Mail", Certificates & secrets:
    make a client secret and copy its value. That is the mail password.
-2. Render, service `delivery-agent-pilot`, Environment. Add:
+2. Render, service `delivery-agent-pilot`, Environment. Add all of these in
+   one save, and only once both secrets are in hand: with some mail settings
+   present and others missing, the service refuses to start.
    - `PILOT_MAIL_HOST=smtp.azurecomm.net`, `PILOT_MAIL_PORT=587`,
      `PILOT_MAIL_USERNAME=delivery-agent-pilot`,
      `PILOT_MAIL_FROM=DoNotReply@71c3772c-ed0a-4ac7-a549-4bef7d52f583.azurecomm.net`
    - `PILOT_MAIL_PASSWORD` (secret): the client secret from step 1
-   - `PILOT_TIME_ZONE=Asia/Kolkata`
-   - `PILOT_PEOPLE=[{"email":"<the test inbox>","subject":"<the owner's Microsoft object ID>","timeZone":"Asia/Kolkata"}]`.
-     The test inbox is the owner's Gmail address (kept out of this public
-     file). The object ID is the value after `sub:` in `PILOT_ROLE_MAP`.
+   - `PILOT_TIME_ZONE` and `PILOT_PEOPLE` are already set (24 December 2026):
+     the owner's test inbox, tied to the owner's Microsoft account, in
+     `Asia/Kolkata`. The inbox address is kept out of this public file.
    - `PILOT_AI_ENDPOINT=https://api.openai.com/v1/chat/completions`,
      `PILOT_AI_MODEL` (a model without a reasoning step), `PILOT_AI_KEY` (secret)
    - `SHADOW_MODE=false` and `PDAA_SHADOW_CONNECTORS=jira`
@@ -87,6 +88,11 @@ Known gaps to close on the way (found on days 4 and 5):
   it sleeps is sent when the service next wakes.
 - The sample Atlas story runs only in local sample mode. The hosted demo shows
   the Portfolio page and the imported projects.
+
+Hosted state on 24 December 2026: the service runs commit `cfed254` (day 5
+code and a Portfolio table that stays readable in a narrow window) with update
+requests off, because no mail settings are set. Health is ok, the owner signs
+in, and Portfolio lists the 20 sample projects with their flags.
 
 Hosting facts to remember:
 
