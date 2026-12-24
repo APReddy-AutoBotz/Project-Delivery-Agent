@@ -30,10 +30,40 @@ on the embedded database.
 ## Next
 
 **Day 5: real messages out.** Email for update requests, and the AI reply
-reader connected. It cannot start until the owner decides two things:
+reader connected. Decided by the owner on 24 December 2026: email goes out
+through Azure Communication Services in the owner's Azure subscription, and an
+OpenAI key reads the replies. No bring-your-own-key option for now.
 
-1. Which email service and sending address the update requests go out from.
-2. Which AI model reads the replies, with a monthly spend cap.
+What the code needs (none of it is built yet):
+
+1. **Settings from the environment in pilot mode.** Update requests today need
+   five settings files (task keys, time zones, capture, SMTP, and the reply
+   provider) that only the parked enterprise setup supplies. Pilot mode should
+   build them from a few environment settings: the SMTP host, port, username,
+   from address and password, the AI endpoint, model and key, and a task key
+   derived from `ENCRYPTION_KEY`.
+2. **A people list.** The emailed link asks the recipient to sign in, and the
+   product knows people by their Microsoft account ID, while the CSV names a
+   project manager by email. One pilot setting should list each person's
+   email, Microsoft account ID and time zone. The import then stores the
+   account ID as the owner, and email goes only to listed people.
+3. **An "ask for an update" action** on the Portfolio page: it sets the
+   project's update policy and starts the request, and the worker sends the
+   email.
+4. **The reply reader in pilot mode.** `customerReplyRuntime` in
+   `packages/platform/src/reply-interpreter.ts` allows only the enterprise
+   setup. It calls an OpenAI-style chat completions endpoint.
+
+Azure side, created on 24 December 2026 with `scripts/azure-email-setup.sh` in
+resource group `delivery-agent-pilot`: communication service
+`delivery-agent-pilot-c29823b1`, email service
+`delivery-agent-pilot-email-c29823b1`, and the app registration "Delivery Agent
+Mail". The mail settings are: host `smtp.azurecomm.net`, port 587 with
+STARTTLS, username `delivery-agent-pilot`, from address
+`DoNotReply@71c3772c-ed0a-4ac7-a549-4bef7d52f583.azurecomm.net`. The password
+is a client secret of "Delivery Agent Mail" that the owner makes and pastes
+into Render; none exists yet. No email has been sent through it. The
+Azure-provided sender domain allows 5 emails a minute and 10 an hour.
 
 Known gaps to close on the way (found on day 4):
 
@@ -74,7 +104,7 @@ OD-014 in `docs/00-governance/OPEN_DECISIONS.md` closed first.
 
 ## Open decisions for the owner
 
-- The email service and sending address, and the AI model for reading replies with a monthly spend cap (day 5; see "Next").
+- Which inbox receives the test update requests (day 5).
 - A short product name for outreach.
 
 ## Known leftovers

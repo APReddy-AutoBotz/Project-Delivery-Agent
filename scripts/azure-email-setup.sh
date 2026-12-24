@@ -16,6 +16,8 @@ REGION="${REGION:-centralindia}"
 DATA_LOCATION="${DATA_LOCATION:-India}"
 APP_NAME="${APP_NAME:-Delivery Agent Mail}"
 SMTP_NAME="${SMTP_NAME:-delivery-agent-pilot}"
+# Azure refuses an SMTP username equal to the name of the resource that holds it.
+SMTP_RESOURCE="${SMTP_RESOURCE:-pilot-mail}"
 
 az config set extension.use_dynamic_install=yes_without_prompt --only-show-errors >/dev/null
 az extension add --name communication --upgrade --only-show-errors >/dev/null
@@ -79,16 +81,17 @@ done
 [ -n "$assigned" ] || { echo "Could not give \"$APP_NAME\" access to $SERVICE. Run the script again in a minute." >&2; exit 1; }
 echo "Gave \"$APP_NAME\" access to $SERVICE"
 
+# The role can take a minute to reach the mail service, so try a few times.
 created=""
 for attempt in 1 2 3 4 5 6; do
   if az communication smtp-username create --comm-service-name "$SERVICE" --resource-group "$GROUP" \
-      --smtp-username "$SMTP_NAME" --username "$SMTP_NAME" --entra-application-id "$APP" --tenant-id "$TENANT" \
-      --only-show-errors >/dev/null 2>&1; then
+      --smtp-username "$SMTP_RESOURCE" --username "$SMTP_NAME" --entra-application-id "$APP" --tenant-id "$TENANT" \
+      --only-show-errors >/dev/null 2>/tmp/pdaa-smtp-error.txt; then
     created=yes; break
   fi
   sleep 15
 done
-[ -n "$created" ] || { echo "Could not create the SMTP username yet. Run the script again in a minute." >&2; exit 1; }
+[ -n "$created" ] || { echo "Could not create the SMTP username:" >&2; tail -3 /tmp/pdaa-smtp-error.txt >&2; exit 1; }
 
 cat <<EOF
 
