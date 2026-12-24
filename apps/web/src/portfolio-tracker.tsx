@@ -135,17 +135,24 @@ function SignalsTable({ signals, canUse, openProject, ask, asked }: {
     stale: signals.projects.filter((project) => project.update.state === "STALE").length,
   };
   return <>
-    <ul className="flex flex-wrap gap-x-6 gap-y-1" aria-label="Portfolio summary">
-      <li><strong>{signals.projects.length}</strong> projects</li>
-      <li><strong>{counts.contradiction}</strong> reported better than their dates</li>
-      <li><strong>{counts.overdue}</strong> with something overdue</li>
-      <li><strong>{counts.blocker}</strong> with an old blocker</li>
-      <li><strong>{counts.stale}</strong> with a stale update</li>
+    <ul className="m-0 flex list-none flex-wrap gap-2 p-0" aria-label="Portfolio summary">
+      {[
+        [signals.projects.length, "projects"],
+        [counts.contradiction, "reported better than their dates"],
+        [counts.overdue, "with something overdue"],
+        [counts.blocker, "with an old blocker"],
+        [counts.stale, "with a stale update"],
+      ].map(([count, text]) => <li key={text} className="rounded bg-slate-100 px-3 py-1"><strong>{count}</strong> {text}</li>)}
     </ul>
     {signals.truncated && <Message>Only the first {signals.projects.length} projects are shown.</Message>}
     <div className="overflow-x-auto">
-      <table className="w-full text-left">
+      {/* A fixed minimum width: a narrow window scrolls sideways instead of squeezing the columns. */}
+      <table className="w-full min-w-[60rem] table-fixed text-left">
         <caption className="text-left">Dates compared with {signals.today}</caption>
+        <colgroup>
+          <col className="w-[22%]" /><col className="w-[9%]" /><col className="w-[12%]" />
+          <col className="w-[35%]" /><col className="w-[22%]" />
+        </colgroup>
         <thead><tr>{["Project", "Reported", "From the dates", "Flags", "Last update"].map((heading) =>
           <th className="p-2" scope="col" key={heading}>{heading}</th>)}</tr></thead>
         <tbody>{signals.projects.map((project) => {
@@ -170,7 +177,7 @@ function SignalsTable({ signals, canUse, openProject, ask, asked }: {
               {project.contradiction === "REPORTED_WORSE" && <p className="text-sm">Nothing dated is late; the reported status is more cautious.</p>}
             </td>
             <td className="p-2">{flags.length
-              ? <ul className="space-y-1">{flags.map((flag) => <li key={flag.key}><strong>{flag.kind}.</strong> {flag.text}</li>)}</ul>
+              ? <ul className="m-0 list-none space-y-1 p-0">{flags.map((flag) => <li key={flag.key}><strong>{flag.kind}.</strong> {flag.text}</li>)}</ul>
               : <span className="text-slate-500">None</span>}</td>
             <td className="p-2 space-y-1">
               {project.update.on
