@@ -60,7 +60,8 @@ export class IdentityService {
     const { payload } = dev
       ? await jwtVerify(token, this.key, options)
       : await jwtVerify(token, this.jwks!, options);
-    if (typeof payload.sub !== "string" || !payload.sub)
+    const subject = dev ? payload.sub : payload[this.config.OIDC_SUBJECT_CLAIM];
+    if (typeof subject !== "string" || !subject)
       throw new Error("Missing subject");
     const groupsClaim = payload[this.config.OIDC_GROUPS_CLAIM];
     const groups = Array.isArray(groupsClaim)
@@ -71,10 +72,10 @@ export class IdentityService {
       : [...new Set([
           ...groups.flatMap((g) =>
             Object.hasOwn(this.config.groupRoles, g) ? this.config.groupRoles[g]! : []),
-          ...this.pilotRolesFor(payload.sub, payload.email, payload.email_verified),
+          ...this.pilotRolesFor(subject, payload.email, payload.email_verified),
         ])];
     return {
-      subject: payload.sub,
+      subject,
       roles: mapped,
       customerId: this.config.CUSTOMER_ID,
     };

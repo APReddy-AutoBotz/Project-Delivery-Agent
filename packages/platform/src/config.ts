@@ -77,6 +77,9 @@ const schema = z.object({
   OIDC_GROUP_ROLE_MAP: z.string().default("{}"),
   // The name of the token claim that lists the person's groups. Providers differ.
   OIDC_GROUPS_CLAIM: z.string().regex(/^[A-Za-z0-9:/._-]{1,128}$/).default("groups"),
+  // Which immutable token claim identifies a person. Microsoft Entra's "oid" is the
+  // user's object ID, which an administrator can look up before the person signs in.
+  OIDC_SUBJECT_CLAIM: z.enum(["sub", "oid"]).default("sub"),
   // Pilot deployments only: roles for named people, for a sign-in service with no groups.
   PILOT_ROLE_MAP: z.string().min(1).max(16384).optional(),
 });

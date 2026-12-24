@@ -18,6 +18,7 @@ live Jira comes later; the product stays separate from Avala OS for now.
 | 1 | Container packaging parked. `enterprise-packaging` holds `main` as it was at `20194b0`. On this track the deploy folder, distribution and notice scripts, the Excel sandbox, the recovery rehearsal, the production acceptance run and their 14 test files are removed, and CI is two jobs. | 2026-12-24 | Same checks as above. |
 | 2 | Pilot mode: `DEPLOYMENT_MODE=pilot` runs the service on real data with one database URL (TLS always verified), secrets from the environment, OIDC sign-in, and roles from a groups claim or from `PILOT_ROLE_MAP`. `pnpm pilot:setup` prepares a new database. See `docs/06-commercial-deployment/PILOT_MODE.md` and `.env.pilot.example`. | 2026-12-24 | Run in production mode against a TLS-only PostgreSQL and an HTTPS key endpoint: migrations applied, setup ran twice without change, the API and worker started, a signed token for a listed subject got its roles, a verified email got its role, an unlisted person got none, a missing or forged token got 401, and the development sign-in answered 404. 8 new unit tests. |
 | 3 (code) | One service on one address: in pilot mode the API serves the built web app, and `pnpm pilot:start` runs the API and the worker. Hosting commands are in `docs/06-commercial-deployment/PILOT_MODE.md`. | 2026-12-24 | Started with only `PORT` set, against the TLS-only database: `/` and page routes returned the web app, hashed assets were cacheable, a missing asset and path-traversal attempts got 404, `/api/health/ready` was ok, a signed token got its roles, and the worker heartbeat showed as running. 2 new unit tests. |
+| 3 (code) | Chosen setup: Microsoft Entra sign-in and a Supabase database. People are identified by their Entra object ID (`OIDC_SUBJECT_CLAIM=oid`), roles come from Entra app roles, and `pnpm pilot:setup` removes the Supabase public API roles' access to the tables. Steps in `docs/06-commercial-deployment/PILOT_ENTRA_SUPABASE.md`. | 2026-12-24 | All 57 migrations apply as a database owner without superuser rights, as on Supabase. The access-closing statements took 658 grants to the public API roles down to 0, and a new table got none. 1 new unit test for object-ID sign-in with app roles. |
 
 CI on pull request #413 (Node 24, no Docker) ran the parts that could not run
 in the first workspace: `pnpm db:migrate` through Prisma, `pnpm db:seed` and
@@ -30,14 +31,18 @@ the hosted address from day 3.
 
 ## Next
 
-**Day 3, the part only the owner can do: put it on a host.**
+**Day 3, the part that needs the owner's accounts.** Decided on 24 December 2026:
+Microsoft Entra for sign-in, Supabase for the database. Still open:
 
-1. Choose the sign-in service and create an application in it (browser client,
-   API audience, redirect to `<APP_ORIGIN>/auth/callback`).
-2. Create a hosted PostgreSQL 17 database and a Node 24 web service from this
-   repository, with the settings in `.env.pilot.example` and the commands in
-   `docs/06-commercial-deployment/PILOT_MODE.md`.
-3. Open the public address and sign in.
+1. **Database.** The Supabase organisation is on the free plan and both free
+   project slots are in use (Kootha and Avala OS), so a third project was
+   refused. Either upgrade the organisation, or use another hosted
+   PostgreSQL 17; pilot mode works with any.
+2. **Host.** Supabase cannot run the Node service. It needs a host that builds a
+   pnpm workspace on Node 24 and keeps one web service running.
+3. Then: create the two Entra app registrations, the database and the service
+   (steps in `PILOT_ENTRA_SUPABASE.md` and `PILOT_MODE.md`), open the public
+   address and sign in.
 
 Done when a public HTTPS link opens, the health check is green, and a real
 person signs in and sees the pilot portfolio.
@@ -56,9 +61,7 @@ OD-014 in `docs/00-governance/OPEN_DECISIONS.md` closed first.
 
 ## Open decisions for the owner
 
-- Hosted sign-in service (needed for day 3). It must issue signed access tokens for an API audience; a broker that offers Google and Microsoft sign-in fits small firms.
-- Whether access grants should be recorded against a person's verified email instead of the token subject. Email is easier for a PMO administrator to type; the token subject is the safer identifier. Today it is the token subject.
-- Where the app and database are hosted (day 3).
+- Database plan and host (see "Next").
 - AI model for reading replies, with a monthly spend cap, and the sending email domain (day 5).
 - A short product name for outreach.
 

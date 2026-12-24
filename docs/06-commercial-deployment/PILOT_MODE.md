@@ -48,7 +48,12 @@ Example: `{"sub:auth0|64f1":["system_admin","pmo_admin"],"email:pm@firm.com":["p
 The roles are `system_admin`, `pmo_admin`, `project_manager`, `scrum_master`,
 `leadership` and `contributor`. A role says what a person may do; which projects
 they see comes from access grants, which a PMO administrator gives in the app.
-Grants are recorded against the token subject.
+Grants are recorded against the person's identifier: the token subject, or the
+Microsoft Entra object ID when `OIDC_SUBJECT_CLAIM=oid`. An email address is
+never used as the identifier.
+
+The setup chosen for the first pilots, Microsoft Entra sign-in with a Supabase
+database, is written out step by step in `PILOT_ENTRA_SUPABASE.md`.
 
 ## Hosting
 

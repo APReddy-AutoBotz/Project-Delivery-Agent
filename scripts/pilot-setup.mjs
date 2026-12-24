@@ -2,7 +2,8 @@
 // Usage (with the pilot settings in the environment): pnpm pilot:setup
 // Creates the customer record, its update-issuance gate, one portfolio, and a
 // portfolio grant for every PMO administrator named by token subject in
-// PILOT_ROLE_MAP. Safe to run again: it never changes existing rows.
+// PILOT_ROLE_MAP. On a Supabase database it also removes the public API roles'
+// access to the tables. Safe to run again: it never changes existing rows.
 import { randomUUID } from "node:crypto";
 import { createDatabase } from "../packages/data/dist/index.js";
 import { loadConfig } from "../packages/platform/dist/index.js";
@@ -30,6 +31,22 @@ try {
   const portfolio =
     (await db.portfolio.findFirst({ where: { customerId }, orderBy: { id: "asc" } })) ??
     (await db.portfolio.create({ data: { id: randomUUID(), customerId, name: portfolioName } }));
+  // A Supabase database gives its public API roles access to every new table in
+  // the public schema. This product never uses that API, so that access is removed.
+  const apiRoles = (
+    await db.$queryRaw`SELECT rolname FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role') ORDER BY rolname`
+  ).map((row) => row.rolname);
+  if (apiRoles.length) {
+    const roles = apiRoles.map((role) => `"${role}"`).join(", ");
+    for (const objects of ["TABLES", "SEQUENCES", "FUNCTIONS"]) {
+      await db.$executeRawUnsafe(`REVOKE ALL ON ALL ${objects} IN SCHEMA public FROM ${roles}`);
+      await db.$executeRawUnsafe(
+        `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON ${objects} FROM ${roles}`,
+      );
+    }
+    await db.$executeRawUnsafe("REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC");
+    await db.$executeRawUnsafe("ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC");
+  }
   let grants = 0;
   for (const [subject, roles] of config.pilotRoles.subjects) {
     if (!roles.includes("pmo_admin")) continue;
@@ -42,7 +59,8 @@ try {
     grants += 1;
   }
   console.log(
-    `Pilot database ready: customer "${customerName}", portfolio "${portfolio.name}", ${grants} PMO administrator grant(s).`,
+    `Pilot database ready: customer "${customerName}", portfolio "${portfolio.name}", ${grants} PMO administrator grant(s).` +
+      (apiRoles.length ? ` Public API roles closed: ${apiRoles.join(", ")}.` : ""),
   );
 } finally {
   await db.$disconnect();
