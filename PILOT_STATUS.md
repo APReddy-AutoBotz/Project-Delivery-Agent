@@ -25,27 +25,41 @@ in the first workspace: `pnpm db:migrate` through Prisma, `pnpm db:seed` and
 `pnpm test:integration`, the browser tests and the Atlas browser story all pass
 on the embedded database.
 
-Still open for day 2: no real sign-in service has been connected, so nobody has
-signed in through a browser yet. That needs the owner's choice of service and
-the hosted address from day 3.
+Still open for day 2: nobody has signed in through a browser yet. That is the
+last step of day 3 below.
 
 ## Next
 
-**Day 3, the part that needs the owner's accounts.** Decided on 24 December 2026:
-Microsoft Entra for sign-in, Supabase for the database. Still open:
+**Day 3, hosting.** Decided on 24 December 2026: free plans only. Microsoft
+Entra for sign-in, Render for the service, Neon for the database (the Supabase
+free plan had no project slot left, and Supabase cannot run the Node service).
 
-1. **Database.** The Supabase organisation is on the free plan and both free
-   project slots are in use (Kootha and Avala OS), so a third project was
-   refused. Either upgrade the organisation, or use another hosted
-   PostgreSQL 17; pilot mode works with any.
-2. **Host.** Supabase cannot run the Node service. It needs a host that builds a
-   pnpm workspace on Node 24 and keeps one web service running.
-3. Then: create the two Entra app registrations, the database and the service
-   (steps in `PILOT_ENTRA_SUPABASE.md` and `PILOT_MODE.md`), open the public
-   address and sign in.
+Set up so far:
 
-Done when a public HTTPS link opens, the health check is green, and a real
-person signs in and sees the pilot portfolio.
+| Part | What exists |
+| --- | --- |
+| Service | Render free web service `delivery-agent-pilot` in Singapore, at `https://delivery-agent-pilot.onrender.com`. Builds branch `pilot/entra-supabase` with `pnpm install --frozen-lockfile --prod=false && pnpm run build`, starts with `pnpm pilot:migrate && pnpm pilot:setup && pnpm pilot:start`, health check `/api/health/ready`. Render reads the public repository by URL, so a new commit needs **Manual Deploy**. |
+| Database | Neon free project `project-delivery-agent-pilot` in Singapore, PostgreSQL 17, database `pdaa`. |
+| Sign-in | Entra app registrations "Delivery Agent API" and "Delivery Agent Web", created by `scripts/azure-entra-setup.sh` in Azure Cloud Shell. The owner's account holds `system_admin` and `pmo_admin`. |
+| Settings | The mode, address, portfolio and sign-in settings are saved on the Render service. The sign-in address answers with the expected issuer. |
+
+Still to do, in order:
+
+1. The owner adds two secret settings on the Render service: `PDAA_DATABASE_URL`
+   (Neon's direct connection string, pooling off) and `ENCRYPTION_KEY`
+   (32 random bytes, base64).
+2. Manual Deploy, then read the logs. Not yet known: whether the build and the
+   service fit the free instance (512 MB, 0.1 CPU), and whether Neon's
+   certificate verifies with Node's default authorities.
+3. Open the address, check the health page, and sign in with Microsoft.
+
+Done when the public HTTPS link opens, the health check is green, and a real
+person signs in and sees the pilot portfolio. The first deploy stopped at
+`Pilot database requires PDAA_DATABASE_URL`, as expected before step 1.
+
+Free-plan limits to remember: the Render service sleeps after 15 minutes
+without visitors and takes about a minute to wake, so open the link a minute
+before a demo. Render's free hours are shared across the workspace.
 
 ## After that
 
@@ -61,7 +75,6 @@ OD-014 in `docs/00-governance/OPEN_DECISIONS.md` closed first.
 
 ## Open decisions for the owner
 
-- Database plan and host (see "Next").
 - AI model for reading replies, with a monthly spend cap, and the sending email domain (day 5).
 - A short product name for outreach.
 
