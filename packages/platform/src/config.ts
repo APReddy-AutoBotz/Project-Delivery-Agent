@@ -19,7 +19,7 @@ const optionalRetentionHours = z.preprocess(
 
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("production"),
-  DEPLOYMENT_MODE: z.enum(["local", "customer"]).default("local"),
+  DEPLOYMENT_MODE: z.enum(["local", "customer", "pilot"]).default("local"),
   AUTH_MODE: z.enum(["oidc", "development"]).default("oidc"),
   DATA_MODE: z.enum(["synthetic", "customer"]).default("customer"),
   CUSTOMER_ID: z.uuid(),
@@ -75,6 +75,10 @@ const schema = z.object({
     .default("openid profile"),
   OIDC_RESOURCE: z.url().optional(),
   OIDC_GROUP_ROLE_MAP: z.string().default("{}"),
+  // The name of the token claim that lists the person's groups. Providers differ.
+  OIDC_GROUPS_CLAIM: z.string().regex(/^[A-Za-z0-9:/._-]{1,128}$/).default("groups"),
+  // Pilot deployments only: roles for named people, for a sign-in service with no groups.
+  PILOT_ROLE_MAP: z.string().min(1).max(16384).optional(),
 });
 
 export type DatabaseTransport = {
@@ -96,6 +100,7 @@ export type Config = z.infer<typeof schema> & {
   PDAA_DATABASE_URL: string;
   database: DatabaseTransport;
   groupRoles: Record<string, Role[]>;
+  pilotRoles: PilotRoles;
   credentialKeys: { currentKeyId: string; keys: Record<string, string> };
   connectorTaskKeys: { currentKeyId: string; keys: Record<string, string> } | null;
   projectUpdateTaskKeys: { currentKeyId: string; keys: Record<string, string> } | null;
@@ -106,6 +111,31 @@ export type Config = z.infer<typeof schema> & {
   projectReportSchedule: ProjectReportSchedule | null;
   projectReportTaskKeys: { currentKeyId: string; keys: Record<string, string> } | null;
 };
+
+/** Roles given to named people in a pilot deployment, by token subject or verified email. */
+export type PilotRoles = { subjects: Map<string, Role[]>; emails: Map<string, Role[]> };
+
+const pilotRoleMapSchema = z.record(
+  z.string().regex(/^(?:sub|email):.{1,320}$/u),
+  z.array(roleSchema).min(1).max(8),
+);
+
+function parsePilotRoles(value: string | undefined, pilot: boolean): PilotRoles {
+  const roles: PilotRoles = { subjects: new Map(), emails: new Map() };
+  if (value === undefined) return roles;
+  if (!pilot) throw new Error("PILOT_ROLE_MAP is only read in a pilot deployment");
+  let entries: Record<string, Role[]>;
+  try {
+    entries = pilotRoleMapSchema.parse(JSON.parse(value));
+  } catch {
+    throw new Error("Invalid pilot role mapping");
+  }
+  for (const [key, mapped] of Object.entries(entries)) {
+    if (key.startsWith("sub:")) roles.subjects.set(key.slice(4), mapped);
+    else roles.emails.set(key.slice(6).toLowerCase(), mapped);
+  }
+  return roles;
+}
 
 export function readSecretFile(path: string, key: string): string {
   try {
@@ -143,8 +173,24 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
         ),
     );
   const c = parsed.data;
+  // A pilot deployment is a hosted service for real data: production, OIDC
+  // sign-in, verified TLS, with secrets and the database URL taken from the
+  // host's environment instead of mounted files.
+  const pilot = c.DEPLOYMENT_MODE === "pilot";
+  if (
+    pilot &&
+    (c.NODE_ENV !== "production" ||
+      c.DATA_MODE !== "customer" ||
+      c.AUTH_MODE !== "oidc" ||
+      env.SESSION_SECRET ||
+      env.NODE_TLS_REJECT_UNAUTHORIZED === "0")
+  )
+    throw new Error(
+      "Pilot deployment requires production, customer data, OIDC sign-in and verified TLS",
+    );
   if (
     c.NODE_ENV === "production" &&
+    !pilot &&
     (c.DEPLOYMENT_MODE !== "customer" ||
       !env.ENCRYPTION_KEY_FILE ||
       c.PDAA_DATABASE_URL ||
@@ -156,6 +202,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     );
   if (
     c.NODE_ENV === "production" &&
+    !pilot &&
     (c.JIRA_OAUTH_CLIENT_ID || c.JIRA_OAUTH_CLIENT_SECRET) &&
     !env.JIRA_OAUTH_CLIENT_SECRET_FILE
   )
@@ -238,7 +285,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   if (c.INTERNAL_API_URL) {
     const internal = new URL(c.INTERNAL_API_URL);
     if (internal.username || internal.password || internal.hash || internal.search || internal.pathname !== "/" ||
-      (c.NODE_ENV === "production" && internal.protocol !== "https:"))
+      (c.NODE_ENV === "production" && internal.protocol !== "https:" &&
+        // In a pilot the worker may call the API over loopback on the same host.
+        !(pilot && internal.protocol === "http:" && ["127.0.0.1", "localhost"].includes(internal.hostname))))
       throw new Error("Internal API endpoint must be credential-free and production HTTPS");
   }
   const reportSchedule = c.PROJECT_REPORT_SCHEDULE_FILE
@@ -323,6 +372,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   } catch {
     throw new Error("Invalid OIDC group-role mapping");
   }
+  const pilotRoles = parsePilotRoles(c.PILOT_ROLE_MAP, pilot);
   const retentionOptions = [
     c.FACT_STATEMENT_RETENTION_HOURS && `-c pdaa.fact_statement_retention_hours=${c.FACT_STATEMENT_RETENTION_HOURS}`,
     c.AI_AUDIT_RETENTION_HOURS && `-c pdaa.ai_audit_retention_hours=${c.AI_AUDIT_RETENTION_HOURS}`,
@@ -333,6 +383,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     PDAA_DATABASE_URL,
     database: retentionOptions ? { ...database, options: retentionOptions } : database,
     groupRoles,
+    pilotRoles,
     credentialKeys,
     connectorTaskKeys,
     projectUpdateTaskKeys,
@@ -363,10 +414,22 @@ export function loadDatabaseConfig(env: NodeJS.ProcessEnv) {
   const c = parsed.data;
   if (
     c.NODE_ENV === "production" &&
-    (c.DEPLOYMENT_MODE !== "customer" ||
+    ((c.DEPLOYMENT_MODE !== "customer" && c.DEPLOYMENT_MODE !== "pilot") ||
       env.NODE_TLS_REJECT_UNAUTHORIZED === "0")
   )
     throw new Error("Production database requires verified TLS");
+  const readTrustFile = (path: string | undefined) => {
+    if (!path) return undefined;
+    let ca: string;
+    try {
+      ca = readFileSync(path, "utf8");
+    } catch {
+      throw new Error("Database trust file unavailable");
+    }
+    if (!ca.includes("-----BEGIN CERTIFICATE-----"))
+      throw new Error("Invalid database trust file");
+    return ca;
+  };
   let database: DatabaseTransport;
   let connection: URL;
   if (c.DEPLOYMENT_MODE === "local") {
@@ -385,6 +448,52 @@ export function loadDatabaseConfig(env: NodeJS.ProcessEnv) {
       password: decodeURIComponent(connection.password),
       ssl: false,
     };
+  } else if (c.DEPLOYMENT_MODE === "pilot") {
+    // A hosted database gives one connection URL. TLS is always on and always
+    // verified; the URL cannot turn it off. Errors never repeat the URL.
+    if (c.NODE_ENV !== "production" || c.DATA_MODE !== "customer")
+      throw new Error("Pilot database requires production customer data");
+    if (!c.PDAA_DATABASE_URL) throw new Error("Pilot database requires PDAA_DATABASE_URL");
+    if (c.PDAA_DB_HOST || c.PDAA_DB_NAME || c.PDAA_DB_USER || c.PDAA_DB_PASSWORD_FILE)
+      throw new Error("Conflicting pilot database configuration");
+    let url: URL;
+    try {
+      url = new URL(c.PDAA_DATABASE_URL);
+    } catch {
+      throw new Error("Invalid pilot database URL");
+    }
+    const host = url.hostname.replace(/^\[|\]$/g, "");
+    const sslMode = url.searchParams.get("sslmode");
+    if (
+      !["postgres:", "postgresql:"].includes(url.protocol) ||
+      !host ||
+      !url.username ||
+      !url.password ||
+      url.pathname.length < 2 ||
+      url.pathname.slice(1).includes("/") ||
+      url.hash ||
+      [...url.searchParams.keys()].some((name) => name !== "sslmode") ||
+      (sslMode !== null && !["require", "verify-ca", "verify-full"].includes(sslMode))
+    )
+      throw new Error(
+        "Invalid pilot database URL; only sslmode=require, verify-ca or verify-full may follow it",
+      );
+    const ca = readTrustFile(c.PDAA_DB_CA_FILE);
+    database = {
+      host,
+      port: Number(url.port || 5432),
+      database: decodeURIComponent(url.pathname.slice(1)),
+      user: decodeURIComponent(url.username),
+      password: decodeURIComponent(url.password),
+      ssl: {
+        rejectUnauthorized: true,
+        ...(ca ? { ca } : {}),
+        checkServerIdentity: (_hostname, certificate) =>
+          checkServerIdentity(host, certificate),
+      },
+    };
+    connection = new URL(url.toString());
+    connection.search = "";
   } else {
     if (c.PDAA_DATABASE_URL)
       throw new Error(
@@ -401,16 +510,7 @@ export function loadDatabaseConfig(env: NodeJS.ProcessEnv) {
       c.PDAA_DB_PASSWORD_FILE,
       "PDAA_DB_PASSWORD",
     );
-    let ca: string | undefined;
-    if (c.PDAA_DB_CA_FILE) {
-      try {
-        ca = readFileSync(c.PDAA_DB_CA_FILE, "utf8");
-      } catch {
-        throw new Error("Database trust file unavailable");
-      }
-      if (!ca.includes("-----BEGIN CERTIFICATE-----"))
-        throw new Error("Invalid database trust file");
-    }
+    const ca = readTrustFile(c.PDAA_DB_CA_FILE);
     database = {
       host: c.PDAA_DB_HOST,
       port: c.PDAA_DB_PORT,
@@ -448,7 +548,7 @@ export function migrationDatabaseUrl(
   config: ReturnType<typeof loadDatabaseConfig>,
 ): string {
   const url = new URL(config.PDAA_DATABASE_URL);
-  if (config.DEPLOYMENT_MODE === "customer") {
+  if (config.DEPLOYMENT_MODE === "customer" || config.DEPLOYMENT_MODE === "pilot") {
     url.searchParams.set("sslmode", "require");
     url.searchParams.set("sslaccept", "strict");
     if (config.PDAA_DB_CA_FILE)
