@@ -8,12 +8,12 @@ overrides:
   effect: 3.22.2
   image-size: 2.1.0
   multer: 2.5.0
-  mysql2: 3.23.1
+  mysql2: 3.25.0
   picomatch@4.0.7: 'npm:@ryotsu/picomatch@4.0.7-a'
   'pptxgenjs@4.0.1>https': '-'
   proxy-addr: 2.0.8
   source-map-js: 1.2.2
-  vite: 7.3.7
+  vite: 7.3.8
 allowBuilds:
   '@embedded-postgres/darwin-arm64': true
   '@embedded-postgres/darwin-x64': true

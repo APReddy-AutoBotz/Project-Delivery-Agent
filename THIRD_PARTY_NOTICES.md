@@ -33,7 +33,7 @@ Published packages are used without modification. Their original license and cop
 - **graphile-worker 0.17.3** — MIT; [publisher metadata](https://registry.npmjs.org/graphile-worker/0.17.3); source: git+ssh://git@github.com/graphile/worker.git.
 - **jose 6.2.12** — MIT; [publisher metadata](https://registry.npmjs.org/jose/6.2.12); source: git+https://github.com/panva/jose.git.
 - **js-yaml 5.3.0** — MIT; [publisher metadata](https://registry.npmjs.org/js-yaml/5.3.0); source: git+https://github.com/nodeca/js-yaml.git.
-- **mysql2 3.23.1** — MIT; [publisher metadata](https://registry.npmjs.org/mysql2/3.23.1); source: git+https://github.com/sidorares/node-mysql2.git.
+- **mysql2 3.25.0** — MIT; [publisher metadata](https://registry.npmjs.org/mysql2/3.25.0); source: git+https://github.com/sidorares/node-mysql2.git.
 - **Nodemailer 10.6.4** — MIT-0; [publisher metadata](https://registry.npmjs.org/nodemailer/10.6.4); [source and original license](https://github.com/nodemailer/nodemailer/blob/v10.6.4/LICENSE).
 - **oidc-client-ts 3.5.0** — Apache-2.0; [publisher metadata](https://registry.npmjs.org/oidc-client-ts/3.5.0); source: git+https://github.com/authts/oidc-client-ts.git.
 - **pg 8.23.0** — MIT; [publisher metadata](https://registry.npmjs.org/pg/8.23.0); source: git://github.com/brianc/node-postgres.git.
@@ -46,7 +46,7 @@ Published packages are used without modification. Their original license and cop
 - **tailwindcss 4.3.3** — MIT; [publisher metadata](https://registry.npmjs.org/tailwindcss/4.3.3); source: https://github.com/tailwindlabs/tailwindcss.git.
 - **typescript 5.9.3** — Apache-2.0; [publisher metadata](https://registry.npmjs.org/typescript/5.9.3); source: git+https://github.com/microsoft/TypeScript.git.
 - **typescript-eslint 8.69.0** — MIT; [publisher metadata](https://registry.npmjs.org/typescript-eslint/8.69.0); source: https://github.com/typescript-eslint/typescript-eslint.git.
-- **vite 7.3.7** — MIT; [publisher metadata](https://registry.npmjs.org/vite/7.3.7); source: git+https://github.com/vitejs/vite.git.
+- **vite 7.3.8** — MIT; [publisher metadata](https://registry.npmjs.org/vite/7.3.8); source: git+https://github.com/vitejs/vite.git.
 - **vitest 4.1.11** — MIT; [publisher metadata](https://registry.npmjs.org/vitest/4.1.11); source: git+https://github.com/vitest-dev/vitest.git.
 - **zod 4.6.6** — MIT; [publisher metadata](https://registry.npmjs.org/zod/4.6.6); source: git+https://github.com/colinhacks/zod.git.
 - **body-parser 2.4.0** — MIT; [publisher metadata](https://registry.npmjs.org/body-parser/2.4.0); source: git+https://github.com/expressjs/body-parser.git.

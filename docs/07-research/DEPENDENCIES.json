@@ -432,13 +432,13 @@
     },
     {
       "name": "mysql2",
-      "version": "3.23.1",
+      "version": "3.25.0",
       "reason": "Prisma CLI optional database tooling: GHSA-3f6p-5ww8-9rcr and GHSA-rgwj-5xj2-c3m3",
       "runtime": false,
       "consumers": ["prisma tooling"],
       "license": "MIT",
       "repository": "git+https://github.com/sidorares/node-mysql2.git",
-      "source": "https://registry.npmjs.org/mysql2/3.23.1",
+      "source": "https://registry.npmjs.org/mysql2/3.25.0",
       "modified": false,
       "securityOwner": "Implementation controller",
       "approvedBy": "Delegated architecture review; permissive published package",
@@ -615,7 +615,7 @@
     },
     {
       "name": "vite",
-      "version": "7.3.7",
+      "version": "7.3.8",
       "runtime": false,
       "consumers": [
         "@pdaa/web",
@@ -624,7 +624,7 @@
       "reason": "Windows editor path validation security patch: GHSA-587h-7wmj-h5pm",
       "license": "MIT",
       "repository": "git+https://github.com/vitejs/vite.git",
-      "source": "https://registry.npmjs.org/vite/7.3.7",
+      "source": "https://registry.npmjs.org/vite/7.3.8",
       "modified": false,
       "securityOwner": "Implementation controller",
       "approvedBy": "Delegated architecture review; permissive publisher security patch, exact-candidate checks required",
