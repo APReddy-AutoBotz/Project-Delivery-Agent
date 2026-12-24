@@ -32,6 +32,7 @@ import { decodeWireIdentity } from "./identity-decoder.js";
 import { decodeProjectList, decodeProjectSetup } from "./canonical-creation-decoder.js";
 import { ProjectUpdates } from "./project-updates.js";
 import { PortfolioUpdateFreshness } from "./portfolio-update-freshness.js";
+import { PortfolioTracker } from "./portfolio-tracker.js";
 import { ProjectUpdateResponse } from "./project-update-response.js";
 import { AtlasPmApproval, atlasReviewProjectCode } from "./atlas-update-approval.js";
 import { JiraCommentReviewPanel } from "./jira-comment-review.js";
@@ -309,8 +310,8 @@ function App() {
   const queueViewRevisionRef = React.useRef(0);
   const [queueViewRevision, setQueueViewRevision] = useState(0);
   const advanceQueueView = () => { queueViewRevisionRef.current++; setQueueViewRevision(queueViewRevisionRef.current); };
-  const [view, setView] = useState<"projects" | "platform" | "ingestion">("projects");
-  const viewRef = React.useRef<"projects" | "platform" | "ingestion">("projects");
+  const [view, setView] = useState<"projects" | "platform" | "ingestion" | "portfolio">("projects");
+  const viewRef = React.useRef<"projects" | "platform" | "ingestion" | "portfolio">("projects");
   const [importFormat, setImportFormat] = useState<"csv" | "xlsx">("csv");
   const importFormatRef = React.useRef<"csv" | "xlsx">("csv");
   const changeImportFormat = (format: "csv" | "xlsx") => {
@@ -333,7 +334,7 @@ function App() {
     } else healthTransition();
     invalidateReassessment(); setSelected(value);
   };
-  const changeView = (value: "projects" | "platform" | "ingestion") => {
+  const changeView = (value: "projects" | "platform" | "ingestion" | "portfolio") => {
     if (viewRef.current !== value) { viewRef.current = value; advanceQueueView(); }
     healthTransition(); invalidateReassessment(); setView(value);
   };
@@ -587,6 +588,12 @@ function App() {
     role === "system_admin" || role === "pmo_admin") && viewRef.current === "platform" &&
     queueViewRevisionRef.current === queueViewRevision && updateLocatorRef.current === null),
   [identityCurrent, renderedActor, queueViewRevision]);
+  const portfolioViewCurrent = React.useCallback(() => Boolean(identityCurrent() && renderedActor?.roles.some((role) =>
+    role === "pmo_admin" || role === "portfolio_manager") && viewRef.current === "portfolio" &&
+    queueViewRevisionRef.current === queueViewRevision && updateLocatorRef.current === null),
+  [identityCurrent, renderedActor, queueViewRevision]);
+  const portfolioRequest = React.useMemo(() => bindSessionRequest(identityRequest, portfolioViewCurrent),
+    [identityRequest, portfolioViewCurrent]);
   const platformRequest = React.useMemo(() => bindSessionRequest(identityRequest, platformViewCurrent),
     [identityRequest, platformViewCurrent]);
   const csvViewCurrent = () => Boolean(identityCurrent() && isCurrentProjectList() && renderedActor?.roles.includes("pmo_admin") &&
@@ -909,6 +916,18 @@ function App() {
           >
             <span aria-hidden="true">▦</span> Projects
           </Button>
+          {me.data?.roles.some((role) => role === "pmo_admin" || role === "portfolio_manager") && (
+            <Button
+              className={view === "portfolio" ? "active" : ""}
+              onClick={() => {
+                if (!identityCurrent()) return;
+                navigateProject();
+                changeView("portfolio");
+              }}
+            >
+              <span aria-hidden="true">◫</span> Portfolio
+            </Button>
+          )}
           {admin && (
             <Button
               className={view === "platform" ? "active" : ""}
@@ -944,7 +963,7 @@ function App() {
         <header className="topbar">
           <span>
             Workspace <span className="slash">/</span>{" "}
-            {view === "projects" ? "Projects" : view === "platform" ? "Platform" : "Data imports"}
+            {view === "projects" ? "Projects" : view === "platform" ? "Platform" : view === "portfolio" ? "Portfolio" : "Data imports"}
           </span>
           <div>
             <span className="pill">
@@ -964,6 +983,8 @@ function App() {
               <h1>
                 {view === "platform"
                   ? "Platform & access"
+                  : view === "portfolio"
+                    ? "Portfolio"
                   : view === "ingestion"
                     ? "Data imports"
                   : selected
@@ -973,6 +994,8 @@ function App() {
               <p className="muted">
                 {view === "platform"
                   ? "Service health, scoped access, and a record of administrative changes."
+                  : view === "portfolio"
+                    ? "Every project in one list, with the ones that need attention first."
                   : view === "ingestion"
                     ? "Preview spreadsheet mappings and save selected proposals."
                   : selected
@@ -1016,6 +1039,20 @@ function App() {
                   ownerScope={JSON.stringify([setupOwnerKey, queueViewRevision])}
                   admissionScope={JSON.stringify([renderedIdentityIssuance, queueViewRevision])}
                   request={platformRequest} isCurrentScope={platformViewCurrent} />
+              </div>
+            </>
+          ) : view === "portfolio" && retainedActor && setupOwnerKey && retainedActor.roles.some((role) => role === "pmo_admin" || role === "portfolio_manager") ? (
+            <>
+              {!portfolioViewCurrent() && <p role="status">Checking account access…</p>}
+              <div hidden={!portfolioViewCurrent()}>
+                <PortfolioTracker key={JSON.stringify([setupOwnerKey, queueViewRevision])}
+                  scope={JSON.stringify([setupOwnerKey, queueViewRevision])}
+                  portfolios={(visibleSetup ?? retainedSetup)?.portfolios.map(({ id, name }) => ({ id, name })) ??
+                    [...new Set((visibleProjects ?? []).map((project) => project.portfolioId))].map((id, index) => ({ id, name: `Portfolio ${index + 1}` }))}
+                  canImport={retainedActor.roles.includes("pmo_admin") && Boolean((visibleSetup ?? retainedSetup)?.portfolios.length)}
+                  request={portfolioRequest} isCurrent={portfolioViewCurrent}
+                  openProject={(id) => { if (portfolioViewCurrent()) { changeView("projects"); navigateProject(id); } }}
+                  onImported={() => { void client.invalidateQueries({ queryKey: projectsKey, exact: true }); }} />
               </div>
             </>
           ) : view === "ingestion" && retainedActor && setupOwnerKey && canImportXlsx(retainedActor) ? (

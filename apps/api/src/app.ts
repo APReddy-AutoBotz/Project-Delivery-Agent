@@ -42,6 +42,7 @@ import {
   CANONICAL_REPOSITORY,
   unavailableCanonicalRepository,
 } from "./canonical-controller.js";
+import { PortfolioTrackerController } from "./portfolio-tracker-controller.js";
 import {
   IngestionController,
   IngestionIdentityGuard,
@@ -546,6 +547,7 @@ export async function createApp(
     controllers: [
       FoundationController,
       CanonicalController,
+      PortfolioTrackerController,
       EvidenceController,
       MilestoneController,
       ScalarReconciliationController,

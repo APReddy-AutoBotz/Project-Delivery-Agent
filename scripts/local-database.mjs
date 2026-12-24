@@ -44,6 +44,8 @@ export async function ensureLocalDatabase(env = process.env) {
     port,
     persistent: true,
     initdbFlags: ["--encoding=UTF8", "--locale=C"],
+    // The code reads database timestamps as UTC, as a hosted database returns them.
+    postgresFlags: ["-c", "timezone=UTC"],
     // PostgreSQL refuses to run as root; containers and CI often are root.
     createPostgresUser: process.getuid?.() === 0,
     onLog: () => {},

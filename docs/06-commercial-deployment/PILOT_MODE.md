@@ -56,6 +56,44 @@ never used as the identifier.
 The setup chosen for the first pilots, Microsoft Entra sign-in with a Supabase
 database, is written out step by step in `PILOT_ENTRA_SUPABASE.md`.
 
+## Portfolio CSV
+
+A PMO administrator opens **Portfolio**, downloads the template, fills one row
+per project and imports it. The same page then lists every project with its
+flags. Code: `packages/domain/src/portfolio-csv.ts`,
+`apps/api/src/portfolio-tracker-controller.ts`, `apps/web/src/portfolio-tracker.tsx`.
+
+| Column | Required | What it becomes |
+| --- | --- | --- |
+| Project code | yes | The project code. Letters, digits, dots, dashes, underscores; up to 48. |
+| Project name | yes | The project name. |
+| Description | no | The project description. |
+| Reported status | yes | Green, Amber, Red or Unknown. Rows marked Closed, Complete, Done or Cancelled are skipped. |
+| Project manager, Project manager email | no | The project manager and the person who answers update requests. |
+| Planned end date, Forecast end date | no | Project dates, and a "Project delivery" milestone due on the forecast date, or the planned date when there is no forecast. |
+| Next milestone, Next milestone due date | no, but together | An open milestone. |
+| Open blocker, Blocker raised date | no | An open issue, and the date it was raised. |
+| Last update date, Last update note | no | A status-update fact dated on that day. |
+
+Dates must be unambiguous: `2027-01-31`, `2027/01/31` or `31-Jan-2027`. A date
+such as `05/01/2027` is refused, because it reads differently in different
+countries. Up to 100 rows and 90,000 characters per file; commas or semicolons.
+
+How the flags are worked out:
+
+- **Overdue** and **Contradiction** come from the existing delivery check
+  (`schedule-health@2`): an open milestone past its date is overdue and makes the
+  calculated status Red. A contradiction is flagged when the reported status is
+  better than the calculated one.
+- **Old blocker** comes from the existing blocker-age rule (`blocker-age@1`), 14
+  days by default. The import records, in the importer's name, that the file
+  lists the project's open blockers. That statement is trusted for 35 days.
+- **Stale** means the last update date is more than 14 days old.
+
+Limits today: a project that already exists is not changed by a later import;
+the update dates and blocker statements are readable by the person who
+imported them; **Check again** re-runs the delivery check for every project.
+
 ## Hosting
 
 One service on one address is enough. In pilot mode the API also serves the

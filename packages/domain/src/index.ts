@@ -8,6 +8,7 @@ export { roles, roleSchema, type Role, type Actor } from "./actor.js";
 export * from "./project-facts.js";
 export * from "./evidence-responses.js";
 export * from "./canonical-project.js";
+export * from "./portfolio-csv.js";
 export {
   resolveSourceAuthority,
   isBlockerOpenedAtFactType,
