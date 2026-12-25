@@ -158,6 +158,8 @@ describe("update-request settings", () => {
     expect(failure({ ...mailSettings, PILOT_MAIL_PORT: "smtp" })).toBe("Invalid PILOT_MAIL_PORT");
     expect(failure({ ...mailSettings, PILOT_AI_KEY: aiKey })).toBe("Missing reply reader settings: PILOT_AI_ENDPOINT, PILOT_AI_MODEL");
     expect(failure(aiSettings)).toMatch(/^The reply reader needs the mail settings/u);
+    expect(failure({ ...mailSettings, PILOT_AI_REASONING_EFFORT: "none" })).toBe("PILOT_AI_REASONING_EFFORT needs the reply reader settings");
+    expect(failure({ ...mailSettings, ...aiSettings, PILOT_AI_REASONING_EFFORT: "off" })).toBe("PILOT_AI_REASONING_EFFORT must be none, low, medium or high");
     for (const message of [failure({ ...mailSettings, PILOT_MAIL_PORT: "x" }), failure({ ...mailSettings, PILOT_AI_KEY: aiKey })])
       expect(message.includes(mailPassword) || message.includes(aiKey)).toBe(false);
   });
@@ -169,7 +171,8 @@ describe("update-request settings", () => {
   });
 
   it("writes private files that the service configuration accepts", async () => {
-    const env = fixture({ ...mailSettings, ...aiSettings, SHADOW_MODE: "false", PDAA_SHADOW_CONNECTORS: "jira", API_PORT: "10000" });
+    const env = fixture({ ...mailSettings, ...aiSettings, PILOT_AI_REASONING_EFFORT: "none",
+      SHADOW_MODE: "false", PDAA_SHADOW_CONNECTORS: "jira", API_PORT: "10000" });
     const prepared = (await prepareUpdateRequests(env, loadConfig(env), database({ enabled: true, epoch }, [asha])))!;
     removals.push(prepared.remove);
     expect(prepared.summary).toBe("Update requests: 2 mailbox(es), 1 reply reviewer(s), reply reader configured, email on.");
@@ -202,8 +205,11 @@ describe("update-request settings", () => {
     // The reply reader sends the model only an allowed status word and a forecast date.
     const sent: unknown[] = [];
     const request = vi.fn(async (_url: unknown, init: { body: string; headers: Record<string, string> }) => {
-      sent.push(JSON.parse(JSON.parse(init.body).messages[1].content));
+      const body = JSON.parse(init.body);
+      sent.push(JSON.parse(body.messages[1].content));
       expect(init.headers.authorization).toBe("Bearer " + aiKey);
+      // The model is told not to reason first, so the short answer allowance is enough.
+      expect([body.model, body.reasoning_effort, body.max_completion_tokens]).toEqual(["reader-1", "none", 400]);
       return new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { role: "assistant",
         content: JSON.stringify({ suggestions: [{ factType: "project.status", value: "Amber" }] }) } }] }));
     });
@@ -213,6 +219,19 @@ describe("update-request settings", () => {
     expect(sent).toEqual([{ allowedFactTypes: ["project.status"], reply: "Status: Amber" }]);
     expect(await reader.interpret("Status: waiting on Northwind's lawyers", ["project.status"])).toEqual({ suggestions: [] });
     expect(sent).toHaveLength(1);
+
+    // Without the setting, nothing extra is sent, for a model that has no such option.
+    const plainEnv = fixture({ ...mailSettings, ...aiSettings });
+    const plain = (await prepareUpdateRequests(plainEnv, loadConfig(plainEnv), database({ enabled: true, epoch }, [asha])))!;
+    removals.push(plain.remove);
+    const plainRequest = vi.fn(async (_url: unknown, init: { body: string }) => {
+      expect("reasoning_effort" in JSON.parse(init.body)).toBe(false);
+      return new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { role: "assistant",
+        content: JSON.stringify({ suggestions: [] }) } }] }));
+    });
+    await loadReplyProviderCatalog(plain.env.PDAA_REPLY_PROVIDER_CATALOG_FILE, loadConfig({ ...plainEnv, ...plain.env }), plainRequest as never)!
+      .get("reply-reader")!.interpret("Status: Amber", ["project.status"]);
+    expect(plainRequest).toHaveBeenCalledTimes(1);
 
     prepared.remove();
     expect(existsSync(prepared.env.PROJECT_UPDATE_SMTP_FILE!)).toBe(false);

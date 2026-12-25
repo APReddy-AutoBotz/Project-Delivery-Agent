@@ -113,6 +113,7 @@ Settings (all on the host; the two marked secret must be entered as secrets):
 | `PILOT_PEOPLE` | `[{"email":"pm@example.com","subject":"<account ID>","timeZone":"Asia/Kolkata"}]` | Who can be sent a request: the email a tracker names them by, the account ID they sign in with (with Microsoft Entra, the object ID), and their time zone. Up to 200 people. |
 | `PILOT_TIME_ZONE` | `Asia/Kolkata` | The company's time zone. |
 | `PILOT_AI_ENDPOINT`, `PILOT_AI_MODEL`, `PILOT_AI_KEY` (secret) | `https://api.openai.com/v1/chat/completions` | Optional: the reply reader, an OpenAI-compatible chat completions address. |
+| `PILOT_AI_REASONING_EFFORT` | `none` | Optional: sent to the model as `reasoning_effort`. Set `none` for a model that would otherwise reason before it answers. Leave it out for a model without that option. |
 | `SHADOW_MODE`, `PDAA_SHADOW_CONNECTORS` | `false`, `jira` | Email is sent only when `SHADOW_MODE` is `false`. The service then refuses to start unless Jira stays in shadow mode. |
 
 `pnpm pilot:setup` opens the database gate for update requests when the mail
@@ -145,10 +146,12 @@ How it behaves:
   The rest of the reply never leaves the service. What it returns is shown as a
   suggestion; nothing is recorded until a person confirms it. A system
   administrator chooses the reader once on the Platform & access page; **Check**
-  there tells whether it answers. Choose a model that answers without a
-  reasoning step: the reader allows 400 tokens for the answer, and a reasoning
-  model can spend them before it replies. Without a reader, or when it gives
-  nothing, the administrator types the status and forecast by hand.
+  there tells whether it answers. The reader allows 400 tokens for the answer
+  and waits five seconds, and a model that reasons first can spend both before
+  it replies; `PILOT_AI_REASONING_EFFORT=none` switches the reasoning off. The
+  job is to copy a stated status and date, so a small, fast model is enough.
+  Without a reader, or when it gives nothing, the administrator types the
+  status and forecast by hand.
 - **Who reviews replies.** The people who hold a PMO administrator grant on
   every portfolio when the service starts. Restart the service after adding one.
 - **A confirmed reply** is readable by the reviewers, the person who replied and

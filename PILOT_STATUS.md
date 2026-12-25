@@ -46,7 +46,10 @@ The code is on `pilot/portfolio-csv`. These steps need the owner's accounts:
      the owner's test inbox, tied to the owner's Microsoft account, in
      `Asia/Kolkata`. The inbox address is kept out of this public file.
    - `PILOT_AI_ENDPOINT=https://api.openai.com/v1/chat/completions`,
-     `PILOT_AI_MODEL` (a model without a reasoning step), `PILOT_AI_KEY` (secret)
+     `PILOT_AI_MODEL=gpt-6-luna`, `PILOT_AI_REASONING_EFFORT=none`,
+     `PILOT_AI_KEY` (secret). GPT-6 Luna is OpenAI's smallest current model
+     and is enough for copying a stated status and date. It reasons at medium
+     effort unless told otherwise, which is why the effort is set to none.
    - `SHADOW_MODE=false` and `PDAA_SHADOW_CONNECTORS=jira`
 3. **Manual Deploy**. The log should say "Update requests enabled." and then
    "Update requests: 1 mailbox(es), 1 reply reviewer(s), reply reader
@@ -122,7 +125,6 @@ OD-014 in `docs/00-governance/OPEN_DECISIONS.md` closed first.
 
 ## Open decisions for the owner
 
-- Which OpenAI model reads the replies (`PILOT_AI_MODEL`).
 - A short product name for outreach.
 
 ## Known leftovers

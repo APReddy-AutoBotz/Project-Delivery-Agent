@@ -104,7 +104,8 @@ async function main() {
     request.on("end", () => {
       const body = JSON.parse(raw);
       const input = JSON.parse(body.messages[1].content);
-      aiRequests.push({ authorized: request.headers.authorization === "Bearer rehearsal-key", model: body.model, input });
+      aiRequests.push({ authorized: request.headers.authorization === "Bearer rehearsal-key", model: body.model,
+        effort: body.reasoning_effort, input });
       // Answer as a careful model would: only what the reply lines state.
       const suggestions = [];
       for (const line of String(input.reply).split("\n")) {
@@ -199,6 +200,7 @@ async function main() {
     PILOT_TIME_ZONE: timeZone,
     PILOT_PEOPLE: JSON.stringify([admin, manager].map(({ email, subject }) => ({ email, subject, timeZone }))),
     PILOT_AI_ENDPOINT: `https://localhost:${webPort}/v1/chat/completions`, PILOT_AI_MODEL: "rehearsal-model", PILOT_AI_KEY: "rehearsal-key",
+    PILOT_AI_REASONING_EFFORT: "none",
   };
   const run = (script) => execFileSync(process.execPath, [script], { cwd: root, env, encoding: "utf8" });
   check(/Update requests enabled\./u.test(run("scripts/pilot-setup.mjs")), "pilot:setup opened the update-request gate");
@@ -302,7 +304,7 @@ async function main() {
     { factType: "project.status", value: "Amber" }, { factType: "project.forecast", value: "2027-03-15" }]),
     "the administrator sees two proposed facts, marked as the reader's inference");
   const sent = aiRequests.at(-1);
-  check(sent.authorized && sent.model === "rehearsal-model" && sent.input.reply === "Status: Amber\nForecast: 2027-03-15" &&
+  check(sent.authorized && sent.model === "rehearsal-model" && sent.effort === "none" && sent.input.reply === "Status: Amber\nForecast: 2027-03-15" &&
     !JSON.stringify(aiRequests).includes("Northwind"), "the reader was sent the status and forecast lines only, not the rest of the reply");
   const confirmed = await expect(200, admin, "POST", `/projects/${crm}/project-update-fact-confirmations`, { ...reference,
     facts: reading.suggestions.map((fact) => ({ ...fact, expectedRevision: 0 })) });

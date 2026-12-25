@@ -12,6 +12,8 @@
 //   PILOT_PEOPLE    [{"email":"pm@example.com","subject":"<account ID>","timeZone":"Asia/Kolkata"}]
 //   PILOT_TIME_ZONE the company's time zone, such as Asia/Kolkata
 //   PILOT_AI_ENDPOINT, PILOT_AI_MODEL, PILOT_AI_KEY   (optional: the reply reader)
+//   PILOT_AI_REASONING_EFFORT (optional: none, low, medium or high; "none" suits a
+//                             model that would otherwise reason before answering)
 //   PILOT_AI_STATUS_VALUES   (optional: status words that may be sent to the reader)
 //
 // Nothing is sent while SHADOW_MODE is "true".
@@ -78,6 +80,11 @@ export function readUpdateRequestSettings(env, config) {
     if (!statusValues.length || statusValues.length > 32 || new Set(statusValues).size !== statusValues.length)
       throw new UpdateRequestSettingsError("PILOT_AI_STATUS_VALUES must be 1 to 32 different comma-separated values");
   }
+  const reasoningEffort = env.PILOT_AI_REASONING_EFFORT?.trim() || null;
+  if (reasoningEffort && !aiSet.length)
+    throw new UpdateRequestSettingsError("PILOT_AI_REASONING_EFFORT needs the reply reader settings");
+  if (reasoningEffort && !["none", "low", "medium", "high"].includes(reasoningEffort))
+    throw new UpdateRequestSettingsError("PILOT_AI_REASONING_EFFORT must be none, low, medium or high");
   return {
     timeZone: env.PILOT_TIME_ZONE.trim(),
     mail: {
@@ -93,6 +100,7 @@ export function readUpdateRequestSettings(env, config) {
           endpoint: env.PILOT_AI_ENDPOINT.trim(),
           model: env.PILOT_AI_MODEL.trim(),
           key: env.PILOT_AI_KEY.trim(),
+          reasoningEffort,
           statusValues,
         }
       : null,
@@ -187,6 +195,7 @@ export async function prepareUpdateRequests(env, config, db) {
       endpoint: settings.ai.endpoint,
       model: settings.ai.model,
       bearerFile: write("reply-reader.key", settings.ai.key),
+      ...(settings.ai.reasoningEffort ? { reasoningEffort: settings.ai.reasoningEffort } : {}),
       allowForecastDates: true,
       allowedStatusValues: settings.ai.statusValues,
     });

@@ -9,6 +9,9 @@ const providerConfig = z.strictObject({
   endpoint: z.url().max(2048),
   model: z.string().min(1).max(96).regex(/^[A-Za-z0-9._:/-]+$/u),
   bearerFile: z.string().min(1).max(2048),
+  // Sent as `reasoning_effort` when set. A model that reasons by default can
+  // spend the short answer allowance before it replies; "none" switches that off.
+  reasoningEffort: z.enum(["none", "low", "medium", "high"]).optional(),
 });
 const customerProviderConfig = providerConfig.extend({
   dataClass: z.literal("CONFIDENTIAL"),
@@ -102,6 +105,7 @@ function loadCompletion(
             method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
             headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
             body: JSON.stringify({ model: parsed.model, store: false, max_completion_tokens: 400,
+              ...(parsed.reasoningEffort ? { reasoning_effort: parsed.reasoningEffort } : {}),
               response_format: { type: "json_object" },
               messages: [{ role: "system", content: instructions },
                 { role: "user", content: JSON.stringify(input) }],
