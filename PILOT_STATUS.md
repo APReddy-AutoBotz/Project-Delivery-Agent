@@ -30,35 +30,20 @@ on the embedded database.
 
 ## Next
 
-**Day 5, hosted: switch update requests on at Render and send one real email.**
-The code is on `pilot/portfolio-csv`. These steps need the owner's accounts:
+**Day 5, hosted: send one real email.** Update requests are switched on at
+Render (25 December 2026): the mail, people, time-zone and reply-reader
+settings are in place, the mail password is a client secret of "Delivery Agent
+Mail", the reply reader is `gpt-6-luna` with `PILOT_AI_REASONING_EFFORT=none`,
+and `SHADOW_MODE=false` with `PDAA_SHADOW_CONNECTORS=jira`. The deploy log
+said "Update requests enabled." and "Update requests: 1 mailbox(es), 1 reply
+reviewer(s), reply reader configured, email on." Nothing has been sent yet.
+What remains, in the app, signed in as the owner:
 
-1. Azure portal, app registration "Delivery Agent Mail", Certificates & secrets:
-   make a client secret and copy its value. That is the mail password.
-2. Render, service `delivery-agent-pilot`, Environment. Add all of these in
-   one save, and only once both secrets are in hand: with some mail settings
-   present and others missing, the service refuses to start.
-   - `PILOT_MAIL_HOST=smtp.azurecomm.net`, `PILOT_MAIL_PORT=587`,
-     `PILOT_MAIL_USERNAME=delivery-agent-pilot`,
-     `PILOT_MAIL_FROM=DoNotReply@71c3772c-ed0a-4ac7-a549-4bef7d52f583.azurecomm.net`
-   - `PILOT_MAIL_PASSWORD` (secret): the client secret from step 1
-   - `PILOT_TIME_ZONE` and `PILOT_PEOPLE` are already set (24 December 2026):
-     the owner's test inbox, tied to the owner's Microsoft account, in
-     `Asia/Kolkata`. The inbox address is kept out of this public file.
-   - `PILOT_AI_ENDPOINT=https://api.openai.com/v1/chat/completions`,
-     `PILOT_AI_MODEL=gpt-6-luna`, `PILOT_AI_REASONING_EFFORT=none`,
-     `PILOT_AI_KEY` (secret). GPT-6 Luna is OpenAI's smallest current model
-     and is enough for copying a stated status and date. It reasons at medium
-     effort unless told otherwise, which is why the effort is set to none.
-   - `SHADOW_MODE=false` and `PDAA_SHADOW_CONNECTORS=jira`
-3. **Manual Deploy**. The log should say "Update requests enabled." and then
-   "Update requests: 1 mailbox(es), 1 reply reviewer(s), reply reader
-   configured, email on."
-4. In the app: Platform & access, choose the reply reader and press Check.
+1. Platform & access: choose the reply reader and press Check.
    Portfolio, import one new row whose project manager email is the test
    inbox (the 20 sample projects name other managers and cannot be asked). Wait a minute, press **Ask for an update**, and keep the
    page open for a few minutes so the free instance stays awake to send.
-5. Open the email (check spam: it comes from an Azure-provided address), follow
+2. Open the email (check spam: it comes from an Azure-provided address), follow
    the link, reply with `Status: …` and `Forecast: YYYY-MM-DD` lines, then open
    the project and confirm the proposed facts.
 
@@ -92,10 +77,10 @@ Known gaps to close on the way (found on days 4 and 5):
 - The sample Atlas story runs only in local sample mode. The hosted demo shows
   the Portfolio page and the imported projects.
 
-Hosted state on 24 December 2026: the service runs commit `cfed254` (day 5
-code and a Portfolio table that stays readable in a narrow window) with update
-requests off, because no mail settings are set. Health is ok, the owner signs
-in, and Portfolio lists the 20 sample projects with their flags.
+Hosted state on 25 December 2026: the service runs commit `a16899f` with
+update requests on and email out of shadow mode (Jira stays in shadow). Health
+is ok and the deploy log shows one mailbox and one reply reviewer. No update
+request has been sent yet.
 
 Hosting facts to remember:
 
