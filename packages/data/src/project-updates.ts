@@ -570,6 +570,9 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
     private readonly outboundShadow?: Pick<DatabaseOutboundShadow, "blocks">,
     private readonly mail?: ProjectUpdateMailSender,
     private readonly reportRetentionHours?: number,
+    // Pilot deployments: a confirmed reply is shared with the people who could
+    // read the reply itself and with the update service (see shareConfirmedReply).
+    private readonly shareConfirmedReplies = false,
   ) {
     this.authority = new DatabaseAuthorityRepository(db);
     this.zones = zones ? projectUpdateZoneConfigurationSchema.parse(zones) : null;
@@ -3083,6 +3086,7 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       const facts = new DatabaseProjectFactRepository(this.db);
       const receipts = new Map<CapturedUpdateFactType, z.infer<typeof projectUpdateStatusConfirmationReceiptSchema>>();
       const written: { factType: CapturedUpdateFactType; payloadDigest: string; factId: string; versionId: string; evidenceId: string }[] = [];
+      const sources = new Map<string, string>();
       for (const item of confirmationItems) {
         const { factType, expectedRevision } = item;
         if (await this.capturedClarification(tx, current.customerId, projectId, requestId, responseId, row.issuanceEpoch, factType))
@@ -3108,10 +3112,17 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
         });
         written.push({ factType, payloadDigest, factId: statement.factId,
           versionId: statement.entry.id, evidenceId: statement.entry.evidenceId });
+        sources.set(statement.entry.sourceId, statement.factId);
       }
-      const service = this.serviceSubject;
-      const prepared = written.length > 0 && service && this.zones?.customerId === current.customerId &&
-        policy.scheduledScanEnabled && policy.scheduledServiceSubject === service
+      // The update service, when it runs this project's scheduled checks.
+      const service = written.length > 0 && this.zones?.customerId === current.customerId &&
+        policy.scheduledScanEnabled && policy.scheduledServiceSubject === this.serviceSubject
+        ? this.serviceSubject : null;
+      if (service && this.shareConfirmedReplies)
+        for (const [sourceId, factId] of sources)
+          await this.shareConfirmedReply(tx, current, projectId, factId, sourceId,
+            [service, row.recipientSubject, ...row.reviewerSubjects], correlationId);
+      const prepared = service
         ? await this.assessInTransaction(tx, { customerId: current.customerId, subject: service, roles: [] },
           projectId, correlationId, true)
         : null;
@@ -3131,6 +3142,32 @@ export class DatabaseProjectUpdateRepository implements ProjectUpdateRepository 
       return projectUpdateFactConfirmationReceiptSchema.parse(confirmationItems.map(({ factType }) =>
         ({ factType, ...receipts.get(factType) })));
     }, "ReadCommitted");
+  }
+
+  /**
+   * A statement is readable only by the people named on its source, which at
+   * first is the person who recorded it. A confirmed reply would then count for
+   * the reviewer alone: the update service could not see that the request was
+   * answered, and the next request could not show the owner the earlier answer.
+   * This adds the readers the reply itself already had (its author and its
+   * reviewers) and the update service. It never removes a reader, and it leaves
+   * a source alone that an administrator has closed.
+   */
+  private async shareConfirmedReply(tx: Tx, current: Actor, projectId: string, factId: string, sourceId: string,
+    subjects: readonly string[], correlationId: string) {
+    const scope = { customerId: current.customerId, projectId, sourceId };
+    const access = await tx.factSourceAccess.findFirst({ where: scope, select: { state: true, revision: true } });
+    if (access?.state !== "AVAILABLE") return;
+    const previous = (await tx.factSourceReader.findMany({ where: scope, orderBy: { subject: "asc" }, select: { subject: true } }))
+      .map((reader) => reader.subject);
+    const added = [...new Set(subjects)].filter((subject) => !previous.includes(subject)).sort();
+    if (!added.length || previous.length + added.length > 100) return;
+    await tx.factSourceReader.createMany({ data: added.map((subject) => ({ ...scope, factId, subject })) });
+    const shared = await tx.factSourceAccess.findFirstOrThrow({ where: scope, select: { revision: true } });
+    await tx.auditEvent.create({ data: { customerId: current.customerId, actor: current.subject,
+      event: "fact.source_access.changed", correlationId, detail: { projectId, sourceId, previousRevision: access.revision,
+        revision: shared.revision, previousState: access.state, state: access.state, previousReaders: previous,
+        readers: [...previous, ...added].sort(), reason: "CONFIRMED_REPLY" } } });
   }
 
   async confirmAtlasReply(actorValue: Actor, locator: string, value: unknown, correlationValue: string) {

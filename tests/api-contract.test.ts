@@ -1676,6 +1676,24 @@ it("CI-FND-001: every actual serialized success matches its published schema and
   await request(xlsxSourcePath + "/reviewed-imports", 201, pmoPortfolio, "POST", {
     ...reviewedImportBody, previewContextSha256: "a".repeat(64),
   });
+  // Pilot track: portfolio tracker CSV import and the portfolio view.
+  const portfolioPath = "/api/portfolios/" + project.portfolioId;
+  const template = (await request(portfolioPath + "/project-import-template", 200, pmoPortfolio)) as { csv: string };
+  const importPreviewBody = { csv: template.csv };
+  check.request("POST", "/api/portfolios/{id}/project-import-previews", importPreviewBody);
+  await request(portfolioPath + "/project-import-previews", 200, pmoPortfolio, "POST", importPreviewBody);
+  const importRowBody = { csv: template.csv, line: 2 };
+  check.request("POST", "/api/portfolios/{id}/project-imports", importRowBody);
+  await request(portfolioPath + "/project-imports", 201, pmoPortfolio, "POST", importRowBody);
+  await request(portfolioPath + "/signals", 200, pmoPortfolio);
+  await request(portfolioPath + "/signal-checks", 200, pmoPortfolio, "POST");
+  // Day 5: asking a project's manager for an update. Update requests are not switched on here.
+  const updateRequestBody = { projectId: project.id };
+  check.request("POST", "/api/portfolios/{id}/update-requests", updateRequestBody);
+  expect(await request(portfolioPath + "/update-requests", 200, pmoPortfolio, "POST", updateRequestBody))
+    .toMatchObject({ projectId: project.id, outcome: "SWITCHED_OFF" });
+  await request(portfolioPath + "/update-requests", 404, manager, "POST", updateRequestBody);
+  await request(portfolioPath + "/signals", 404, manager);
   const declared = Object.entries(spec.paths).flatMap(([path, item]) =>
     Object.keys(item)
       .filter((method) => ["get", "post", "delete"].includes(method))
